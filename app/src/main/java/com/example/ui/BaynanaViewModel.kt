@@ -11,9 +11,12 @@ import com.example.core.audio.VoiceNoteRecorder
 import com.example.core.crypto.CryptoManager
 import com.example.core.p2p.CalendarSyncPayload
 import com.example.core.p2p.ChatSyncPayload
+import com.example.core.p2p.DeleteSyncPayload
 import com.example.core.p2p.DiscoveredBluetoothPeer
 import com.example.core.p2p.DiscoveredWifiPeer
+import com.example.core.p2p.HomeCoverSyncPayload
 import com.example.core.p2p.LoveLetterSyncPayload
+import com.example.core.p2p.MemoryMetaSyncPayload
 import com.example.core.p2p.MemorySyncPayload
 import com.example.core.p2p.NoteSyncPayload
 import com.example.core.p2p.P2pSessionManager
@@ -62,9 +65,12 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     private val chatPayloadAdapter = moshi.adapter(ChatSyncPayload::class.java)
     private val letterPayloadAdapter = moshi.adapter(LoveLetterSyncPayload::class.java)
     private val memoryPayloadAdapter = moshi.adapter(MemorySyncPayload::class.java)
+    private val memoryMetaPayloadAdapter = moshi.adapter(MemoryMetaSyncPayload::class.java)
     private val notePayloadAdapter = moshi.adapter(NoteSyncPayload::class.java)
     private val calendarPayloadAdapter = moshi.adapter(CalendarSyncPayload::class.java)
     private val profilePayloadAdapter = moshi.adapter(ProfileSyncPayload::class.java)
+    private val homeCoverPayloadAdapter = moshi.adapter(HomeCoverSyncPayload::class.java)
+    private val deletePayloadAdapter = moshi.adapter(DeleteSyncPayload::class.java)
 
     val settings: StateFlow<AppSettings> = prefsStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -168,6 +174,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 city = city,
                 avatarPath = avatarPath
             )
+            p2p.updateAdvertisedDeviceName(myName)
             refreshWeatherForLocation(governorate, city)
         }
     }
@@ -182,6 +189,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun refreshWeatherForLocation(governorate: String, city: String) {
         val snap = EgyptWeatherService.fetchLiveWeather(governorate, city) ?: return
         prefsStore.updateLiveWeather(snap.emoji, snap.tempCelsius, snap.conditionAr)
+        val latest = prefsStore.settingsFlow.first()
+        if (latest.isPaired || p2pState.value.isVerifiedSession) {
+            pushProfilePacket(latest)
+        }
     }
 
     fun unlockAppWithBiometric() {
@@ -229,24 +240,48 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             val savedPath = copyUriToInternalFile(uri, "home_cover_${System.currentTimeMillis()}.jpg")
             if (savedPath != null) {
                 prefsStore.setHomeDecoration(savedPath, 0)
+                val b64 = p2p.encodeImageForSync(savedPath, maxDim = 1280, quality = 82)
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_HOME_COVER,
+                    "home_cover",
+                    homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = b64, preset = 0, isReset = false))
+                )
             }
         }
     }
 
     fun setHomeCoverFile(path: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             prefsStore.setHomeDecoration(path, 0)
+            val b64 = p2p.encodeImageForSync(path, maxDim = 1280, quality = 82)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_HOME_COVER,
+                "home_cover",
+                homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = b64, preset = 0, isReset = false))
+            )
         }
     }
 
     fun setHomePreset(preset: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             prefsStore.setHomeDecoration(null, preset)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_HOME_COVER,
+                "home_cover",
+                homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = null, preset = preset, isReset = false))
+            )
         }
     }
 
     fun resetHomeCover() {
-        viewModelScope.launch { prefsStore.resetHomeDecoration() }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsStore.resetHomeDecoration()
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_HOME_COVER,
+                "home_cover",
+                homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = null, preset = 0, isReset = true))
+            )
+        }
     }
 
     /**
@@ -496,7 +531,8 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                     caption = entity.caption,
                     imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
                     createdAt = now,
-                    updatedAt = now
+                    updatedAt = now,
+                    mediaName = File(path).name
                 )
                 p2p.sendEncryptedAction(
                     P2pSessionManager.ACTION_MEMORY,
@@ -515,12 +551,25 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateMemoryMeta(id: String, caption: String, albumName: String, epochDay: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            db.memoryPhotoDao().updateMeta(id, caption, albumName, epochDay, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            db.memoryPhotoDao().updateMeta(id, caption, albumName, epochDay, now)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_MEMORY_UPDATE,
+                id,
+                memoryMetaPayloadAdapter.toJson(MemoryMetaSyncPayload(id, caption, albumName, epochDay, now))
+            )
         }
     }
 
     fun deleteMemory(id: String) {
-        viewModelScope.launch(Dispatchers.IO) { db.memoryPhotoDao().deleteById(id) }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.memoryPhotoDao().deleteById(id)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_MEMORY_DELETE,
+                id,
+                deletePayloadAdapter.toJson(DeleteSyncPayload(id))
+            )
+        }
     }
 
     fun downloadAllMemories(msgDone: String) {
@@ -560,7 +609,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteNote(id: String) {
-        viewModelScope.launch(Dispatchers.IO) { db.sharedNoteDao().deleteById(id) }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.sharedNoteDao().deleteById(id)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_NOTE_DELETE,
+                id,
+                deletePayloadAdapter.toJson(DeleteSyncPayload(id))
+            )
+        }
     }
 
     fun saveCalendarItem(
@@ -608,7 +664,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteCalendarItem(id: String) {
-        viewModelScope.launch(Dispatchers.IO) { db.calendarDao().deleteById(id) }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.calendarDao().deleteById(id)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_CALENDAR_DELETE,
+                id,
+                deletePayloadAdapter.toJson(DeleteSyncPayload(id))
+            )
+        }
     }
 
     fun updateProfileAndSync(
@@ -642,24 +705,65 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 avatarPath = savedAvatar
             )
             if (!governorate.isNullOrBlank() && !city.isNullOrBlank()) {
-                refreshWeatherForLocation(governorate, city)
+                val snap = EgyptWeatherService.fetchLiveWeather(governorate, city)
+                if (snap != null) {
+                    prefsStore.updateLiveWeather(snap.emoji, snap.tempCelsius, snap.conditionAr)
+                }
             }
-            val socialJson = prefsStore.serializeSocialLinks(socialLinks)
-            val payload = ProfileSyncPayload(
-                displayName = displayName,
-                partnerNickname = partnerNickname,
-                mood = mood,
-                weather = weather,
-                locationLabel = locationLabel,
-                birthdayEpochDay = birthdayEpochDay,
-                age = age,
-                socialLinksJson = socialJson
-            )
-            p2p.sendEncryptedAction(
-                P2pSessionManager.ACTION_PROFILE,
-                "profile",
-                profilePayloadAdapter.toJson(payload)
-            )
+            val latest = prefsStore.settingsFlow.first()
+            p2p.updateAdvertisedDeviceName(latest.myDisplayName)
+            pushProfilePacket(latest)
+        }
+    }
+
+    private fun pushProfilePacket(s: AppSettings) {
+        val socialJson = prefsStore.serializeSocialLinks(s.mySocialLinks)
+        val payload = ProfileSyncPayload(
+            displayName = s.myDisplayName,
+            partnerNickname = s.partnerNickname,
+            mood = s.myMood,
+            weather = s.myWeather,
+            locationLabel = s.myLocationLabel,
+            birthdayEpochDay = s.myBirthdayEpochDay,
+            age = s.myAge,
+            socialLinksJson = socialJson,
+            weatherTempC = s.myWeatherTempC,
+            weatherCondition = s.myWeatherCondition,
+            avatarBase64 = p2p.encodeImageForSync(s.myAvatarPath, maxDim = 900, quality = 80)
+        )
+        p2p.sendEncryptedAction(
+            P2pSessionManager.ACTION_PROFILE,
+            "profile",
+            profilePayloadAdapter.toJson(payload)
+        )
+    }
+
+    fun disconnectAndWipeAllData(onComplete: () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            ambientMusicPlayer.stop()
+            voiceNoteRecorder.stopPlayback()
+            voiceNoteRecorder.stopRecording()
+            p2p.wipeAllSecurityAndTransport()
+            db.clearAllTables()
+            listOf(
+                "media",
+                "received_media",
+                "restored_media",
+                "voice_notes",
+                "gif_selfies",
+                "edited_media",
+                "saved_pictures"
+            ).forEach { dirName ->
+                File(appContext.filesDir, dirName).deleteRecursively()
+            }
+            prefsStore.clearAllData()
+            prefsStore.ensureDeviceId()
+            seedInitialSpecialDayIfEmpty()
+            _isLocked.value = false
+            p2p.startLocalServices()
+            withContext(Dispatchers.Main) {
+                onComplete()
+            }
         }
     }
 
@@ -712,6 +816,9 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                     prefsStore.setOnboardingCompleted(true)
                 }
                 val restored = prefsStore.settingsFlow.first()
+                if (restored.myDisplayName.isNotBlank()) {
+                    p2p.updateAdvertisedDeviceName(restored.myDisplayName)
+                }
                 if (restored.myGovernorate.isNotBlank() && restored.myCity.isNotBlank()) {
                     refreshWeatherForLocation(restored.myGovernorate, restored.myCity)
                 }

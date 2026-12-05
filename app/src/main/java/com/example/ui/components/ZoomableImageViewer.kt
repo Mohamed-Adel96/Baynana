@@ -8,6 +8,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,11 +32,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -85,6 +92,10 @@ fun ZoomableImageDialog(
     contentDescription: String,
     closeText: String,
     saveText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ الصورة" else "Save Photo",
+    confirmSaveTitle: String = saveText,
+    confirmSaveBody: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "هل تريد حفظ هذه الصورة في المعرض؟" else "Do you want to save this photo to your gallery?",
+    confirmSaveYesText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ" else "Save",
+    confirmSaveCancelText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "إلغاء" else "Cancel",
     savedSuccessText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تم حفظ الصورة في المعرض ✓" else "Photo saved to Gallery ✓",
     saveFailedText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تعذر حفظ الصورة" else "Could not save photo",
     onDismiss: () -> Unit
@@ -94,6 +105,25 @@ fun ZoomableImageDialog(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var isSaving by remember { mutableStateOf(false) }
+    var showSaveConfirmDialog by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+
+    val executeSavePhoto: () -> Unit = {
+        if (!isSaving) {
+            isSaving = true
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    saveImageModelToGallery(context, imageModel)
+                }
+                isSaving = false
+                Toast.makeText(
+                    context,
+                    if (ok) savedSuccessText else saveFailedText,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -116,12 +146,20 @@ fun ZoomableImageDialog(
                 }
                 .pointerInput(Unit) {
                     detectTapGestures(
+                        onTap = {
+                            showControls = !showControls
+                        },
                         onDoubleTap = {
                             if (scale > 1.5f) {
                                 scale = 1f
                                 offset = Offset.Zero
                             } else {
                                 scale = 4f
+                            }
+                        },
+                        onLongPress = {
+                            if (!isSaving) {
+                                showSaveConfirmDialog = true
                             }
                         }
                     )
@@ -144,30 +182,47 @@ fun ZoomableImageDialog(
                     )
             )
 
-            HeartViewerOverlayControls(
-                scale = scale,
-                closeText = closeText,
-                saveText = saveText,
-                isSaving = isSaving,
-                onSavePhoto = {
-                    if (!isSaving) {
-                        isSaving = true
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                saveImageModelToGallery(context, imageModel)
-                            }
-                            isSaving = false
-                            Toast.makeText(
-                                context,
-                                if (ok) savedSuccessText else saveFailedText,
-                                Toast.LENGTH_SHORT
-                            ).show()
+            AnimatedVisibility(
+                visible = showControls,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                HeartViewerOverlayControls(
+                    scale = scale,
+                    closeText = closeText,
+                    saveText = saveText,
+                    isSaving = isSaving,
+                    onSavePhoto = {
+                        if (!isSaving) {
+                            showSaveConfirmDialog = true
                         }
-                    }
-                },
-                onDismiss = onDismiss
-            )
+                    },
+                    onDismiss = onDismiss
+                )
+            }
         }
+    }
+
+    if (showSaveConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveConfirmDialog = false },
+            title = { Text(confirmSaveTitle) },
+            text = { Text(confirmSaveBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSaveConfirmDialog = false
+                        executeSavePhoto()
+                    }
+                ) { Text(confirmSaveYesText) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveConfirmDialog = false }) {
+                    Text(confirmSaveCancelText)
+                }
+            }
+        )
     }
 }
 

@@ -23,8 +23,43 @@ import java.net.Socket
 data class DiscoveredWifiPeer(
     val serviceName: String,
     val host: String,
-    val port: Int
+    val port: Int,
+    val displayName: String = cleanPeerDisplayName(serviceName, null)
 )
+
+internal fun cleanPeerDisplayName(rawServiceName: String, txtName: String?): String {
+    val fromTxt = txtName?.trim().orEmpty()
+    if (fromTxt.isNotEmpty()) return fromTxt
+    val unescaped = unescapeMdnsString(rawServiceName).trim()
+    val withoutAppPrefix = unescaped
+        .replace(Regex("^Baynana[-_ ]+", RegexOption.IGNORE_CASE), "")
+    val withoutSuffix = withoutAppPrefix
+        .replace(Regex("(?:\\s*\\(\\d+\\))+$"), "")
+        .replace(Regex("[-_]\\d{4}$"), "")
+        .trim()
+    return withoutSuffix.ifBlank { withoutAppPrefix.ifBlank { unescaped } }
+}
+
+private fun unescapeMdnsString(raw: String): String {
+    if (!raw.contains('\\')) return raw
+    val bytes = ArrayList<Byte>(raw.length)
+    var i = 0
+    while (i < raw.length) {
+        if (raw[i] == '\\' && i + 3 < raw.length &&
+            raw[i + 1].isDigit() && raw[i + 2].isDigit() && raw[i + 3].isDigit()
+        ) {
+            val code = raw.substring(i + 1, i + 4).toIntOrNull()
+            if (code != null && code in 0..255) {
+                bytes.add(code.toByte())
+                i += 4
+                continue
+            }
+        }
+        bytes.addAll(raw[i].toString().toByteArray(Charsets.UTF_8).toList())
+        i++
+    }
+    return String(bytes.toByteArray(), Charsets.UTF_8)
+}
 
 class WifiP2pTransport(
     private val context: Context,
@@ -42,15 +77,19 @@ class WifiP2pTransport(
     val discoveredPeers: StateFlow<List<DiscoveredWifiPeer>> = _discoveredPeers.asStateFlow()
 
     private var serverSocket: ServerSocket? = null
-    private var activeSocket: Socket? = null
-    private var outputStream: DataOutputStream? = null
+    @Volatile private var activeSocket: Socket? = null
+    @Volatile private var outputStream: DataOutputStream? = null
     private var serverJob: Job? = null
     private var readerJob: Job? = null
 
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
-    private var registeredServiceName: String? = null
-    private var localPort: Int = 0
+    @Volatile private var registeredServiceName: String? = null
+    @Volatile private var lastAdvertisedLabel: String? = null
+    @Volatile private var localPort: Int = 0
+    @Volatile private var isConnectingOutbound: Boolean = false
+    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
+    private var isResolvingNsd = false
 
     fun getListeningPort(): Int = localPort
 
@@ -66,7 +105,7 @@ class WifiP2pTransport(
                 if (!nif.isUp || nif.isLoopback) continue
                 val ifName = nif.name.orEmpty().lowercase()
                 val baseScore = when {
-                    ifName.startsWith("wlan") || ifName.startsWith("ap") || ifName.contains("wifi") -> 100
+                    ifName.contains("wlan") || ifName.startsWith("ap") || ifName.contains("wifi") || ifName.startsWith("p2p") -> 100
                     ifName.startsWith("eth") -> 80
                     ifName.startsWith("rmnet") || ifName.startsWith("ccmni") ||
                         ifName.startsWith("pdp") || ifName.startsWith("tun") ||
@@ -144,31 +183,17 @@ class WifiP2pTransport(
         stopDiscovery()
         acquireMulticastLock()
         val mgr = nsdManager ?: return
+        synchronized(resolveQueue) {
+            resolveQueue.clear()
+            isResolvingNsd = false
+        }
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {}
             override fun onServiceFound(service: NsdServiceInfo) {
-                val cleanType = service.serviceType.trimEnd('.')
-                if (cleanType != SERVICE_TYPE_NO_DOT) return
+                val cleanType = service.serviceType.trim('.')
+                if (!cleanType.contains(SERVICE_TYPE_NO_DOT, ignoreCase = true)) return
                 if (service.serviceName == registeredServiceName) return
-                runCatching {
-                    @Suppress("DEPRECATION")
-                    mgr.resolveService(service, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                        override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                            @Suppress("DEPRECATION")
-                            val host = serviceInfo.host?.hostAddress ?: return
-                            val port = serviceInfo.port
-                            if (port <= 0) return
-                            val myIp = getLocalIpv4Address()
-                            if (host == myIp && port == localPort) return
-                            val peer = DiscoveredWifiPeer(serviceInfo.serviceName, host, port)
-                            val updated = (_discoveredPeers.value.filterNot {
-                                it.host == host && it.port == port
-                            } + peer)
-                            _discoveredPeers.value = updated
-                        }
-                    })
-                }
+                enqueueResolve(mgr, service)
             }
 
             override fun onServiceLost(service: NsdServiceInfo) {
@@ -192,23 +217,109 @@ class WifiP2pTransport(
         }
     }
 
-    fun connectToPeer(host: String, port: Int) {
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val socket = Socket()
-                socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(host.trim(), port), 8000)
-                attachSocket(socket)
-            }.onFailure { err ->
-                onConnectionError(err.localizedMessage ?: "Wi-Fi connection failed")
-                if (activeSocket == null) {
-                    onConnectionStateChanged(false, null)
+    private fun enqueueResolve(mgr: NsdManager, service: NsdServiceInfo) {
+        val nextToResolve: NsdServiceInfo?
+        synchronized(resolveQueue) {
+            if (resolveQueue.none { it.serviceName == service.serviceName }) {
+                resolveQueue.addLast(service)
+            }
+            if (isResolvingNsd) return
+            nextToResolve = resolveQueue.removeFirstOrNull()
+            if (nextToResolve != null) isResolvingNsd = true
+        }
+        if (nextToResolve != null) {
+            resolveNext(mgr, nextToResolve)
+        }
+    }
+
+    private fun resolveNext(mgr: NsdManager, service: NsdServiceInfo) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            mgr.resolveService(service, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    advanceResolveQueue(mgr)
                 }
+
+                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                    @Suppress("DEPRECATION")
+                    val host = serviceInfo.host?.hostAddress
+                    val port = serviceInfo.port
+                    if (!host.isNullOrBlank() && port > 0) {
+                        val myIp = getLocalIpv4Address()
+                        if (!(host == myIp && port == localPort)) {
+                            val txtDisplay = runCatching {
+                                serviceInfo.attributes?.get("dn")
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?.let { String(it, Charsets.UTF_8) }
+                            }.getOrNull()
+                            val friendlyName = cleanPeerDisplayName(serviceInfo.serviceName, txtDisplay)
+                            val peer = DiscoveredWifiPeer(
+                                serviceName = serviceInfo.serviceName,
+                                host = host,
+                                port = port,
+                                displayName = friendlyName
+                            )
+                            val updated = (_discoveredPeers.value.filterNot {
+                                it.host == host && it.port == port
+                            } + peer)
+                            _discoveredPeers.value = updated
+                        }
+                    }
+                    advanceResolveQueue(mgr)
+                }
+            })
+        }.onFailure {
+            advanceResolveQueue(mgr)
+        }
+    }
+
+    private fun advanceResolveQueue(mgr: NsdManager) {
+        val next: NsdServiceInfo?
+        synchronized(resolveQueue) {
+            next = resolveQueue.removeFirstOrNull()
+            if (next == null) {
+                isResolvingNsd = false
+            }
+        }
+        if (next != null) {
+            resolveNext(mgr, next)
+        }
+    }
+
+    fun hasActiveSocket(): Boolean =
+        activeSocket?.let { it.isConnected && !it.isClosed } == true
+
+    fun connectToPeer(host: String, port: Int, silent: Boolean = false) {
+        if (isConnectingOutbound) return
+        scope.launch(Dispatchers.IO) {
+            isConnectingOutbound = true
+            try {
+                runCatching {
+                    val socket = Socket()
+                    socket.tcpNoDelay = true
+                    socket.keepAlive = true
+                    socket.connect(InetSocketAddress(host.trim(), port), 6000)
+                    attachSocket(socket)
+                }.onFailure { err ->
+                    if (!silent) {
+                        onConnectionError(err.localizedMessage ?: "Wi-Fi connection failed")
+                    }
+                    if (activeSocket == null) {
+                        onConnectionStateChanged(false, null)
+                    }
+                }
+            } finally {
+                isConnectingOutbound = false
             }
         }
     }
 
     fun sendPacketJson(json: String): Boolean {
+        val sock = activeSocket ?: return false
+        if (sock.isClosed || !sock.isConnected) {
+            closeActiveSocket()
+            return false
+        }
         val out = outputStream ?: return false
         return runCatching {
             val bytes = json.toByteArray(Charsets.UTF_8)
@@ -226,7 +337,10 @@ class WifiP2pTransport(
 
     private fun attachSocket(socket: Socket) {
         closeActiveSocketInternal(notifyDisconnected = false)
-        runCatching { socket.tcpNoDelay = true }
+        runCatching {
+            socket.tcpNoDelay = true
+            socket.keepAlive = true
+        }
         activeSocket = socket
         outputStream = DataOutputStream(socket.getOutputStream())
         val remoteLabel = socket.inetAddress?.hostAddress
@@ -249,17 +363,33 @@ class WifiP2pTransport(
         }
     }
 
+    fun updateAdvertisedName(deviceLabel: String) {
+        val trimmed = deviceLabel.trim()
+        if (trimmed.isBlank() || trimmed == lastAdvertisedLabel) return
+        val port = localPort
+        if (port <= 0 || serverSocket?.isClosed != false) return
+        registrationListener?.let { old ->
+            runCatching { nsdManager?.unregisterService(old) }
+        }
+        registrationListener = null
+        registerNsdService(trimmed, port)
+    }
+
     private fun registerNsdService(deviceLabel: String, port: Int) {
         val mgr = nsdManager ?: return
-        val asciiLabel = deviceLabel
-            .replace(Regex("[^a-zA-Z0-9_-]"), "")
-            .take(24)
-            .ifBlank { "Device" }
+        val cleanName = deviceLabel
+            .replace(Regex("[.\\r\\n\\u0000]"), " ")
+            .trim()
+            .take(32)
+            .ifBlank { android.os.Build.MODEL.orEmpty().ifBlank { "Device" } }
+        lastAdvertisedLabel = cleanName
         val suffix = (System.currentTimeMillis() % 10000).toString().padStart(4, '0')
+        val instanceName = "$cleanName-$suffix"
         val serviceInfo = NsdServiceInfo().apply {
-            serviceName = "Baynana-$asciiLabel-$suffix"
+            serviceName = instanceName
             serviceType = SERVICE_TYPE
             setPort(port)
+            runCatching { setAttribute("dn", cleanName) }
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(nsdServiceInfo: NsdServiceInfo) {

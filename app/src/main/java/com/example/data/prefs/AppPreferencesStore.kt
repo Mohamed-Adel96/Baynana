@@ -53,8 +53,16 @@ data class AppSettings(
     val partnerDeviceModel: String = "",
     val partnerMood: String = "🥰",
     val partnerWeather: String = "🌤️",
+    val partnerWeatherTempC: Double? = null,
+    val partnerWeatherCondition: String = "",
+    val partnerAge: Int? = null,
+    val partnerBirthdayEpochDay: Long? = null,
+    val partnerAvatarPath: String? = null,
     val partnerLocationLabel: String = "",
     val partnerSocialLinks: List<SocialLinkItem> = emptyList(),
+    val lastPartnerHost: String = "",
+    val lastPartnerPort: Int = 0,
+    val lastPartnerBtAddress: String = "",
     val isPaired: Boolean = false,
     val lastPairedAt: Long = 0L,
     val homeCoverUri: String? = null,
@@ -102,8 +110,16 @@ class AppPreferencesStore(private val context: Context) {
             partnerDeviceModel = prefs[KEY_PARTNER_DEVICE] ?: "",
             partnerMood = prefs[KEY_PARTNER_MOOD] ?: "🥰",
             partnerWeather = prefs[KEY_PARTNER_WEATHER] ?: "🌤️",
+            partnerWeatherTempC = prefs[KEY_PARTNER_WEATHER_TEMP],
+            partnerWeatherCondition = prefs[KEY_PARTNER_WEATHER_COND] ?: "",
+            partnerAge = prefs[KEY_PARTNER_AGE],
+            partnerBirthdayEpochDay = prefs[KEY_PARTNER_BDAY],
+            partnerAvatarPath = prefs[KEY_PARTNER_AVATAR],
             partnerLocationLabel = prefs[KEY_PARTNER_LOC] ?: "",
             partnerSocialLinks = parseSocialLinks(prefs[KEY_PARTNER_SOCIAL]),
+            lastPartnerHost = prefs[KEY_LAST_PARTNER_HOST] ?: "",
+            lastPartnerPort = prefs[KEY_LAST_PARTNER_PORT] ?: 0,
+            lastPartnerBtAddress = prefs[KEY_LAST_PARTNER_BT] ?: "",
             isPaired = prefs[KEY_IS_PAIRED] ?: false,
             lastPairedAt = prefs[KEY_LAST_PAIRED_AT] ?: 0L,
             homeCoverUri = prefs[KEY_HOME_COVER_URI],
@@ -208,13 +224,23 @@ class AppPreferencesStore(private val context: Context) {
         mood: String,
         weather: String,
         locationLabel: String,
-        socialLinksJson: String
+        socialLinksJson: String,
+        age: Int? = null,
+        birthdayEpochDay: Long? = null,
+        weatherTempC: Double? = null,
+        weatherCondition: String = "",
+        avatarPath: String? = null
     ) {
         context.dataStore.edit {
             if (name.isNotBlank()) it[KEY_PARTNER_NAME] = name
             if (deviceModel.isNotBlank()) it[KEY_PARTNER_DEVICE] = deviceModel
             it[KEY_PARTNER_MOOD] = mood
             it[KEY_PARTNER_WEATHER] = weather
+            if (weatherTempC != null) it[KEY_PARTNER_WEATHER_TEMP] = weatherTempC
+            if (weatherCondition.isNotBlank()) it[KEY_PARTNER_WEATHER_COND] = weatherCondition
+            if (age != null) it[KEY_PARTNER_AGE] = age
+            if (birthdayEpochDay != null) it[KEY_PARTNER_BDAY] = birthdayEpochDay
+            if (!avatarPath.isNullOrBlank()) it[KEY_PARTNER_AVATAR] = avatarPath
             it[KEY_PARTNER_LOC] = locationLabel
             it[KEY_PARTNER_SOCIAL] = socialLinksJson
             it[KEY_IS_PAIRED] = true
@@ -222,10 +248,22 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun saveLastPartnerEndpoint(host: String?, port: Int, btAddress: String?) {
+        context.dataStore.edit {
+            if (!host.isNullOrBlank()) it[KEY_LAST_PARTNER_HOST] = host.trim()
+            if (port in 1..65535) it[KEY_LAST_PARTNER_PORT] = port
+            if (!btAddress.isNullOrBlank()) it[KEY_LAST_PARTNER_BT] = btAddress.trim()
+        }
+    }
+
     suspend fun setDisconnected() {
         context.dataStore.edit {
             it[KEY_IS_PAIRED] = false
         }
+    }
+
+    suspend fun clearAllData() {
+        context.dataStore.edit { it.clear() }
     }
 
     suspend fun setHomeDecoration(coverUri: String?, preset: Int) {
@@ -306,8 +344,16 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_PARTNER_DEVICE = stringPreferencesKey("partner_device")
         private val KEY_PARTNER_MOOD = stringPreferencesKey("partner_mood")
         private val KEY_PARTNER_WEATHER = stringPreferencesKey("partner_weather")
+        private val KEY_PARTNER_WEATHER_TEMP = doublePreferencesKey("partner_weather_temp")
+        private val KEY_PARTNER_WEATHER_COND = stringPreferencesKey("partner_weather_cond")
+        private val KEY_PARTNER_AGE = intPreferencesKey("partner_age")
+        private val KEY_PARTNER_BDAY = longPreferencesKey("partner_bday")
+        private val KEY_PARTNER_AVATAR = stringPreferencesKey("partner_avatar")
         private val KEY_PARTNER_LOC = stringPreferencesKey("partner_loc")
         private val KEY_PARTNER_SOCIAL = stringPreferencesKey("partner_social")
+        private val KEY_LAST_PARTNER_HOST = stringPreferencesKey("last_partner_host")
+        private val KEY_LAST_PARTNER_PORT = intPreferencesKey("last_partner_port")
+        private val KEY_LAST_PARTNER_BT = stringPreferencesKey("last_partner_bt")
         private val KEY_IS_PAIRED = booleanPreferencesKey("is_paired")
         private val KEY_LAST_PAIRED_AT = longPreferencesKey("last_paired_at")
         private val KEY_HOME_COVER_URI = stringPreferencesKey("home_cover_uri")

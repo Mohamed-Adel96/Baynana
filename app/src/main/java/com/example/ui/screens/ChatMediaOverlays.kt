@@ -122,7 +122,11 @@ fun VoiceCallOverlay(
                     }
                 }
                 Spacer(Modifier.height(20.dp))
-                Text(partnerName, style = MaterialTheme.typography.displayMedium)
+                Text(
+                    text = partnerName,
+                    style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = when (callStatus) {

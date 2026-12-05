@@ -25,18 +25,28 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -57,6 +67,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinkOff
@@ -106,7 +117,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -122,6 +135,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -142,6 +156,7 @@ import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import com.example.ui.theme.SoftSageOnline
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -152,6 +167,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun SplashLaunchScreen(strings: AppStrings) {
@@ -836,7 +853,16 @@ fun ProfileSetupScreen(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            val isFormComplete = myName.isNotBlank() && birthdayEpochDay != null && avatarUri != null
+            if (!isFormComplete) {
+                Text(
+                    text = strings.profileSetupRequiredHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(4.dp))
             Button(
                 onClick = {
                     onDone(
@@ -848,7 +874,7 @@ fun ProfileSetupScreen(
                         avatarUri
                     )
                 },
-                enabled = myName.isNotBlank(),
+                enabled = isFormComplete,
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -890,6 +916,10 @@ fun ProfileSetupScreen(
             contentDescription = strings.uploadPhotoOriginalBtn,
             closeText = strings.closeBtn,
             saveText = strings.savePhotoBtn,
+            confirmSaveTitle = strings.savePhotoConfirmTitle,
+            confirmSaveBody = strings.savePhotoConfirmBody,
+            confirmSaveYesText = strings.saveBtn,
+            confirmSaveCancelText = strings.cancelBtn,
             savedSuccessText = strings.photoSavedMsg,
             saveFailedText = strings.photoSaveFailedMsg,
             onDismiss = { showZoomViewer = false }
@@ -900,7 +930,6 @@ fun ProfileSetupScreen(
 @Composable
 fun PairingFullScreen(
     strings: AppStrings,
-    isArabic: Boolean,
     p2pState: P2pUiState,
     wifiPeers: List<DiscoveredWifiPeer>,
     btPeers: List<DiscoveredBluetoothPeer>,
@@ -914,8 +943,7 @@ fun PairingFullScreen(
     onQrScanned: (String) -> Unit,
     onConnectByCode: ((String) -> Boolean)? = null,
     onDisconnect: () -> Unit,
-    onUnpairPartner: (() -> Unit)? = null,
-    onSkipToHome: () -> Unit
+    onUnpairPartner: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -925,26 +953,11 @@ fun PairingFullScreen(
             .padding(20.dp)
             .verticalScroll(rememberScrollState())
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                strings.connectPartner,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
-            TextButton(
-                onClick = onSkipToHome,
-                modifier = Modifier.testTag("pairing_skip_home_button")
-            ) {
-                Text(
-                    if (isArabic) "تخطي للرئيسية" else "Continue to Home",
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
+        Text(
+            strings.connectPartner,
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary
+        )
         Spacer(Modifier.height(10.dp))
         PairingContentBody(
             strings = strings,
@@ -963,6 +976,152 @@ fun PairingFullScreen(
             onDisconnect = onDisconnect,
             onUnpairPartner = onUnpairPartner
         )
+    }
+}
+
+@Composable
+fun PairingSuccessHeartsScreen(
+    strings: AppStrings,
+    partnerName: String?,
+    onFinished: () -> Unit
+) {
+    val scaleAnim = remember { Animatable(0.45f) }
+    val alphaAnim = remember { Animatable(0f) }
+    val heartsProgress = remember { Animatable(0f) }
+
+    val pulseTransition = rememberInfiniteTransition(label = "paired_pulse")
+    val heartBeat by pulseTransition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "paired_heartbeat"
+    )
+
+    val floatingHearts = remember {
+        val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷")
+        List(28) { idx ->
+            Triple(
+                0.08f + ((idx * 37) % 84) / 100f,
+                emojis[idx % emojis.size],
+                22f + ((idx * 11) % 22)
+            ) to Pair((idx % 9) * 0.05f, 0.78f + ((idx * 17) % 40) / 100f)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        launch {
+            alphaAnim.animateTo(1f, tween(320))
+        }
+        launch {
+            scaleAnim.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 280f))
+        }
+        launch {
+            heartsProgress.animateTo(1f, tween(2200, easing = FastOutSlowInEasing))
+        }
+        delay(2400)
+        onFinished()
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
+            .testTag("pairing_success_hearts_screen")
+    ) {
+        val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+        floatingHearts.forEachIndexed { idx, (spec, timing) ->
+            val (xFraction, emoji, sizeSp) = spec
+            val (delayFraction, speedMult) = timing
+            val localT = ((heartsProgress.value - delayFraction) / (1f - delayFraction)).coerceIn(0f, 1f)
+            if (localT > 0f) {
+                val travel = (localT * speedMult).coerceIn(0f, 1f)
+                val yPx = heightPx * (0.94f - travel * 1.05f)
+                val sway = sin(travel * 3f * PI.toFloat() + idx * 0.6f) * 24f
+                val xPx = widthPx * xFraction + sway
+                val pAlpha = when {
+                    travel < 0.14f -> travel / 0.14f
+                    travel > 0.76f -> (1f - travel) / 0.24f
+                    else -> 1f
+                }.coerceIn(0f, 1f)
+                Text(
+                    text = emoji,
+                    fontSize = sizeSp.sp,
+                    modifier = Modifier
+                        .offset { IntOffset(xPx.toInt(), yPx.toInt()) }
+                        .alpha(pAlpha)
+                )
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(28.dp)
+                .scale(scaleAnim.value)
+                .alpha(alphaAnim.value)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(126.dp)
+                    .scale(heartBeat)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                HeartGlow.copy(alpha = 0.28f),
+                                MaterialTheme.colorScheme.primaryContainer
+                            )
+                        )
+                    )
+                    .border(3.dp, HeartGlow, CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = strings.pairedSuccessTitle,
+                    tint = HeartGlow,
+                    modifier = Modifier.size(64.dp)
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = strings.pairedSuccessTitle,
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+            if (!partnerName.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = partnerName,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = HeartGlow,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = strings.pairedSuccessSubtitle,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -1373,6 +1532,10 @@ private fun PairingContentBody(
         }
     }
 
+    LaunchedEffect(Unit) {
+        onRefreshDiscovery()
+    }
+
     LaunchedEffect(p2pState.localIp, p2pState.localPort, p2pState.bluetoothEnabled) {
         qrPayload = myQrPayloadProvider()
         shareableCode = shareableCodeProvider?.invoke() ?: qrPayload
@@ -1571,7 +1734,7 @@ private fun PairingContentBody(
                             Icon(Icons.Default.Wifi, contentDescription = null, tint = themeColor)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(peer.serviceName, style = MaterialTheme.typography.titleMedium, color = themeColor)
+                                Text(peer.displayName, style = MaterialTheme.typography.titleMedium, color = themeColor)
                                 Text("${peer.host}:${peer.port}", style = MaterialTheme.typography.bodyMedium, color = themeColor.copy(alpha = 0.8f))
                             }
                             Text(strings.connectBtn, color = themeColor, fontWeight = FontWeight.Bold)

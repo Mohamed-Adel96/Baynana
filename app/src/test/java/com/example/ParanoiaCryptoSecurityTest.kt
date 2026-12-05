@@ -1,7 +1,13 @@
 package com.example
 
 import com.example.core.crypto.ParanoiaC4Cipher
+import com.example.core.p2p.HomeCoverSyncPayload
+import com.example.core.p2p.ProfileSyncPayload
+import com.example.core.p2p.SyncPacket
+import com.example.core.p2p.cleanPeerDisplayName
 import com.example.core.weather.EgyptLocationsCatalog
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -77,5 +83,68 @@ class ParanoiaCryptoSecurityTest {
             }
         }
         assertEquals("123456789012345", normalized)
+    }
+
+    @Test
+    fun syncPayloads_moshiAndParanoiaC4RoundTrip() {
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val profileAdapter = moshi.adapter(ProfileSyncPayload::class.java)
+        val homeCoverAdapter = moshi.adapter(HomeCoverSyncPayload::class.java)
+        val packetAdapter = moshi.adapter(SyncPacket::class.java)
+
+        val profile = ProfileSyncPayload(
+            displayName = "محمد",
+            partnerNickname = "روحي",
+            mood = "🥰",
+            weather = "☀️",
+            locationLabel = "القاهرة، مدينة نصر",
+            birthdayEpochDay = 9600L,
+            age = 29,
+            socialLinksJson = "[]",
+            weatherTempC = 26.0,
+            weatherCondition = "مشمس",
+            avatarBase64 = "QUJDREVGRw=="
+        )
+        val cover = HomeCoverSyncPayload(
+            coverBase64 = "SE9NRQ==",
+            preset = 2,
+            isReset = false
+        )
+
+        val masterKey = ByteArray(256) { ((it * 17) xor 0x5A).toByte() }
+        val profileEncrypted = ParanoiaC4Cipher.encryptC42048(
+            profileAdapter.toJson(profile).toByteArray(Charsets.UTF_8),
+            masterKey
+        )
+        val coverEncrypted = ParanoiaC4Cipher.encryptC42048(
+            homeCoverAdapter.toJson(cover).toByteArray(Charsets.UTF_8),
+            masterKey
+        )
+
+        val restoredProfile = profileAdapter.fromJson(
+            String(ParanoiaC4Cipher.decryptC42048(profileEncrypted, masterKey), Charsets.UTF_8)
+        )!!
+        val restoredCover = homeCoverAdapter.fromJson(
+            String(ParanoiaC4Cipher.decryptC42048(coverEncrypted, masterKey), Charsets.UTF_8)
+        )!!
+
+        assertEquals("محمد", restoredProfile.displayName)
+        assertEquals(26.0, restoredProfile.weatherTempC)
+        assertEquals("QUJDREVGRw==", restoredProfile.avatarBase64)
+        assertEquals("SE9NRQ==", restoredCover.coverBase64)
+        assertEquals(2, restoredCover.preset)
+
+        val pkt = packetAdapter.fromJson(
+            packetAdapter.toJson(SyncPacket(packetId = "p1", type = "E2EE", senderDeviceId = "dev1", encryptedPayload = "enc"))
+        )!!
+        assertEquals("E2EE", pkt.type)
+    }
+
+    @Test
+    fun cleanPeerDisplayName_prefersTxtAndStripsAppPrefixAndSuffix() {
+        assertEquals("أحمد", cleanPeerDisplayName("Baynana-Device-1234", "أحمد"))
+        assertEquals("أحمد", cleanPeerDisplayName("\\216\\163\\216\\173\\217\\133\\216\\175-0421", null))
+        assertEquals("Sara", cleanPeerDisplayName("Sara-9821 (2)", null))
+        assertEquals("Galaxy S24", cleanPeerDisplayName("Baynana-Galaxy S24-1104", null))
     }
 }

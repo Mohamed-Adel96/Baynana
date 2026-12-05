@@ -206,6 +206,11 @@ class CryptoManager(private val context: Context) {
         prefs.edit().remove(KEY_PIN_SALT).remove(KEY_PIN_HASH).apply()
     }
 
+    @Synchronized
+    fun clearAllCryptoData() {
+        prefs.edit().clear().commit()
+    }
+
     fun verifyPin(pin: String): Boolean {
         val saltStr = prefs.getString(KEY_PIN_SALT, null) ?: return false
         val hashStr = prefs.getString(KEY_PIN_HASH, null) ?: return false

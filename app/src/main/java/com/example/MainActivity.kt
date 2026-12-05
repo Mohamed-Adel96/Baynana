@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -87,6 +88,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -110,6 +114,7 @@ import com.example.ui.screens.OnboardingChoiceScreen
 import com.example.ui.screens.OnboardingWalkthroughScreen
 import com.example.ui.screens.PairingBottomSheet
 import com.example.ui.screens.PairingFullScreen
+import com.example.ui.screens.PairingSuccessHeartsScreen
 import com.example.ui.screens.ProfileAndSettingsScreen
 import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.SasVerificationDialog
@@ -191,26 +196,57 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showSplash by remember { mutableStateOf(true) }
     var onboardingStep by remember { mutableStateOf(OnboardingStep.WALKTHROUGH) }
     var showInitialPairingFlow by remember { mutableStateOf(false) }
+    var showPairingSuccessScreen by remember { mutableStateOf(false) }
     var showPairingSheet by remember { mutableStateOf(false) }
+    var wasInPairingUi by remember { mutableStateOf(false) }
     var activeHeartBurstId by remember { mutableLongStateOf(0L) }
+
+    val mustPairNow = showInitialPairingFlow ||
+        (settings.onboardingCompleted && !settings.isPaired && !p2pState.isVerifiedSession && !showPairingSuccessScreen)
 
     LaunchedEffect(Unit) {
         delay(1100)
         showSplash = false
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.p2p.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(mustPairNow, showPairingSheet) {
+        if (mustPairNow || showPairingSheet) {
+            wasInPairingUi = true
+        }
+    }
+
     LaunchedEffect(p2pState.isVerifiedSession) {
-        if (showInitialPairingFlow && p2pState.isVerifiedSession) {
+        if (p2pState.isVerifiedSession && (wasInPairingUi || mustPairNow || showPairingSheet)) {
+            showPairingSuccessScreen = true
             showInitialPairingFlow = false
+            showPairingSheet = false
+            wasInPairingUi = false
         }
     }
 
     LaunchedEffect(Unit) {
         vm.p2p.heartBurstEvents.collect { ts ->
             activeHeartBurstId = ts
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.p2p.callOfflineEvents.collect {
+            snackbarHostState.showSnackbar(strings.partnerNotConnectedCallMsg)
         }
     }
 
@@ -243,6 +279,12 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
         if (granted) vm.p2p.startVoiceCallOffer()
     }
 
+    val answerCallAudioLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        vm.p2p.acceptIncomingCall()
+    }
+
     val triggerVoiceCall = {
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
@@ -254,34 +296,23 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
         }
     }
 
+    val answerVoiceCall = {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            vm.p2p.acceptIncomingCall()
+        } else {
+            answerCallAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         BaynanaTheme(themeMode = settings.themeMode, isArabic = isArabic) {
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     showSplash -> {
                         SplashLaunchScreen(strings = strings)
-                    }
-                    showInitialPairingFlow -> {
-                        BackHandler { showInitialPairingFlow = false }
-                        PairingFullScreen(
-                            strings = strings,
-                            isArabic = isArabic,
-                            p2pState = p2pState,
-                            wifiPeers = wifiPeers,
-                            btPeers = btPeers,
-                            isPaired = settings.isPaired,
-                            myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
-                            shareableCodeProvider = { vm.p2p.buildShareablePairingCode() },
-                            onRefreshDiscovery = vm.p2p::refreshDiscovery,
-                            onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
-                            onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
-                            onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
-                            onQrScanned = { raw -> vm.p2p.connectUsingPairingCode(raw) },
-                            onConnectByCode = { code -> vm.p2p.connectUsingPairingCode(code) },
-                            onDisconnect = vm.p2p::disconnectTransportOnly,
-                            onUnpairPartner = vm.p2p::unpairKeepLocalData,
-                            onSkipToHome = { showInitialPairingFlow = false }
-                        )
                     }
                     !settings.onboardingCompleted -> {
                         when (onboardingStep) {
@@ -340,6 +371,36 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             biometricEnabled = settings.biometricLockEnabled,
                             onVerifyPin = vm::unlockWithPin,
                             onBiometricSuccess = vm::unlockAppWithBiometric
+                        )
+                    }
+                    showPairingSuccessScreen -> {
+                        BackHandler {}
+                        PairingSuccessHeartsScreen(
+                            strings = strings,
+                            partnerName = settings.partnerNickname.ifBlank {
+                                settings.partnerName.ifBlank { p2pState.connectedPeerLabel }
+                            },
+                            onFinished = { showPairingSuccessScreen = false }
+                        )
+                    }
+                    mustPairNow -> {
+                        BackHandler {}
+                        PairingFullScreen(
+                            strings = strings,
+                            p2pState = p2pState,
+                            wifiPeers = wifiPeers,
+                            btPeers = btPeers,
+                            isPaired = settings.isPaired,
+                            myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
+                            shareableCodeProvider = { vm.p2p.buildShareablePairingCode() },
+                            onRefreshDiscovery = vm.p2p::refreshDiscovery,
+                            onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
+                            onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
+                            onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
+                            onQrScanned = { raw -> vm.p2p.connectUsingPairingCode(raw) },
+                            onConnectByCode = { code -> vm.p2p.connectUsingPairingCode(code) },
+                            onDisconnect = vm.p2p::disconnectTransportOnly,
+                            onUnpairPartner = vm.p2p::unpairKeepLocalData
                         )
                     }
                     else -> {
@@ -488,7 +549,10 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 },
                                                 onClearNotifications = vm::clearNotifications,
                                                 onMarkNotificationsRead = vm::markNotificationsRead,
-                                                onDisconnectPartner = vm.p2p::unpairKeepLocalData
+                                                onDisconnectPartner = {
+                                                    vm.p2p.unpairKeepLocalData()
+                                                    showInitialPairingFlow = true
+                                                }
                                             )
                                         }
 
@@ -605,7 +669,18 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                         errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file"
                                                     )
                                                 },
-                                                onUnpairKeepLocalData = vm.p2p::unpairKeepLocalData,
+                                                onUnpairKeepLocalData = {
+                                                    vm.p2p.unpairKeepLocalData()
+                                                    showInitialPairingFlow = true
+                                                },
+                                                onUnpairAndWipeAllData = {
+                                                    vm.disconnectAndWipeAllData {
+                                                        onboardingStep = OnboardingStep.WALKTHROUGH
+                                                        showInitialPairingFlow = false
+                                                        showPairingSheet = false
+                                                        showPairingSuccessScreen = false
+                                                    }
+                                                },
                                                 onOpenPairing = { showPairingSheet = true }
                                             )
                                         }
@@ -635,11 +710,11 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                     partnerName = settings.partnerNickname.ifBlank {
                         settings.partnerName.ifBlank { if (isArabic) "شريكي" else "Partner" }
                     },
-                    partnerAvatarPath = null,
+                    partnerAvatarPath = settings.partnerAvatarPath,
                     callStatus = p2pState.callStatus,
                     isMuted = isMuted,
                     isSpeakerOn = isSpeakerOn,
-                    onAnswer = vm.p2p::acceptIncomingCall,
+                    onAnswer = answerVoiceCall,
                     onEndOrReject = vm.p2p::endOrRejectVoiceCall,
                     onToggleMute = vm.p2p.voiceCallEngine::toggleMute,
                     onToggleSpeaker = vm.p2p.voiceCallEngine::toggleSpeaker

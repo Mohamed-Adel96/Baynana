@@ -44,11 +44,12 @@ class BluetoothTransport(
     val peers: StateFlow<List<DiscoveredBluetoothPeer>> = _peers.asStateFlow()
 
     private var serverSocket: BluetoothServerSocket? = null
-    private var activeSocket: BluetoothSocket? = null
-    private var outputStream: DataOutputStream? = null
+    @Volatile private var activeSocket: BluetoothSocket? = null
+    @Volatile private var outputStream: DataOutputStream? = null
     private var serverJob: Job? = null
     private var readerJob: Job? = null
     private var receiverRegistered = false
+    @Volatile private var isConnectingOutbound = false
 
     private val discoveryReceiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
@@ -147,36 +148,51 @@ class BluetoothTransport(
         }
     }
 
+    fun hasActiveSocket(): Boolean = activeSocket?.isConnected == true
+
     @SuppressLint("MissingPermission")
-    fun connectToAddress(address: String) {
+    fun connectToAddress(address: String, silent: Boolean = false) {
         val btAdapter = adapter ?: run {
-            onConnectionError("Bluetooth unavailable")
+            if (!silent) onConnectionError("Bluetooth unavailable")
             return
         }
         if (!btAdapter.isEnabled) {
-            onConnectionError("Bluetooth is turned off")
+            if (!silent) onConnectionError("Bluetooth is turned off")
             return
         }
+        if (isConnectingOutbound) return
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                if (btAdapter.isDiscovering) btAdapter.cancelDiscovery()
-                val device = btAdapter.getRemoteDevice(address)
-                val socket = runCatching {
-                    device.createRfcommSocketToServiceRecord(SERVICE_UUID).apply { connect() }
-                }.getOrElse {
-                    device.createInsecureRfcommSocketToServiceRecord(SERVICE_UUID).apply { connect() }
+            isConnectingOutbound = true
+            try {
+                runCatching {
+                    if (btAdapter.isDiscovering) btAdapter.cancelDiscovery()
+                    val device = btAdapter.getRemoteDevice(address)
+                    val socket = runCatching {
+                        device.createRfcommSocketToServiceRecord(SERVICE_UUID).apply { connect() }
+                    }.getOrElse {
+                        device.createInsecureRfcommSocketToServiceRecord(SERVICE_UUID).apply { connect() }
+                    }
+                    attachSocket(socket)
+                }.onFailure { err ->
+                    if (!silent) {
+                        onConnectionError(err.localizedMessage ?: "Bluetooth connection failed")
+                    }
+                    if (activeSocket == null) {
+                        onConnectionStateChanged(false, null)
+                    }
                 }
-                attachSocket(socket)
-            }.onFailure { err ->
-                onConnectionError(err.localizedMessage ?: "Bluetooth connection failed")
-                if (activeSocket == null) {
-                    onConnectionStateChanged(false, null)
-                }
+            } finally {
+                isConnectingOutbound = false
             }
         }
     }
 
     fun sendPacketJson(json: String): Boolean {
+        val sock = activeSocket ?: return false
+        if (!sock.isConnected) {
+            closeActiveSocket()
+            return false
+        }
         val out = outputStream ?: return false
         return runCatching {
             val bytes = json.toByteArray(Charsets.UTF_8)

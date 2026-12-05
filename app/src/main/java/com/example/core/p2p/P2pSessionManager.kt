@@ -1,6 +1,8 @@
 package com.example.core.p2p
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Base64
 import com.example.core.audio.VoiceCallEngine
@@ -18,6 +20,7 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,9 +29,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 enum class TransportChannel {
     NONE,
@@ -79,20 +85,32 @@ class P2pSessionManager(
     private val ackAdapter = moshi.adapter(AckSyncPayload::class.java)
     private val letterAdapter = moshi.adapter(LoveLetterSyncPayload::class.java)
     private val memoryAdapter = moshi.adapter(MemorySyncPayload::class.java)
+    private val memoryMetaAdapter = moshi.adapter(MemoryMetaSyncPayload::class.java)
     private val noteAdapter = moshi.adapter(NoteSyncPayload::class.java)
     private val calendarAdapter = moshi.adapter(CalendarSyncPayload::class.java)
     private val profileAdapter = moshi.adapter(ProfileSyncPayload::class.java)
+    private val homeCoverAdapter = moshi.adapter(HomeCoverSyncPayload::class.java)
+    private val deleteAdapter = moshi.adapter(DeleteSyncPayload::class.java)
     private val voiceAdapter = moshi.adapter(VoiceSignalPayload::class.java)
 
     private val _state = MutableStateFlow(P2pUiState())
     val state: StateFlow<P2pUiState> = _state.asStateFlow()
 
-    private val _heartBurstEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    private val burstSeq = AtomicLong(1L)
+    private val _heartBurstEvents = MutableSharedFlow<Long>(extraBufferCapacity = 16)
     val heartBurstEvents: SharedFlow<Long> = _heartBurstEvents.asSharedFlow()
+
+    private val _callOfflineEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    val callOfflineEvents: SharedFlow<Long> = _callOfflineEvents.asSharedFlow()
 
     @Volatile private var sessionKey: ByteArray? = null
     @Volatile private var pendingSessionKey: ByteArray? = null
     @Volatile private var activeChannel: TransportChannel = TransportChannel.NONE
+    @Volatile private var lastRemoteIp: String? = null
+    private val earlyE2eeBuffer = ArrayDeque<String>()
+    private var autoReconnectJob: Job? = null
+    private var peerObserverJob: Job? = null
+    @Volatile private var lastAutoAttemptMs: Long = 0L
 
     val wifiTransport: WifiP2pTransport = WifiP2pTransport(
         context = context,
@@ -132,11 +150,15 @@ class P2pSessionManager(
     fun startLocalServices() {
         scope.launch(Dispatchers.IO) {
             val settings = prefs.settingsFlow.first()
-            val label = settings.myDisplayName.ifBlank { settings.myDeviceId }
-            wifiTransport.startServerAndAdvertise(label)
+            val label = settings.myDisplayName.ifBlank { Build.MODEL }
+            if (!wifiTransport.isServerRunning()) {
+                wifiTransport.startServerAndAdvertise(label)
+            } else {
+                wifiTransport.updateAdvertisedName(label)
+            }
             wifiTransport.startDiscovery()
             if (bluetoothTransport.isBluetoothEnabled()) {
-                bluetoothTransport.startServer()
+                bluetoothTransport.ensureServerStarted()
                 bluetoothTransport.refreshBondedDevices()
             }
             _state.value = _state.value.copy(
@@ -144,15 +166,121 @@ class P2pSessionManager(
                 localPort = wifiTransport.getListeningPort(),
                 bluetoothEnabled = bluetoothTransport.isBluetoothEnabled()
             )
+            startAutoReconnectMonitor()
+        }
+    }
+
+    fun updateAdvertisedDeviceName(name: String) {
+        scope.launch(Dispatchers.IO) {
+            val label = name.trim().ifBlank { Build.MODEL }
+            if (!wifiTransport.isServerRunning()) {
+                wifiTransport.startServerAndAdvertise(label)
+            } else {
+                wifiTransport.updateAdvertisedName(label)
+            }
+        }
+    }
+
+    fun onAppForegrounded() {
+        scope.launch(Dispatchers.IO) {
+            val settings = prefs.settingsFlow.first()
+            val label = settings.myDisplayName.ifBlank { Build.MODEL }
+            if (!wifiTransport.isServerRunning()) {
+                wifiTransport.startServerAndAdvertise(label)
+                wifiTransport.startDiscovery()
+            } else {
+                wifiTransport.updateAdvertisedName(label)
+            }
+            if (bluetoothTransport.isBluetoothEnabled()) {
+                bluetoothTransport.ensureServerStarted()
+            }
+            _state.value = _state.value.copy(
+                localIp = wifiTransport.getLocalIpv4Address(),
+                localPort = wifiTransport.getListeningPort(),
+                bluetoothEnabled = bluetoothTransport.isBluetoothEnabled()
+            )
+            if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
+                attemptAutoReconnectToPairedPartner(forceImmediate = true)
+            }
+        }
+    }
+
+    private fun startAutoReconnectMonitor() {
+        if (peerObserverJob == null || peerObserverJob?.isActive != true) {
+            peerObserverJob = scope.launch(Dispatchers.IO) {
+                wifiTransport.discoveredPeers.collect { peers ->
+                    if (peers.isNotEmpty() &&
+                        !_state.value.isConnected &&
+                        _state.value.sasPrompt == null &&
+                        crypto.getSavedPartnerPublicKey() != null
+                    ) {
+                        attemptAutoReconnectToPairedPartner(forceImmediate = true)
+                    }
+                }
+            }
+        }
+        if (autoReconnectJob == null || autoReconnectJob?.isActive != true) {
+            autoReconnectJob = scope.launch(Dispatchers.IO) {
+                while (isActive) {
+                    delay(8_000)
+                    if (!_state.value.isConnected &&
+                        _state.value.sasPrompt == null &&
+                        crypto.getSavedPartnerPublicKey() != null
+                    ) {
+                        if (!wifiTransport.isServerRunning()) {
+                            val s = prefs.settingsFlow.first()
+                            wifiTransport.startServerAndAdvertise(s.myDisplayName.ifBlank { Build.MODEL })
+                            wifiTransport.startDiscovery()
+                        }
+                        attemptAutoReconnectToPairedPartner(forceImmediate = false)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun attemptAutoReconnectToPairedPartner(forceImmediate: Boolean) {
+        if (_state.value.isConnected || _state.value.sasPrompt != null) return
+        val savedPartnerKey = crypto.getSavedPartnerPublicKey() ?: return
+        val now = System.currentTimeMillis()
+        val cooldown = if (forceImmediate) 2_500L else 7_000L
+        if (now - lastAutoAttemptMs < cooldown) return
+        lastAutoAttemptMs = now
+
+        val s = prefs.settingsFlow.first()
+        val myPub = crypto.getPublicKeyBase64()
+        // Deterministic stagger when already paired so one side doesn't collide with the other's dial
+        if (!forceImmediate && myPub > savedPartnerKey) {
+            delay(1_200)
+            if (_state.value.isConnected || wifiTransport.hasActiveSocket()) return
+        }
+
+        val wifiPeer = wifiTransport.discoveredPeers.value.firstOrNull { peer ->
+            val myIp = wifiTransport.getLocalIpv4Address()
+            val myPort = wifiTransport.getListeningPort()
+            !(peer.host == myIp && peer.port == myPort)
+        }
+        if (wifiPeer != null) {
+            wifiTransport.connectToPeer(wifiPeer.host, wifiPeer.port, silent = true)
+            return
+        }
+        if (s.lastPartnerHost.isNotBlank() && s.lastPartnerPort in 1..65535) {
+            wifiTransport.connectToPeer(s.lastPartnerHost, s.lastPartnerPort, silent = true)
+            return
+        }
+        if (s.lastPartnerBtAddress.isNotBlank() && bluetoothTransport.isBluetoothEnabled()) {
+            bluetoothTransport.connectToAddress(s.lastPartnerBtAddress, silent = true)
         }
     }
 
     fun refreshDiscovery() {
         scope.launch(Dispatchers.IO) {
+            val settings = prefs.settingsFlow.first()
+            val label = settings.myDisplayName.ifBlank { Build.MODEL }
             if (!wifiTransport.isServerRunning()) {
-                val settings = prefs.settingsFlow.first()
-                val label = settings.myDisplayName.ifBlank { settings.myDeviceId }
                 wifiTransport.startServerAndAdvertise(label)
+            } else {
+                wifiTransport.updateAdvertisedName(label)
             }
             wifiTransport.startDiscovery()
             if (bluetoothTransport.isBluetoothEnabled()) {
@@ -164,6 +292,9 @@ class P2pSessionManager(
                 bluetoothEnabled = bluetoothTransport.isBluetoothEnabled(),
                 connectionError = null
             )
+            if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
+                attemptAutoReconnectToPairedPartner(forceImmediate = true)
+            }
         }
     }
 
@@ -175,7 +306,7 @@ class P2pSessionManager(
         val settings = prefs.settingsFlow.first()
         val devId = prefs.ensureDeviceId()
         if (!wifiTransport.isServerRunning()) {
-            val label = settings.myDisplayName.ifBlank { devId }
+            val label = settings.myDisplayName.ifBlank { Build.MODEL }
             wifiTransport.startServerAndAdvertise(label)
             repeat(12) {
                 if (wifiTransport.getListeningPort() > 0) return@repeat
@@ -212,12 +343,18 @@ class P2pSessionManager(
         pendingSessionKey = null
         val host = parsed.host
         if (!host.isNullOrBlank() && parsed.port in 1..65535) {
+            scope.launch(Dispatchers.IO) {
+                prefs.saveLastPartnerEndpoint(host.trim(), parsed.port, parsed.bluetoothAddress)
+            }
             wifiTransport.connectToPeer(host.trim(), parsed.port)
             return true
         }
         val btAddr = parsed.bluetoothAddress?.takeIf { it.isNotBlank() }
             ?: bluetoothTransport.findPeerAddressByName(parsed.displayName)
         if (!btAddr.isNullOrBlank()) {
+            scope.launch(Dispatchers.IO) {
+                prefs.saveLastPartnerEndpoint(null, 0, btAddr)
+            }
             bluetoothTransport.connectToAddress(btAddr)
             return true
         }
@@ -268,6 +405,9 @@ class P2pSessionManager(
 
     fun connectWifiPeer(peer: DiscoveredWifiPeer) {
         _state.value = _state.value.copy(connectionError = null)
+        scope.launch(Dispatchers.IO) {
+            prefs.saveLastPartnerEndpoint(peer.host, peer.port, null)
+        }
         wifiTransport.connectToPeer(peer.host, peer.port)
     }
 
@@ -288,11 +428,17 @@ class P2pSessionManager(
             return
         }
         _state.value = _state.value.copy(connectionError = null)
+        scope.launch(Dispatchers.IO) {
+            prefs.saveLastPartnerEndpoint(finalHost, finalPort, null)
+        }
         wifiTransport.connectToPeer(finalHost, finalPort)
     }
 
     fun connectBluetoothPeer(peer: DiscoveredBluetoothPeer) {
         _state.value = _state.value.copy(connectionError = null)
+        scope.launch(Dispatchers.IO) {
+            prefs.saveLastPartnerEndpoint(null, 0, peer.address)
+        }
         bluetoothTransport.connectToAddress(peer.address)
     }
 
@@ -321,13 +467,15 @@ class P2pSessionManager(
     fun rejectSasVerification() {
         pendingSessionKey = null
         sessionKey = null
+        synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
         _state.value = _state.value.copy(sasPrompt = null, isVerifiedSession = false)
         disconnectTransportOnly()
     }
 
     private fun confirmVerifiedSession(prompt: SasPromptState) {
         crypto.savePartnerPublicKey(prompt.partnerPublicKeyBase64)
-        sessionKey = pendingSessionKey ?: crypto.deriveSharedSessionKey(prompt.partnerPublicKeyBase64)
+        val key = pendingSessionKey ?: crypto.deriveSharedSessionKey(prompt.partnerPublicKeyBase64)
+        sessionKey = key
         pendingSessionKey = null
         _state.value = _state.value.copy(
             sasPrompt = null,
@@ -336,16 +484,38 @@ class P2pSessionManager(
         )
         scope.launch(Dispatchers.IO) {
             prompt.handshake?.let { h ->
+                val avatarFile = savePartnerAvatarFromBase64(h.avatarBase64)
                 prefs.updatePartnerFromSync(
                     name = h.displayName,
                     deviceModel = h.deviceModel,
                     mood = h.mood,
                     weather = h.weather,
                     locationLabel = h.locationLabel,
-                    socialLinksJson = h.socialLinksJson
+                    socialLinksJson = h.socialLinksJson,
+                    age = h.age,
+                    birthdayEpochDay = h.birthdayEpochDay,
+                    weatherTempC = h.weatherTempC,
+                    weatherCondition = h.weatherCondition,
+                    avatarPath = avatarFile
                 )
+                prefs.saveLastPartnerEndpoint(lastRemoteIp, h.listeningPort, h.bluetoothAddress)
             }
+            replayEarlyE2eeBuffer(key)
+            pushFullStateSnapshotToPartner(key)
             flushPendingOutbox()
+        }
+    }
+
+    private fun replayEarlyE2eeBuffer(key: ByteArray) {
+        val buffered: List<String>
+        synchronized(earlyE2eeBuffer) {
+            buffered = earlyE2eeBuffer.toList()
+            earlyE2eeBuffer.clear()
+        }
+        for (enc in buffered) {
+            val plain = runCatching { crypto.decryptString(enc, key) }.getOrNull() ?: continue
+            val inner = runCatching { innerAdapter.fromJson(plain) }.getOrNull() ?: continue
+            dispatchInnerAction(inner)
         }
     }
 
@@ -353,6 +523,7 @@ class P2pSessionManager(
         voiceCallEngine.stopAudioStream()
         sessionKey = null
         pendingSessionKey = null
+        synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
         wifiTransport.closeActiveSocket()
         bluetoothTransport.closeActiveSocket()
         _state.value = _state.value.copy(
@@ -367,8 +538,17 @@ class P2pSessionManager(
 
     fun unpairKeepLocalData() {
         scope.launch(Dispatchers.IO) {
-            sendEncryptedAction(ACTION_DISCONNECT, UUID.randomUUID().toString(), "")
+            val key = sessionKey
+            if (_state.value.isConnected && _state.value.isVerifiedSession && key != null) {
+                runCatching {
+                    transmitEncryptedInner(
+                        InnerAction(action = ACTION_DISCONNECT, itemId = UUID.randomUUID().toString(), jsonBody = ""),
+                        key
+                    )
+                }
+            }
             crypto.savePartnerPublicKey(null)
+            prefs.saveLastPartnerEndpoint("", 0, "")
             prefs.setDisconnected()
             sessionKey = null
             pendingSessionKey = null
@@ -376,9 +556,28 @@ class P2pSessionManager(
         }
     }
 
+    suspend fun wipeAllSecurityAndTransport() {
+        val key = sessionKey
+        if (_state.value.isConnected && _state.value.isVerifiedSession && key != null) {
+            runCatching {
+                transmitEncryptedInner(
+                    InnerAction(action = ACTION_DISCONNECT, itemId = UUID.randomUUID().toString(), jsonBody = ""),
+                    key
+                )
+            }
+        }
+        disconnectTransportOnly()
+        wifiTransport.stopServerAndAdvertise()
+        bluetoothTransport.stopServer()
+        crypto.clearAllCryptoData()
+    }
+
     private fun handleTransportState(channel: TransportChannel, connected: Boolean, label: String?) {
         if (connected) {
             activeChannel = channel
+            if (channel == TransportChannel.WIFI_LAN && !label.isNullOrBlank()) {
+                lastRemoteIp = label
+            }
             _state.value = _state.value.copy(
                 isConnected = true,
                 activeChannel = channel,
@@ -391,6 +590,9 @@ class P2pSessionManager(
         } else if (activeChannel == channel) {
             activeChannel = TransportChannel.NONE
             voiceCallEngine.stopAudioStream()
+            sessionKey = null
+            pendingSessionKey = null
+            synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
             _state.value = _state.value.copy(
                 isConnected = false,
                 isVerifiedSession = false,
@@ -415,7 +617,14 @@ class P2pSessionManager(
                 mood = s.myMood,
                 weather = s.myWeather,
                 locationLabel = s.myLocationLabel,
-                socialLinksJson = prefs.serializeSocialLinks(s.mySocialLinks)
+                socialLinksJson = prefs.serializeSocialLinks(s.mySocialLinks),
+                age = s.myAge,
+                birthdayEpochDay = s.myBirthdayEpochDay,
+                weatherTempC = s.myWeatherTempC,
+                weatherCondition = s.myWeatherCondition,
+                avatarBase64 = encodeImageForSync(s.myAvatarPath, maxDim = 900, quality = 80),
+                listeningPort = wifiTransport.getListeningPort(),
+                bluetoothAddress = bluetoothTransport.getLocalAdapterAddress()
             )
             val pkt = SyncPacket(
                 packetId = UUID.randomUUID().toString(),
@@ -424,6 +633,43 @@ class P2pSessionManager(
                 handshake = hello
             )
             sendRawJson(packetAdapter.toJson(pkt))
+        }
+    }
+
+    suspend fun pushFullStateSnapshotToPartner(overrideKey: ByteArray? = null) {
+        val key = overrideKey ?: sessionKey ?: return
+        val s = prefs.settingsFlow.first()
+        val profilePayload = ProfileSyncPayload(
+            displayName = s.myDisplayName,
+            partnerNickname = s.partnerNickname,
+            mood = s.myMood,
+            weather = s.myWeather,
+            locationLabel = s.myLocationLabel.ifBlank {
+                listOf(s.myCity, s.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+            },
+            birthdayEpochDay = s.myBirthdayEpochDay,
+            age = s.myAge,
+            socialLinksJson = prefs.serializeSocialLinks(s.mySocialLinks),
+            weatherTempC = s.myWeatherTempC,
+            weatherCondition = s.myWeatherCondition,
+            avatarBase64 = encodeImageForSync(s.myAvatarPath, maxDim = 900, quality = 80)
+        )
+        transmitEncryptedInner(
+            InnerAction(ACTION_PROFILE, "profile", profileAdapter.toJson(profilePayload)),
+            key
+        )
+
+        if (!s.homeCoverUri.isNullOrBlank() || s.homeCoverPreset != 0) {
+            val coverB64 = encodeImageForSync(s.homeCoverUri, maxDim = 1280, quality = 82)
+            val coverPayload = HomeCoverSyncPayload(
+                coverBase64 = coverB64,
+                preset = s.homeCoverPreset,
+                isReset = false
+            )
+            transmitEncryptedInner(
+                InnerAction(ACTION_HOME_COVER, "home_cover", homeCoverAdapter.toJson(coverPayload)),
+                key
+            )
         }
     }
 
@@ -451,6 +697,9 @@ class P2pSessionManager(
                         createdAt = System.currentTimeMillis()
                     )
                 )
+            }
+            if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
+                attemptAutoReconnectToPairedPartner(forceImmediate = true)
             }
         }
     }
@@ -498,19 +747,28 @@ class P2pSessionManager(
                     if (crypto.isSamePublicKeyConstantTime(savedKey, h.publicKeyBase64)) {
                         sessionKey = derivedKey
                         pendingSessionKey = null
+                        val avatarPath = savePartnerAvatarFromBase64(h.avatarBase64)
                         prefs.updatePartnerFromSync(
                             name = h.displayName,
                             deviceModel = h.deviceModel,
                             mood = h.mood,
                             weather = h.weather,
                             locationLabel = h.locationLabel,
-                            socialLinksJson = h.socialLinksJson
+                            socialLinksJson = h.socialLinksJson,
+                            age = h.age,
+                            birthdayEpochDay = h.birthdayEpochDay,
+                            weatherTempC = h.weatherTempC,
+                            weatherCondition = h.weatherCondition,
+                            avatarPath = avatarPath
                         )
+                        prefs.saveLastPartnerEndpoint(lastRemoteIp, h.listeningPort, h.bluetoothAddress)
                         _state.value = _state.value.copy(
                             isVerifiedSession = true,
                             sasPrompt = null,
                             connectedPeerLabel = h.displayName
                         )
+                        replayEarlyE2eeBuffer(derivedKey)
+                        pushFullStateSnapshotToPartner(derivedKey)
                         flushPendingOutbox()
                     } else {
                         // Strict gate: do NOT assign sessionKey or trust profile data until 15-digit code is verified
@@ -531,9 +789,17 @@ class P2pSessionManager(
                 }
             }
             TYPE_E2EE -> {
-                // Reject encrypted packets until pairing verification has succeeded
-                if (!_state.value.isVerifiedSession) return
                 val enc = pkt.encryptedPayload ?: return
+                // If user hasn't finished SAS verification yet, buffer encrypted blob until SAS passes (never decrypt yet)
+                if (!_state.value.isVerifiedSession) {
+                    if (_state.value.sasPrompt != null) {
+                        synchronized(earlyE2eeBuffer) {
+                            if (earlyE2eeBuffer.size >= 40) earlyE2eeBuffer.removeFirst()
+                            earlyE2eeBuffer.addLast(enc)
+                        }
+                    }
+                    return
+                }
                 val key = sessionKey ?: return
                 val plain = runCatching { crypto.decryptString(enc, key) }.getOrNull() ?: return
                 val inner = runCatching { innerAdapter.fromJson(plain) }.getOrNull() ?: return
@@ -618,7 +884,9 @@ class P2pSessionManager(
                 }
                 ACTION_MEMORY -> {
                     val m = memoryAdapter.fromJson(inner.jsonBody) ?: return@launch
-                    val path = decodeMediaIfPresent(m.id, m.imageBase64, "${m.id}.jpg") ?: return@launch
+                    val fileName = m.mediaName?.takeIf { it.isNotBlank() }
+                        ?: if (m.albumName.equals("Videos", ignoreCase = true)) "${m.id}.mp4" else "${m.id}.jpg"
+                    val path = decodeMediaIfPresent(m.id, m.imageBase64, fileName) ?: return@launch
                     db.memoryPhotoDao().upsert(
                         MemoryPhotoEntity(
                             id = m.id,
@@ -634,13 +902,21 @@ class P2pSessionManager(
                         ActivityNotificationEntity(
                             id = UUID.randomUUID().toString(),
                             kind = "memory",
-                            titleAr = "صورة جديدة في ذكرياتكم",
-                            titleEn = "New photo in Stories",
+                            titleAr = "ذكرى جديدة في ألبومكم",
+                            titleEn = "New memory in Stories",
                             bodyAr = m.caption.ifBlank { m.albumName },
                             bodyEn = m.caption.ifBlank { m.albumName },
                             createdAt = System.currentTimeMillis()
                         )
                     )
+                }
+                ACTION_MEMORY_UPDATE -> {
+                    val m = memoryMetaAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    db.memoryPhotoDao().updateMeta(m.id, m.caption, m.albumName, m.storyDateEpochDay, m.updatedAt)
+                }
+                ACTION_MEMORY_DELETE -> {
+                    val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    db.memoryPhotoDao().deleteById(d.id)
                 }
                 ACTION_NOTE -> {
                     val n = noteAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -656,6 +932,10 @@ class P2pSessionManager(
                             updatedAt = n.updatedAt
                         )
                     )
+                }
+                ACTION_NOTE_DELETE -> {
+                    val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    db.sharedNoteDao().deleteById(d.id)
                 }
                 ACTION_CALENDAR -> {
                     val c = calendarAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -678,19 +958,46 @@ class P2pSessionManager(
                         )
                     )
                 }
+                ACTION_CALENDAR_DELETE -> {
+                    val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    db.calendarDao().deleteById(d.id)
+                }
                 ACTION_PROFILE -> {
                     val p = profileAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    val avatarPath = savePartnerAvatarFromBase64(p.avatarBase64)
                     prefs.updatePartnerFromSync(
                         name = p.displayName,
                         deviceModel = "",
                         mood = p.mood,
                         weather = p.weather,
                         locationLabel = p.locationLabel,
-                        socialLinksJson = p.socialLinksJson
+                        socialLinksJson = p.socialLinksJson,
+                        age = p.age,
+                        birthdayEpochDay = p.birthdayEpochDay,
+                        weatherTempC = p.weatherTempC,
+                        weatherCondition = p.weatherCondition,
+                        avatarPath = avatarPath
                     )
                 }
+                ACTION_HOME_COVER -> {
+                    val hc = homeCoverAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    when {
+                        hc.isReset -> prefs.resetHomeDecoration()
+                        !hc.coverBase64.isNullOrBlank() -> {
+                            val coverPath = decodeMediaIfPresent(
+                                "home_cover_${System.currentTimeMillis()}",
+                                hc.coverBase64,
+                                "partner_cover.jpg"
+                            )
+                            if (coverPath != null) {
+                                prefs.setHomeDecoration(coverPath, 0)
+                            }
+                        }
+                        else -> prefs.setHomeDecoration(null, hc.preset)
+                    }
+                }
                 ACTION_HEART_BURST -> {
-                    _heartBurstEvents.tryEmit(System.currentTimeMillis())
+                    _heartBurstEvents.tryEmit(burstSeq.incrementAndGet())
                 }
                 ACTION_VOICE_SIGNAL -> {
                     val v = voiceAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -710,6 +1017,8 @@ class P2pSessionManager(
                     }
                 }
                 ACTION_DISCONNECT -> {
+                    crypto.savePartnerPublicKey(null)
+                    prefs.saveLastPartnerEndpoint("", 0, "")
                     prefs.setDisconnected()
                     db.notificationDao().insert(
                         ActivityNotificationEntity(
@@ -722,6 +1031,7 @@ class P2pSessionManager(
                             createdAt = System.currentTimeMillis()
                         )
                     )
+                    disconnectTransportOnly()
                 }
             }
         }
@@ -729,12 +1039,35 @@ class P2pSessionManager(
 
     fun startVoiceCallOffer() {
         _state.value = _state.value.copy(callStatus = VoiceCallStatus.OUTGOING_RINGING)
-        sendEncryptedAction(
-            ACTION_VOICE_SIGNAL,
-            "call",
-            voiceAdapter.toJson(VoiceSignalPayload("OFFER")),
-            enqueueIfOffline = false
-        )
+        scope.launch(Dispatchers.IO) {
+            if (!_state.value.isConnected || !_state.value.isVerifiedSession || sessionKey == null) {
+                attemptAutoReconnectToPairedPartner(forceImmediate = true)
+                repeat(15) {
+                    if (_state.value.isConnected && _state.value.isVerifiedSession && sessionKey != null) {
+                        return@repeat
+                    }
+                    delay(120)
+                }
+            }
+            val key = sessionKey
+            if (!_state.value.isConnected || !_state.value.isVerifiedSession || key == null) {
+                _state.value = _state.value.copy(callStatus = VoiceCallStatus.IDLE)
+                _callOfflineEvents.tryEmit(System.currentTimeMillis())
+                return@launch
+            }
+            val sent = transmitEncryptedInner(
+                InnerAction(
+                    action = ACTION_VOICE_SIGNAL,
+                    itemId = "call",
+                    jsonBody = voiceAdapter.toJson(VoiceSignalPayload("OFFER"))
+                ),
+                key
+            )
+            if (!sent) {
+                _state.value = _state.value.copy(callStatus = VoiceCallStatus.IDLE)
+                _callOfflineEvents.tryEmit(System.currentTimeMillis())
+            }
+        }
     }
 
     fun acceptIncomingCall() {
@@ -772,6 +1105,49 @@ class P2pSessionManager(
         }
     }
 
+    fun encodeImageForSync(path: String?, maxDim: Int = 1080, quality: Int = 82): String? {
+        if (path.isNullOrBlank()) return null
+        return runCatching {
+            val file = File(path)
+            if (!file.exists() || file.length() <= 0L) return null
+            if (file.length() <= 900 * 1024L) {
+                return Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+            val ratio = minOf(maxDim.toFloat() / bmp.width.coerceAtLeast(1), maxDim.toFloat() / bmp.height.coerceAtLeast(1), 1f)
+            val scaled = if (ratio < 1f) {
+                Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt().coerceAtLeast(1), (bmp.height * ratio).toInt().coerceAtLeast(1), true)
+            } else {
+                bmp
+            }
+            val baos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            if (scaled !== bmp) scaled.recycle()
+            bmp.recycle()
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
+    }
+
+    private fun savePartnerAvatarFromBase64(b64: String?): String? {
+        if (b64.isNullOrBlank()) return null
+        return runCatching {
+            val bytes = Base64.decode(b64, Base64.NO_WRAP)
+            if (bytes.isEmpty() || bytes.size > 10 * 1024 * 1024) return null
+            val baseDir = File(context.filesDir, "media").apply { mkdirs() }
+            baseDir.listFiles { f -> f.name.startsWith("partner_avatar_") }?.forEach { it.delete() }
+            val target = File(baseDir, "partner_avatar_${System.currentTimeMillis()}.jpg")
+            target.writeBytes(bytes)
+            target.absolutePath
+        }.getOrNull()
+    }
+
     private fun decodeMediaIfPresent(id: String, base64: String?, name: String?): String? {
         if (base64.isNullOrBlank()) return null
         return runCatching {
@@ -807,9 +1183,14 @@ class P2pSessionManager(
         const val ACTION_RECALL = "RECALL"
         const val ACTION_LOVE_LETTER = "LOVE_LETTER"
         const val ACTION_MEMORY = "MEMORY"
+        const val ACTION_MEMORY_UPDATE = "MEMORY_UPDATE"
+        const val ACTION_MEMORY_DELETE = "MEMORY_DELETE"
         const val ACTION_NOTE = "NOTE"
+        const val ACTION_NOTE_DELETE = "NOTE_DELETE"
         const val ACTION_CALENDAR = "CALENDAR"
+        const val ACTION_CALENDAR_DELETE = "CALENDAR_DELETE"
         const val ACTION_PROFILE = "PROFILE"
+        const val ACTION_HOME_COVER = "HOME_COVER"
         const val ACTION_HEART_BURST = "HEART_BURST"
         const val ACTION_VOICE_SIGNAL = "VOICE"
         const val ACTION_DISCONNECT = "DISCONNECT"

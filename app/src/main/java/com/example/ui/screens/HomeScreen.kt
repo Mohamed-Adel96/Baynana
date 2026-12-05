@@ -187,6 +187,7 @@ fun HomeScreen(
     }
 
     val tempText = formatTemperature(settings.myWeatherTempC, settings.temperatureUnit)
+    val partnerTempText = formatTemperature(settings.partnerWeatherTempC, settings.temperatureUnit)
 
     val presetPalettes = listOf(
         listOf(Color(0xFFF6ECE8), Color(0xFFE7B8C1), Color(0xFFC98B98)),
@@ -399,12 +400,20 @@ fun HomeScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(weatherToEmoji(settings.partnerWeather), fontSize = 18.sp)
-                        Text(moodToEmoji(settings.partnerMood), fontSize = 12.sp)
+                        if (partnerTempText != null) {
+                            Text(
+                                text = partnerTempText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Text(moodToEmoji(settings.partnerMood), fontSize = 12.sp)
+                        }
                     }
                     Spacer(Modifier.width(6.dp))
                     CoupleCircleAvatar(
                         name = partnerDisplay,
-                        avatarPath = null,
+                        avatarPath = settings.partnerAvatarPath,
                         isOnline = p2pState.isConnected,
                         showOnlineDot = true
                     )
@@ -516,22 +525,32 @@ fun HomeScreen(
 
     // Mini Profile Popup Card for PARTNER
     if (showPartnerMiniProfile) {
+        val partnerSdf = remember {
+            SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+        }
         MiniProfilePopupDialog(
             name = partnerDisplay,
-            avatarPath = null,
-            age = null,
-            birthdayText = null,
+            avatarPath = settings.partnerAvatarPath,
+            age = settings.partnerAge,
+            birthdayText = settings.partnerBirthdayEpochDay?.let { partnerSdf.format(Date(it * 86_400_000L)) },
             locationText = settings.partnerLocationLabel.ifBlank {
                 if (p2pState.isConnected) strings.e2eeVerifiedBadge else strings.partnerOfflineNotice
             },
             weatherEmoji = weatherToEmoji(settings.partnerWeather),
-            tempText = null,
-            conditionText = "",
+            tempText = partnerTempText,
+            conditionText = settings.partnerWeatherCondition,
             moodEmoji = moodToEmoji(settings.partnerMood),
             isPartner = true,
             isArabic = isArabic,
             strings = strings,
-            onTapPhotoZoom = {},
+            onTapPhotoZoom = {
+                settings.partnerAvatarPath?.let { path ->
+                    val f = File(path)
+                    if (f.exists()) zoomImageModel = f
+                }
+            },
             onOpenGoogleWeather = {
                 EgyptWeatherService.openGoogleWeatherInBrowser(context, settings.myCity, settings.myGovernorate)
             },
@@ -720,6 +739,10 @@ fun HomeScreen(
             contentDescription = myDisplay,
             closeText = strings.closeBtn,
             saveText = strings.savePhotoBtn,
+            confirmSaveTitle = strings.savePhotoConfirmTitle,
+            confirmSaveBody = strings.savePhotoConfirmBody,
+            confirmSaveYesText = strings.saveBtn,
+            confirmSaveCancelText = strings.cancelBtn,
             savedSuccessText = strings.photoSavedMsg,
             saveFailedText = strings.photoSaveFailedMsg,
             onDismiss = { zoomImageModel = null }

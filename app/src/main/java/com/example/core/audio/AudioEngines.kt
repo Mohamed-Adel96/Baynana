@@ -1,7 +1,9 @@
 package com.example.core.audio
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -10,6 +12,7 @@ import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.util.Base64
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +46,7 @@ class VoiceCallEngine(
     @SuppressLint("MissingPermission")
     fun startAudioStream() {
         stopAudioStream()
+        runCatching { audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION }
         val minRecBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -56,13 +60,6 @@ class VoiceCallEngine(
         ).coerceAtLeast(FRAME_BYTES * 2)
 
         runCatching {
-            audioRecord = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minRecBuf
-            )
             audioTrack = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -80,9 +77,25 @@ class VoiceCallEngine(
                 .setBufferSizeInBytes(minPlayBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-
             audioTrack?.play()
-            audioRecord?.startRecording()
+        }
+
+        val hasMicPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasMicPerm) {
+            runCatching {
+                audioRecord = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minRecBuf
+                )
+                audioRecord?.startRecording()
+            }
         }
 
         captureJob = scope.launch(Dispatchers.IO) {
@@ -128,6 +141,11 @@ class VoiceCallEngine(
         runCatching { audioTrack?.stop() }
         runCatching { audioTrack?.release() }
         audioTrack = null
+        runCatching {
+            @Suppress("DEPRECATION")
+            audioManager?.isSpeakerphoneOn = false
+            audioManager?.mode = AudioManager.MODE_NORMAL
+        }
         _isMuted.value = false
         _isSpeakerOn.value = false
     }

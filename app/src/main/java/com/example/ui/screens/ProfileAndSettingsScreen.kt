@@ -10,6 +10,7 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -184,6 +185,7 @@ fun ProfileAndSettingsScreen(
     onExportEncryptedBackup: (Uri, String) -> Unit,
     onRestoreEncryptedBackup: (Uri, String) -> Unit,
     onUnpairKeepLocalData: () -> Unit,
+    onUnpairAndWipeAllData: () -> Unit,
     onOpenPairing: () -> Unit
 ) {
     val context = LocalContext.current
@@ -195,6 +197,7 @@ fun ProfileAndSettingsScreen(
 
     var showMyFullDetailsDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    var editDraftSocialLinks by remember { mutableStateOf<List<SocialLinkItem>?>(null) }
     var showAddSocialDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showDeviceInfoDialog by remember { mutableStateOf(false) }
@@ -319,7 +322,10 @@ fun ProfileAndSettingsScreen(
                                 }
                             }
                             IconButton(
-                                onClick = { showProfileDialog = true },
+                                onClick = {
+                                    editDraftSocialLinks = settings.mySocialLinks
+                                    showProfileDialog = true
+                                },
                                 modifier = Modifier.testTag("edit_profile_button")
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = strings.editProfileBtn)
@@ -329,35 +335,25 @@ fun ProfileAndSettingsScreen(
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { showProfileDialog = true },
+                                onClick = {
+                                    editDraftSocialLinks = settings.mySocialLinks
+                                    showProfileDialog = true
+                                },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(strings.editProfileBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            OutlinedButton(
-                                onClick = onOpenPairing,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.connectPartner, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-
-                        if (settings.isPaired || p2pState.isConnected) {
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = { showUnpairConfirmDialog = true },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("account_disconnect_partner_button")
-                            ) {
-                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(strings.disconnectPartnerBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!settings.isPaired && !p2pState.isConnected) {
+                                OutlinedButton(
+                                    onClick = onOpenPairing,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.connectPartner, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
@@ -698,7 +694,7 @@ fun ProfileAndSettingsScreen(
                             Text(strings.restoreBackupBtn)
                         }
 
-                        if (settings.isPaired || p2pState.isConnected) {
+                        if (settings.isPaired || p2pState.isConnected || !partnerPublicKeyBase64.isNullOrBlank()) {
                             OutlinedButton(
                                 onClick = { showUnpairConfirmDialog = true },
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
@@ -800,6 +796,7 @@ fun ProfileAndSettingsScreen(
             confirmButton = {
                 Button(onClick = {
                     showMyFullDetailsDialog = false
+                    editDraftSocialLinks = settings.mySocialLinks
                     showProfileDialog = true
                 }) {
                     Text(strings.editProfileBtn)
@@ -843,7 +840,10 @@ fun ProfileAndSettingsScreen(
         ) { uri -> if (uri != null) pickedAvatarUri = uri }
 
         AlertDialog(
-            onDismissRequest = { showProfileDialog = false },
+            onDismissRequest = {
+                editDraftSocialLinks = null
+                showProfileDialog = false
+            },
             title = { Text(strings.editProfileBtn) },
             text = {
                 Column(
@@ -995,6 +995,65 @@ fun ProfileAndSettingsScreen(
                             }
                         }
                     }
+
+                    val activeDraftLinks = editDraftSocialLinks ?: settings.mySocialLinks
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_dialog_social_links_box")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Share,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.socialLinksTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                                TextButton(onClick = { showAddSocialDialog = true }) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.addSocialLinkBtn)
+                                }
+                            }
+                            if (activeDraftLinks.isEmpty()) {
+                                Text(
+                                    text = if (isArabic) "لا توجد روابط مضافة بعد" else "No links added yet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                activeDraftLinks.forEach { item ->
+                                    SocialLinkRow(
+                                        item = item,
+                                        canDelete = true,
+                                        onOpen = { openSocialLink(context, item) },
+                                        onCopy = { copyToClipboard(context, item.handleOrUrl) },
+                                        onDelete = {
+                                            editDraftSocialLinks = activeDraftLinks.filterNot { it.id == item.id }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1012,15 +1071,21 @@ fun ProfileAndSettingsScreen(
                             settings.myWeather,
                             "$cityStr، $govStr",
                             bdayEpoch,
-                            settings.mySocialLinks,
+                            editDraftSocialLinks ?: settings.mySocialLinks,
                             pickedAvatarUri
                         )
+                        editDraftSocialLinks = null
                         showProfileDialog = false
                     }
                 ) { Text(strings.saveBtn) }
             },
             dismissButton = {
-                TextButton(onClick = { showProfileDialog = false }) { Text(strings.cancelBtn) }
+                TextButton(
+                    onClick = {
+                        editDraftSocialLinks = null
+                        showProfileDialog = false
+                    }
+                ) { Text(strings.cancelBtn) }
             }
         )
 
@@ -1111,24 +1176,30 @@ fun ProfileAndSettingsScreen(
                 Button(
                     enabled = handle.isNotBlank(),
                     onClick = {
-                        val updated = settings.mySocialLinks + SocialLinkItem(
+                        val newItem = SocialLinkItem(
                             id = UUID.randomUUID().toString(),
                             platform = selectedPlatform.name,
                             handleOrUrl = handle.trim()
                         )
-                        onSaveProfile(
-                            settings.myDisplayName,
-                            settings.partnerNickname,
-                            settings.myAge,
-                            settings.myGovernorate,
-                            settings.myCity,
-                            settings.myMood,
-                            settings.myWeather,
-                            settings.myLocationLabel,
-                            settings.myBirthdayEpochDay,
-                            updated,
-                            null
-                        )
+                        val draft = editDraftSocialLinks
+                        if (showProfileDialog && draft != null) {
+                            editDraftSocialLinks = draft + newItem
+                        } else {
+                            val updated = settings.mySocialLinks + newItem
+                            onSaveProfile(
+                                settings.myDisplayName,
+                                settings.partnerNickname,
+                                settings.myAge,
+                                settings.myGovernorate,
+                                settings.myCity,
+                                settings.myMood,
+                                settings.myWeather,
+                                settings.myLocationLabel,
+                                settings.myBirthdayEpochDay,
+                                updated,
+                                null
+                            )
+                        }
                         showAddSocialDialog = false
                     }
                 ) { Text(strings.saveBtn) }
@@ -1280,25 +1351,36 @@ fun ProfileAndSettingsScreen(
     if (showUnpairConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showUnpairConfirmDialog = false },
-            title = { Text(strings.disconnectPartnerBtn) },
+            title = { Text(strings.unpairKeepDataBtn) },
             text = {
-                Text(
-                    if (isArabic) {
-                        "سيتم فك ربط التشفير بين الجهازين مع الاحتفاظ بكل الرسائل والذكريات والجوابات محلياً على جهازك."
-                    } else {
-                        "This disconnects the current pairing while preserving all messages, love letters, and memories safely on your phone."
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.disconnectDialogBody)
+                    OutlinedButton(
+                        onClick = {
+                            showUnpairConfirmDialog = false
+                            onUnpairKeepLocalData()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("disconnect_keep_data_button")
+                    ) {
+                        Text(strings.disconnectKeepDataGoPairingBtn)
                     }
-                )
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = HeartGlow),
-                    onClick = {
-                        onUnpairKeepLocalData()
-                        showUnpairConfirmDialog = false
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = HeartGlow),
+                        onClick = {
+                            showUnpairConfirmDialog = false
+                            onUnpairAndWipeAllData()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("disconnect_wipe_all_button")
+                    ) {
+                        Text(strings.disconnectDeleteAllDataBtn)
                     }
-                ) { Text(strings.disconnectPartnerBtn) }
+                }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showUnpairConfirmDialog = false }) { Text(strings.cancelBtn) }
             }
@@ -1311,6 +1393,10 @@ fun ProfileAndSettingsScreen(
             contentDescription = settings.myDisplayName,
             closeText = strings.closeBtn,
             saveText = strings.savePhotoBtn,
+            confirmSaveTitle = strings.savePhotoConfirmTitle,
+            confirmSaveBody = strings.savePhotoConfirmBody,
+            confirmSaveYesText = strings.saveBtn,
+            confirmSaveCancelText = strings.cancelBtn,
             savedSuccessText = strings.photoSavedMsg,
             saveFailedText = strings.photoSaveFailedMsg,
             onDismiss = { zoomPhotoModel = null }

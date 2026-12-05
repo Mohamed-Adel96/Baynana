@@ -33,7 +33,14 @@ data class HandshakePayload(
     val mood: String,
     val weather: String,
     val locationLabel: String,
-    val socialLinksJson: String
+    val socialLinksJson: String,
+    val age: Int? = null,
+    val birthdayEpochDay: Long? = null,
+    val weatherTempC: Double? = null,
+    val weatherCondition: String = "",
+    val avatarBase64: String? = null,
+    val listeningPort: Int = 0,
+    val bluetoothAddress: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -83,6 +90,16 @@ data class MemorySyncPayload(
     val caption: String,
     val imageBase64: String,
     val createdAt: Long,
+    val updatedAt: Long,
+    val mediaName: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryMetaSyncPayload(
+    val id: String,
+    val caption: String,
+    val albumName: String,
+    val storyDateEpochDay: Long,
     val updatedAt: Long
 )
 
@@ -121,7 +138,22 @@ data class ProfileSyncPayload(
     val locationLabel: String,
     val birthdayEpochDay: Long?,
     val age: Int? = null,
-    val socialLinksJson: String
+    val socialLinksJson: String,
+    val weatherTempC: Double? = null,
+    val weatherCondition: String = "",
+    val avatarBase64: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class HomeCoverSyncPayload(
+    val coverBase64: String? = null,
+    val preset: Int = 0,
+    val isReset: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class DeleteSyncPayload(
+    val id: String
 )
 
 @JsonClass(generateAdapter = true)
