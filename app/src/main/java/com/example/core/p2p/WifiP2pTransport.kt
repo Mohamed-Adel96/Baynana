@@ -88,6 +88,7 @@ class WifiP2pTransport(
     @Volatile private var lastAdvertisedLabel: String? = null
     @Volatile private var localPort: Int = 0
     @Volatile private var isConnectingOutbound: Boolean = false
+    private val socketLock = Any()
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private var isResolvingNsd = false
 
@@ -290,6 +291,13 @@ class WifiP2pTransport(
         activeSocket?.let { it.isConnected && !it.isClosed } == true
 
     fun connectToPeer(host: String, port: Int, silent: Boolean = false) {
+        val cleanHost = host.trim()
+        val existing = activeSocket
+        if (existing != null && existing.isConnected && !existing.isClosed &&
+            existing.inetAddress?.hostAddress == cleanHost && existing.port == port
+        ) {
+            return
+        }
         if (isConnectingOutbound) return
         scope.launch(Dispatchers.IO) {
             isConnectingOutbound = true
@@ -298,7 +306,7 @@ class WifiP2pTransport(
                     val socket = Socket()
                     socket.tcpNoDelay = true
                     socket.keepAlive = true
-                    socket.connect(InetSocketAddress(host.trim(), port), 6000)
+                    socket.connect(InetSocketAddress(cleanHost, port), 6000)
                     attachSocket(socket)
                 }.onFailure { err ->
                     if (!silent) {
@@ -336,14 +344,17 @@ class WifiP2pTransport(
     }
 
     private fun attachSocket(socket: Socket) {
-        closeActiveSocketInternal(notifyDisconnected = false)
-        runCatching {
-            socket.tcpNoDelay = true
-            socket.keepAlive = true
+        val remoteLabel: String?
+        synchronized(socketLock) {
+            closeActiveSocketInternal(notifyDisconnected = false)
+            runCatching {
+                socket.tcpNoDelay = true
+                socket.keepAlive = true
+            }
+            activeSocket = socket
+            outputStream = DataOutputStream(socket.getOutputStream())
+            remoteLabel = socket.inetAddress?.hostAddress
         }
-        activeSocket = socket
-        outputStream = DataOutputStream(socket.getOutputStream())
-        val remoteLabel = socket.inetAddress?.hostAddress
         onConnectionStateChanged(true, remoteLabel)
 
         readerJob = scope.launch(Dispatchers.IO) {
@@ -418,12 +429,14 @@ class WifiP2pTransport(
     }
 
     private fun closeActiveSocketInternal(notifyDisconnected: Boolean) {
-        readerJob?.cancel()
-        readerJob = null
-        runCatching { outputStream?.close() }
-        runCatching { activeSocket?.close() }
-        outputStream = null
-        activeSocket = null
+        synchronized(socketLock) {
+            readerJob?.cancel()
+            readerJob = null
+            runCatching { outputStream?.close() }
+            runCatching { activeSocket?.close() }
+            outputStream = null
+            activeSocket = null
+        }
         if (notifyDisconnected) {
             onConnectionStateChanged(false, null)
         }

@@ -35,6 +35,7 @@ import java.util.UUID
 @JsonClass(generateAdapter = true)
 data class ProfileBackup(
     val myDisplayName: String = "",
+    val myNickname: String = "",
     val myAge: Int? = null,
     val myGovernorate: String = "",
     val myCity: String = "",
@@ -161,6 +162,7 @@ class BackupAndTransferManager(
             val s = prefsStore.settingsFlow.first()
             val profile = ProfileBackup(
                 myDisplayName = s.myDisplayName,
+                myNickname = s.myNickname,
                 myAge = s.myAge,
                 myGovernorate = s.myGovernorate,
                 myCity = s.myCity,
@@ -249,7 +251,7 @@ class BackupAndTransferManager(
                 val coverPath = writeRestoredFile("cover_${System.currentTimeMillis()}.jpg", p.homeCoverBase64)
                 prefsStore.updateMyProfile(
                     displayName = p.myDisplayName,
-                    partnerNickname = p.partnerNickname,
+                    myNickname = p.myNickname,
                     age = p.myAge,
                     governorate = p.myGovernorate,
                     city = p.myCity,

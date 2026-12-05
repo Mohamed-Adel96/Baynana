@@ -99,6 +99,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val p2pState: StateFlow<P2pUiState> = p2p.state
+    val remoteVideoFrame: StateFlow<ByteArray?> = p2p.remoteVideoFrame
     val wifiPeers: StateFlow<List<DiscoveredWifiPeer>> = p2p.wifiTransport.discoveredPeers
     val btPeers: StateFlow<List<DiscoveredBluetoothPeer>> = p2p.bluetoothTransport.peers
 
@@ -123,7 +124,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             }
             lockCheckedOnce = true
             if (s.onboardingCompleted) {
-                refreshWeatherForLocation(s.myGovernorate, s.myCity)
+                refreshWeatherForSavedLocation(s)
             }
         }
         p2p.startLocalServices()
@@ -154,6 +155,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         _statusBanner.value = null
     }
 
+    fun showBanner(message: String) {
+        _statusBanner.value = message
+    }
+
     fun completeProfileSetup(
         myName: String,
         age: Int?,
@@ -181,8 +186,45 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshWeather() {
         viewModelScope.launch(Dispatchers.IO) {
-            val s = settings.value
-            refreshWeatherForLocation(s.myGovernorate, s.myCity)
+            refreshWeatherForSavedLocation(prefsStore.settingsFlow.first())
+        }
+    }
+
+    fun updateLocationByGps(lat: Double, lon: Double, isArabic: Boolean, doneMsg: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val label = EgyptWeatherService.reverseGeocodeLabel(appContext, lat, lon, isArabic)
+            prefsStore.updateMyLocationGps(lat, lon, label)
+            val snap = EgyptWeatherService.fetchLiveWeatherByCoords(lat, lon)
+            if (snap != null) {
+                prefsStore.updateLiveWeather(snap.emoji, snap.tempCelsius, if (isArabic) snap.conditionAr else snap.conditionEn)
+            }
+            val latest = prefsStore.settingsFlow.first()
+            if (latest.isPaired || p2pState.value.isVerifiedSession) {
+                pushProfilePacket(latest)
+            }
+            if (!doneMsg.isNullOrBlank()) {
+                _statusBanner.value = "$doneMsg ($label)"
+            }
+        }
+    }
+
+    fun updateLocationManual(governorate: String, city: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsStore.updateMyLocationManual(governorate, city)
+            refreshWeatherForLocation(governorate, city)
+        }
+    }
+
+    private suspend fun refreshWeatherForSavedLocation(s: AppSettings) {
+        val snap = if (s.myLat != null && s.myLon != null) {
+            EgyptWeatherService.fetchLiveWeatherByCoords(s.myLat, s.myLon)
+        } else {
+            EgyptWeatherService.fetchLiveWeather(s.myGovernorate, s.myCity)
+        } ?: return
+        prefsStore.updateLiveWeather(snap.emoji, snap.tempCelsius, snap.conditionAr)
+        val latest = prefsStore.settingsFlow.first()
+        if (latest.isPaired || p2pState.value.isVerifiedSession) {
+            pushProfilePacket(latest)
         }
     }
 
@@ -676,7 +718,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateProfileAndSync(
         displayName: String,
-        partnerNickname: String,
+        myNickname: String,
         age: Int? = settings.value.myAge,
         governorate: String? = settings.value.myGovernorate,
         city: String? = settings.value.myCity,
@@ -693,7 +735,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             }
             prefsStore.updateMyProfile(
                 displayName = displayName,
-                partnerNickname = partnerNickname,
+                myNickname = myNickname,
                 age = age,
                 governorate = governorate,
                 city = city,
@@ -720,7 +762,8 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         val socialJson = prefsStore.serializeSocialLinks(s.mySocialLinks)
         val payload = ProfileSyncPayload(
             displayName = s.myDisplayName,
-            partnerNickname = s.partnerNickname,
+            partnerNickname = s.myNickname,
+            myNickname = s.myNickname,
             mood = s.myMood,
             weather = s.myWeather,
             locationLabel = s.myLocationLabel,

@@ -28,6 +28,7 @@ data class HandshakePayload(
     val deviceId: String,
     val displayName: String,
     val partnerNickname: String,
+    val myNickname: String = "",
     val publicKeyBase64: String,
     val deviceModel: String,
     val mood: String,
@@ -133,6 +134,7 @@ data class CalendarSyncPayload(
 data class ProfileSyncPayload(
     val displayName: String,
     val partnerNickname: String,
+    val myNickname: String = "",
     val mood: String,
     val weather: String,
     val locationLabel: String,
@@ -160,5 +162,11 @@ data class DeleteSyncPayload(
 data class VoiceSignalPayload(
     val command: String,
     val audioBase64: String? = null,
-    val sequence: Long = 0L
+    val sequence: Long = 0L,
+    val videoBase64: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PairConfirmedPayload(
+    val verifierCode15: String
 )

@@ -175,16 +175,28 @@ object EgyptLocationsCatalog {
             it.nameAr == cityName || it.nameEn.equals(cityName, ignoreCase = true)
         } ?: gov.cities.first()
     }
+
+    fun findNearestCity(lat: Double, lon: Double): EgyptCity {
+        return governorates.flatMap { it.cities }.minByOrNull { c ->
+            val dLat = c.lat - lat
+            val dLon = c.lon - lon
+            dLat * dLat + dLon * dLon
+        } ?: governorates.first().cities.first()
+    }
 }
 
 object EgyptWeatherService {
     suspend fun fetchLiveWeather(governorate: String, city: String): WeatherSnapshot? = withContext(Dispatchers.IO) {
         val loc = EgyptLocationsCatalog.findCity(governorate, city)
+        fetchLiveWeatherByCoords(loc.lat, loc.lon)
+    }
+
+    suspend fun fetchLiveWeatherByCoords(lat: Double, lon: Double): WeatherSnapshot? = withContext(Dispatchers.IO) {
         runCatching {
-            val endpoint = "https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,weather_code,is_day"
+            val endpoint = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4500
-                readTimeout = 4500
+                connectTimeout = 5000
+                readTimeout = 5000
                 requestMethod = "GET"
             }
             try {
@@ -200,6 +212,27 @@ object EgyptWeatherService {
             }
         }.getOrNull()
     }
+
+    suspend fun reverseGeocodeLabel(context: Context, lat: Double, lon: Double, isArabic: Boolean): String =
+        withContext(Dispatchers.IO) {
+            val geocoded = runCatching {
+                val locale = if (isArabic) java.util.Locale("ar", "EG") else java.util.Locale.ENGLISH
+                val geocoder = android.location.Geocoder(context, locale)
+                @Suppress("DEPRECATION")
+                val list = geocoder.getFromLocation(lat, lon, 1)
+                val addr = list?.firstOrNull()
+                if (addr != null) {
+                    listOfNotNull(addr.locality ?: addr.subAdminArea, addr.adminArea)
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString("، ")
+                } else ""
+            }.getOrDefault("")
+            if (geocoded.isNotBlank()) return@withContext geocoded
+            val nearest = EgyptLocationsCatalog.findNearestCity(lat, lon)
+            if (isArabic) nearest.nameAr else nearest.nameEn
+        }
 
     fun openGoogleWeatherInBrowser(context: Context, city: String, governorate: String) {
         val q = listOf(city, governorate, "Egypt").filter { it.isNotBlank() }.joinToString(" ")

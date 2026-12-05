@@ -37,9 +37,12 @@ data class AppSettings(
     val languageMode: LanguageMode = LanguageMode.AUTO,
     val myDeviceId: String = "",
     val myDisplayName: String = "",
+    val myNickname: String = "",
     val myAge: Int? = null,
     val myGovernorate: String = "القاهرة",
     val myCity: String = "وسط البلد",
+    val myLat: Double? = null,
+    val myLon: Double? = null,
     val myMood: String = "🥰",
     val myWeather: String = "☀️",
     val myWeatherTempC: Double? = null,
@@ -78,6 +81,16 @@ data class AppSettings(
     val enabledStickerPacks: Set<String> = setOf("hearts", "bears", "bunnies", "cats", "egyptian")
 )
 
+fun formatNameWithNickname(name: String, nickname: String, fallback: String): String {
+    val cleanName = name.trim().ifBlank { fallback }
+    val cleanNick = nickname.trim()
+    return if (cleanNick.isNotBlank() && !cleanNick.equals(cleanName, ignoreCase = true)) {
+        "$cleanName ($cleanNick)"
+    } else {
+        cleanName
+    }
+}
+
 class AppPreferencesStore(private val context: Context) {
 
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
@@ -94,9 +107,12 @@ class AppPreferencesStore(private val context: Context) {
                 .getOrDefault(LanguageMode.AUTO),
             myDeviceId = devId,
             myDisplayName = prefs[KEY_MY_NAME] ?: "",
+            myNickname = prefs[KEY_MY_NICKNAME] ?: "",
             myAge = prefs[KEY_MY_AGE],
             myGovernorate = prefs[KEY_MY_GOV] ?: "القاهرة",
             myCity = prefs[KEY_MY_CITY] ?: "وسط البلد",
+            myLat = prefs[KEY_MY_LAT],
+            myLon = prefs[KEY_MY_LON],
             myMood = prefs[KEY_MY_MOOD] ?: "🥰",
             myWeather = prefs[KEY_MY_WEATHER] ?: "☀️",
             myWeatherTempC = prefs[KEY_MY_WEATHER_TEMP],
@@ -190,9 +206,27 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun updateMyLocationManual(governorate: String, city: String) {
+        context.dataStore.edit {
+            it[KEY_MY_GOV] = governorate
+            it[KEY_MY_CITY] = city
+            it[KEY_MY_LOC] = "$city، $governorate"
+            it.remove(KEY_MY_LAT)
+            it.remove(KEY_MY_LON)
+        }
+    }
+
+    suspend fun updateMyLocationGps(lat: Double, lon: Double, locationLabel: String) {
+        context.dataStore.edit {
+            it[KEY_MY_LAT] = lat
+            it[KEY_MY_LON] = lon
+            it[KEY_MY_LOC] = locationLabel.trim()
+        }
+    }
+
     suspend fun updateMyProfile(
         displayName: String,
-        partnerNickname: String,
+        myNickname: String,
         age: Int? = null,
         governorate: String? = null,
         city: String? = null,
@@ -205,9 +239,13 @@ class AppPreferencesStore(private val context: Context) {
     ) {
         context.dataStore.edit {
             it[KEY_MY_NAME] = displayName.trim()
-            it[KEY_PARTNER_NICKNAME] = partnerNickname.trim()
+            it[KEY_MY_NICKNAME] = myNickname.trim()
             if (age != null) it[KEY_MY_AGE] = age
-            if (!governorate.isNullOrBlank()) it[KEY_MY_GOV] = governorate
+            if (!governorate.isNullOrBlank()) {
+                it[KEY_MY_GOV] = governorate
+                it.remove(KEY_MY_LAT)
+                it.remove(KEY_MY_LON)
+            }
             if (!city.isNullOrBlank()) it[KEY_MY_CITY] = city
             it[KEY_MY_MOOD] = mood
             it[KEY_MY_WEATHER] = weather
@@ -220,6 +258,7 @@ class AppPreferencesStore(private val context: Context) {
 
     suspend fun updatePartnerFromSync(
         name: String,
+        partnerNickname: String = "",
         deviceModel: String,
         mood: String,
         weather: String,
@@ -233,6 +272,7 @@ class AppPreferencesStore(private val context: Context) {
     ) {
         context.dataStore.edit {
             if (name.isNotBlank()) it[KEY_PARTNER_NAME] = name
+            it[KEY_PARTNER_NICKNAME] = partnerNickname.trim()
             if (deviceModel.isNotBlank()) it[KEY_PARTNER_DEVICE] = deviceModel
             it[KEY_PARTNER_MOOD] = mood
             it[KEY_PARTNER_WEATHER] = weather
@@ -328,9 +368,12 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_LANG_MODE = stringPreferencesKey("lang_mode")
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_MY_NAME = stringPreferencesKey("my_name")
+        private val KEY_MY_NICKNAME = stringPreferencesKey("my_nickname")
         private val KEY_MY_AGE = intPreferencesKey("my_age")
         private val KEY_MY_GOV = stringPreferencesKey("my_gov")
         private val KEY_MY_CITY = stringPreferencesKey("my_city")
+        private val KEY_MY_LAT = doublePreferencesKey("my_lat")
+        private val KEY_MY_LON = doublePreferencesKey("my_lon")
         private val KEY_MY_MOOD = stringPreferencesKey("my_mood")
         private val KEY_MY_WEATHER = stringPreferencesKey("my_weather")
         private val KEY_MY_WEATHER_TEMP = doublePreferencesKey("my_weather_temp")

@@ -100,6 +100,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.LanguageMode
+import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.BaynanaViewModel
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.EgyptianArabicStrings
@@ -186,6 +187,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
     val isMuted by vm.p2p.voiceCallEngine.isMuted.collectAsStateWithLifecycle()
     val isSpeakerOn by vm.p2p.voiceCallEngine.isSpeakerOn.collectAsStateWithLifecycle()
+    val remoteVideoFrame by vm.remoteVideoFrame.collectAsStateWithLifecycle()
 
     val isArabic = when (settings.languageMode) {
         LanguageMode.AR_EG -> true
@@ -226,6 +228,17 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     LaunchedEffect(mustPairNow, showPairingSheet) {
         if (mustPairNow || showPairingSheet) {
             wasInPairingUi = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.p2p.pairingSuccessEvents.collect {
+            if (wasInPairingUi || mustPairNow || showPairingSheet || !settings.isPaired) {
+                showPairingSuccessScreen = true
+                showInitialPairingFlow = false
+                showPairingSheet = false
+                wasInPairingUi = false
+            }
         }
     }
 
@@ -276,13 +289,35 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val callAudioPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) vm.p2p.startVoiceCallOffer()
+        if (granted) vm.p2p.startVoiceCallOffer(withVideo = false)
     }
 
-    val answerCallAudioLauncher = rememberLauncherForActivityResult(
+    val videoCallPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val camOk = grants[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micOk) vm.p2p.startVoiceCallOffer(withVideo = camOk)
+    }
+
+    val answerCallMultiPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val camOk = grants[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micOk) {
+            vm.p2p.acceptIncomingCall(enableVideo = p2pState.isVideoCall && camOk)
+        }
+    }
+
+    val upgradeCallCameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) {
-        vm.p2p.acceptIncomingCall()
+    ) { granted ->
+        if (granted) vm.p2p.toggleCallVideo()
     }
 
     val triggerVoiceCall = {
@@ -290,20 +325,60 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
             context, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            vm.p2p.startVoiceCallOffer()
+            vm.p2p.startVoiceCallOffer(withVideo = false)
         } else {
             callAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    val answerVoiceCall = {
-        val granted = ContextCompat.checkSelfPermission(
+    val triggerVideoCall = {
+        val micOk = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            vm.p2p.acceptIncomingCall()
+        val camOk = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (micOk && camOk) {
+            vm.p2p.startVoiceCallOffer(withVideo = true)
         } else {
-            answerCallAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            videoCallPermLauncher.launch(
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+            )
+        }
+    }
+
+    val answerVoiceCall = {
+        val needCam = p2pState.isVideoCall
+        val micOk = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val camOk = !needCam || ContextCompat.checkSelfPermission(
+            context, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (micOk && camOk) {
+            vm.p2p.acceptIncomingCall(enableVideo = needCam)
+        } else {
+            val perms = if (needCam) {
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+            } else {
+                arrayOf(Manifest.permission.RECORD_AUDIO)
+            }
+            answerCallMultiPermLauncher.launch(perms)
+        }
+    }
+
+    val handleToggleCallVideo = {
+        if (p2pState.isLocalVideoEnabled) {
+            vm.p2p.toggleCallVideo()
+        } else {
+            val camOk = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (camOk) {
+                vm.p2p.toggleCallVideo()
+            } else {
+                upgradeCallCameraLauncher.launch(Manifest.permission.CAMERA)
+            }
         }
     }
 
@@ -377,9 +452,11 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         BackHandler {}
                         PairingSuccessHeartsScreen(
                             strings = strings,
-                            partnerName = settings.partnerNickname.ifBlank {
-                                settings.partnerName.ifBlank { p2pState.connectedPeerLabel }
-                            },
+                            partnerName = formatNameWithNickname(
+                                settings.partnerName,
+                                settings.partnerNickname,
+                                p2pState.connectedPeerLabel ?: ""
+                            ),
                             onFinished = { showPairingSuccessScreen = false }
                         )
                     }
@@ -529,24 +606,22 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     navController.navigate(ROUTE_LOVE_LETTERS)
                                                 },
                                                 onStartVoiceCall = triggerVoiceCall,
-                                                onOpenProfileTab = { navigateToTab(ROUTE_PROFILE) },
                                                 onOpenCalendarTab = { navigateToTab(ROUTE_CALENDAR) },
-                                                onRefreshWeather = vm::refreshWeather,
                                                 onSetCoverUri = vm::setHomeCoverUri,
                                                 onSetCoverEditedPath = vm::setHomeCoverFile,
                                                 onSelectPreset = vm::setHomePreset,
                                                 onResetCover = vm::resetHomeCover,
-                                                onUpdateMyMoodWeather = { mood, weather, loc ->
-                                                    vm.updateProfileAndSync(
-                                                        displayName = settings.myDisplayName,
-                                                        partnerNickname = settings.partnerNickname,
-                                                        mood = mood,
-                                                        weather = weather,
-                                                        locationLabel = loc,
-                                                        birthdayEpochDay = settings.myBirthdayEpochDay,
-                                                        socialLinks = settings.mySocialLinks
+                                                onSaveProfile = vm::updateProfileAndSync,
+                                                onUpdateLocationGps = { lat, lon ->
+                                                    vm.updateLocationByGps(
+                                                        lat = lat,
+                                                        lon = lon,
+                                                        isArabic = isArabic,
+                                                        doneMsg = if (isArabic) "تم تحديث موقعك بنجاح ✓" else "Location updated ✓"
                                                     )
                                                 },
+                                                onUpdateLocationManual = vm::updateLocationManual,
+                                                onLocationMessage = vm::showBanner,
                                                 onClearNotifications = vm::clearNotifications,
                                                 onMarkNotificationsRead = vm::markNotificationsRead,
                                                 onDisconnectPartner = {
@@ -586,6 +661,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 onSendFile = vm::sendFileInChat,
                                                 onToggleVoiceRecord = vm::toggleVoiceRecording,
                                                 onStartVoiceCall = triggerVoiceCall,
+                                                onStartVideoCall = triggerVideoCall,
                                                 onSaveGifSelfie = vm::saveGifSelfieBurst,
                                                 onRecallMessage = vm::recallMessageForBoth,
                                                 onDeleteLocal = vm::deleteMessageLocally,
@@ -704,20 +780,31 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                     }
                 }
 
-                // Full-screen encrypted voice call overlay
+                // Full-screen encrypted voice & video call overlay
                 VoiceCallOverlay(
                     strings = strings,
-                    partnerName = settings.partnerNickname.ifBlank {
-                        settings.partnerName.ifBlank { if (isArabic) "شريكي" else "Partner" }
-                    },
+                    partnerName = formatNameWithNickname(
+                        settings.partnerName,
+                        settings.partnerNickname,
+                        if (isArabic) "شريكي" else "Partner"
+                    ),
                     partnerAvatarPath = settings.partnerAvatarPath,
+                    isPartnerOnline = p2pState.isConnected,
                     callStatus = p2pState.callStatus,
+                    isVideoCall = p2pState.isVideoCall,
+                    isLocalVideoEnabled = p2pState.isLocalVideoEnabled,
+                    isRemoteVideoEnabled = p2pState.isRemoteVideoEnabled,
+                    isFrontCamera = p2pState.isFrontCamera,
+                    remoteVideoFrame = remoteVideoFrame,
                     isMuted = isMuted,
                     isSpeakerOn = isSpeakerOn,
                     onAnswer = answerVoiceCall,
                     onEndOrReject = vm.p2p::endOrRejectVoiceCall,
                     onToggleMute = vm.p2p.voiceCallEngine::toggleMute,
-                    onToggleSpeaker = vm.p2p.voiceCallEngine::toggleSpeaker
+                    onToggleSpeaker = vm.p2p.voiceCallEngine::toggleSpeaker,
+                    onToggleVideo = handleToggleCallVideo,
+                    onSwitchCamera = vm.p2p::switchCallCamera,
+                    onLocalVideoFrame = vm.p2p::sendVideoFrame
                 )
 
                 // Sky-Rising "بحبك موت" + Multi-Heart Particle Celebration Overlay
@@ -944,7 +1031,7 @@ private fun HeartChatNavBarItem(
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier
-                    .offset(y = (-2).dp)
+                    .offset(y = 0.dp)
                     .size(22.dp)
             )
         }

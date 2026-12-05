@@ -1,6 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,21 +52,23 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,7 +79,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -82,19 +94,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.core.p2p.P2pUiState
-import com.example.core.weather.EgyptWeatherService
+import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.AppSettings
+import com.example.data.prefs.SocialLinkItem
+import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.stickers.AnimatedRomanticStickerView
 import com.example.ui.stickers.RomanticStickerCatalog
 import com.example.ui.theme.HeartGlow
-import com.example.ui.theme.SoftSageOnline
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -115,14 +129,27 @@ fun HomeScreen(
     onSendHeartPulse: () -> Unit,
     onOpenLoveLetters: () -> Unit,
     onStartVoiceCall: () -> Unit,
-    onOpenProfileTab: () -> Unit = {},
     onOpenCalendarTab: () -> Unit = {},
-    onRefreshWeather: () -> Unit = {},
     onSetCoverUri: (Uri?) -> Unit,
     onSetCoverEditedPath: (String) -> Unit = {},
     onSelectPreset: (Int) -> Unit,
     onResetCover: () -> Unit,
-    onUpdateMyMoodWeather: (String, String, String) -> Unit,
+    onSaveProfile: (
+        displayName: String,
+        myNickname: String,
+        age: Int?,
+        governorate: String?,
+        city: String?,
+        mood: String,
+        weather: String,
+        locationLabel: String,
+        birthdayEpochDay: Long?,
+        socialLinks: List<SocialLinkItem>,
+        avatarUri: Uri?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onUpdateLocationGps: (Double, Double) -> Unit = { _, _ -> },
+    onUpdateLocationManual: (String, String) -> Unit = { _, _ -> },
+    onLocationMessage: (String) -> Unit = {},
     onClearNotifications: () -> Unit,
     onMarkNotificationsRead: () -> Unit,
     onDisconnectPartner: () -> Unit = {}
@@ -130,7 +157,8 @@ fun HomeScreen(
     val context = LocalContext.current
     var showDecorateDialog by remember { mutableStateOf(false) }
     var pendingCoverEditUri by remember { mutableStateOf<Uri?>(null) }
-    var showMoodDialog by remember { mutableStateOf(false) }
+    var showLocationDialog by remember { mutableStateOf(false) }
+    var showEditProfileDialog by remember { mutableStateOf(false) }
     var showNotifDialog by remember { mutableStateOf(false) }
     var showMyMiniProfile by remember { mutableStateOf(false) }
     var showPartnerMiniProfile by remember { mutableStateOf(false) }
@@ -181,10 +209,16 @@ fun HomeScreen(
         label = "float"
     )
 
-    val myDisplay = settings.myDisplayName.ifBlank { if (isArabic) "أنا" else "Me" }
-    val partnerDisplay = settings.partnerNickname.ifBlank {
-        settings.partnerName.ifBlank { if (isArabic) "شريك حياتي" else "Partner" }
-    }
+    val myDisplay = formatNameWithNickname(
+        settings.myDisplayName,
+        settings.myNickname,
+        if (isArabic) "أنا" else "Me"
+    )
+    val partnerDisplay = formatNameWithNickname(
+        settings.partnerName,
+        settings.partnerNickname,
+        if (isArabic) "شريك حياتي" else "Partner"
+    )
 
     val tempText = formatTemperature(settings.myWeatherTempC, settings.temperatureUnit)
     val partnerTempText = formatTemperature(settings.partnerWeatherTempC, settings.temperatureUnit)
@@ -481,7 +515,7 @@ fun HomeScreen(
         }
     }
 
-    // Mini Profile Popup Card for ME (with blurred bokeh banner, weather & Google Weather browser link, zoom photo)
+    // Mini Profile Popup Card for ME (with Set Your Location + Edit Profile opening shared EditProfileDialog)
     if (showMyMiniProfile) {
         val sdf = remember {
             SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
@@ -493,12 +527,13 @@ fun HomeScreen(
             avatarPath = settings.myAvatarPath,
             age = settings.myAge,
             birthdayText = settings.myBirthdayEpochDay?.let { sdf.format(Date(it * 86_400_000L)) },
-            locationText = "${settings.myCity}، ${settings.myGovernorate}",
+            locationText = settings.myLocationLabel.ifBlank { "${settings.myCity}، ${settings.myGovernorate}" },
             weatherEmoji = weatherToEmoji(settings.myWeather),
             tempText = tempText,
             conditionText = settings.myWeatherCondition,
             moodEmoji = moodToEmoji(settings.myMood),
             isPartner = false,
+            isPartnerOnline = true,
             isArabic = isArabic,
             strings = strings,
             onTapPhotoZoom = {
@@ -507,17 +542,13 @@ fun HomeScreen(
                     if (f.exists()) zoomImageModel = f
                 }
             },
-            onOpenGoogleWeather = {
-                EgyptWeatherService.openGoogleWeatherInBrowser(context, settings.myCity, settings.myGovernorate)
-            },
-            onRefreshWeather = onRefreshWeather,
-            onChangeWeatherSettings = {
+            onSetLocation = {
                 showMyMiniProfile = false
-                showMoodDialog = true
+                showLocationDialog = true
             },
             onPrimaryAction = {
                 showMyMiniProfile = false
-                onOpenProfileTab()
+                showEditProfileDialog = true
             },
             onDismiss = { showMyMiniProfile = false }
         )
@@ -543,6 +574,7 @@ fun HomeScreen(
             conditionText = settings.partnerWeatherCondition,
             moodEmoji = moodToEmoji(settings.partnerMood),
             isPartner = true,
+            isPartnerOnline = p2pState.isConnected,
             isArabic = isArabic,
             strings = strings,
             onTapPhotoZoom = {
@@ -551,11 +583,7 @@ fun HomeScreen(
                     if (f.exists()) zoomImageModel = f
                 }
             },
-            onOpenGoogleWeather = {
-                EgyptWeatherService.openGoogleWeatherInBrowser(context, settings.myCity, settings.myGovernorate)
-            },
-            onRefreshWeather = onRefreshWeather,
-            onChangeWeatherSettings = { showPartnerMiniProfile = false },
+            onSetLocation = { showPartnerMiniProfile = false },
             onPrimaryAction = {
                 showPartnerMiniProfile = false
                 onStartVoiceCall()
@@ -636,63 +664,31 @@ fun HomeScreen(
         )
     }
 
-    if (showMoodDialog) {
-        var mood by remember { mutableStateOf(settings.myMood) }
-        var weather by remember { mutableStateOf(settings.myWeather) }
-        var loc by remember { mutableStateOf(settings.myLocationLabel.ifBlank { "${settings.myCity}، ${settings.myGovernorate}" }) }
+    if (showLocationDialog) {
+        LocationPickerDialog(
+            settings = settings,
+            strings = strings,
+            isArabic = isArabic,
+            onGpsLocation = { lat, lon ->
+                onUpdateLocationGps(lat, lon)
+                showLocationDialog = false
+            },
+            onManualLocation = { gov, city ->
+                onUpdateLocationManual(gov, city)
+                showLocationDialog = false
+            },
+            onMessage = onLocationMessage,
+            onDismiss = { showLocationDialog = false }
+        )
+    }
 
-        AlertDialog(
-            onDismissRequest = { showMoodDialog = false },
-            title = { Text(strings.statusMoodTitle) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("🥰", "😊", "🥺", "☕", "😴").forEach { m ->
-                            OutlinedButton(
-                                onClick = { mood = m },
-                                contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.size(44.dp)
-                            ) { Text(m, fontSize = 18.sp) }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("☀️", "🌤️", "🌙", "🌧️", "🌸").forEach { w ->
-                            OutlinedButton(
-                                onClick = { weather = w },
-                                contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.size(44.dp)
-                            ) { Text(w, fontSize = 18.sp) }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = loc,
-                        onValueChange = { loc = it },
-                        label = { Text(if (isArabic) "مكانك الحالي" else "Location label") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            onRefreshWeather()
-                            EgyptWeatherService.openGoogleWeatherInBrowser(context, settings.myCity, settings.myGovernorate)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.WbSunny, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isArabic) "تحديث وفتح طقس جوجل" else "Refresh & Open Google Weather")
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onUpdateMyMoodWeather(mood, weather, loc)
-                    showMoodDialog = false
-                }) { Text(strings.saveBtn) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMoodDialog = false }) { Text(strings.cancelBtn) }
-            }
+    if (showEditProfileDialog) {
+        EditProfileDialog(
+            settings = settings,
+            strings = strings,
+            isArabic = isArabic,
+            onSaveProfile = onSaveProfile,
+            onDismiss = { showEditProfileDialog = false }
         )
     }
 
@@ -762,12 +758,11 @@ private fun MiniProfilePopupDialog(
     conditionText: String,
     moodEmoji: String,
     isPartner: Boolean,
+    isPartnerOnline: Boolean,
     isArabic: Boolean,
     strings: AppStrings,
     onTapPhotoZoom: () -> Unit,
-    onOpenGoogleWeather: () -> Unit,
-    onRefreshWeather: () -> Unit,
-    onChangeWeatherSettings: () -> Unit,
+    onSetLocation: () -> Unit,
     onPrimaryAction: () -> Unit,
     showDisconnectAction: Boolean = false,
     onDisconnectPartner: () -> Unit = {},
@@ -819,30 +814,46 @@ private fun MiniProfilePopupDialog(
                     }
                 }
 
-                // Overlapping Avatar (tap to zoom original quality!)
+                // Overlapping Avatar (tap to zoom original quality!) + green/gray connection badge for partner
                 Box(
                     modifier = Modifier
                         .offset(y = (-42).dp)
                         .size(86.dp)
-                        .shadow(6.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .border(3.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                        .clickable(enabled = avatarFile != null) { onTapPhotoZoom() },
-                    contentAlignment = Alignment.Center
                 ) {
-                    if (avatarFile != null) {
-                        AsyncImage(
-                            model = avatarFile,
-                            contentDescription = name,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text(
-                            text = name.trim().take(1).uppercase(Locale.getDefault()),
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .shadow(6.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .border(3.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                            .clickable(enabled = avatarFile != null) { onTapPhotoZoom() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (avatarFile != null) {
+                            AsyncImage(
+                                model = avatarFile,
+                                contentDescription = name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = name.trim().take(1).uppercase(Locale.getDefault()),
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (isPartner) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .align(Alignment.BottomEnd)
+                                .clip(CircleShape)
+                                .background(if (isPartnerOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF))
+                                .border(2.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                .testTag("partner_mini_profile_online_dot")
                         )
                     }
                 }
@@ -889,32 +900,15 @@ private fun MiniProfilePopupDialog(
 
                     Spacer(Modifier.height(6.dp))
                     if (!isPartner) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
-                                onClick = onChangeWeatherSettings,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    if (isArabic) "تغيير الطقس" else "Weather Settings",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onRefreshWeather()
-                                    onOpenGoogleWeather()
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    if (isArabic) "طقس جوجل" else "Google Weather",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        OutlinedButton(
+                            onClick = onSetLocation,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("my_profile_set_location_button")
+                        ) {
+                            Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.setYourLocationBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
@@ -949,6 +943,272 @@ private fun MiniProfilePopupDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocationPickerDialog(
+    settings: AppSettings,
+    strings: AppStrings,
+    isArabic: Boolean,
+    onGpsLocation: (Double, Double) -> Unit,
+    onManualLocation: (String, String) -> Unit,
+    onMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var showManualSection by remember { mutableStateOf(false) }
+    var isDetectingGps by remember { mutableStateOf(false) }
+
+    var selectedGov by remember {
+        mutableStateOf(
+            EgyptLocationsCatalog.governorates.firstOrNull {
+                it.nameAr == settings.myGovernorate || it.nameEn == settings.myGovernorate
+            } ?: EgyptLocationsCatalog.governorates.first()
+        )
+    }
+    var selectedCity by remember {
+        mutableStateOf(
+            selectedGov.cities.firstOrNull {
+                it.nameAr == settings.myCity || it.nameEn == settings.myCity
+            } ?: selectedGov.cities.first()
+        )
+    }
+    var govExpanded by remember { mutableStateOf(false) }
+    var cityExpanded by remember { mutableStateOf(false) }
+
+    val startGpsDetection: () -> Unit = {
+        isDetectingGps = true
+        fetchBestCurrentLocation(
+            context = context,
+            onResult = { loc ->
+                isDetectingGps = false
+                if (loc != null) {
+                    onGpsLocation(loc.latitude, loc.longitude)
+                } else {
+                    onMessage(strings.locationGpsUnavailableMsg)
+                    showManualSection = true
+                }
+            }
+        )
+    }
+
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (ok) {
+            startGpsDetection()
+        } else {
+            onMessage(strings.locationPermissionDeniedMsg)
+            showManualSection = true
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.setYourLocationBtn) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    enabled = !isDetectingGps,
+                    onClick = {
+                        val fineOk = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.ACCESS_FINE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val coarseOk = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (fineOk || coarseOk) {
+                            startGpsDetection()
+                        } else {
+                            locationPermLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("location_gps_button")
+                ) {
+                    if (isDetectingGps) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.detectingLocationMsg)
+                    } else {
+                        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.gpsLocationOption)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showManualSection = !showManualSection },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("location_manual_toggle_button")
+                ) {
+                    Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.manualLocationOption)
+                }
+
+                if (showManualSection) {
+                    ExposedDropdownMenuBox(
+                        expanded = govExpanded,
+                        onExpandedChange = { govExpanded = !govExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = if (isArabic) selectedGov.nameAr else selectedGov.nameEn,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(strings.governorateLabel) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = govExpanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = govExpanded, onDismissRequest = { govExpanded = false }) {
+                            EgyptLocationsCatalog.governorates.forEach { gov ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isArabic) gov.nameAr else gov.nameEn) },
+                                    onClick = {
+                                        selectedGov = gov
+                                        selectedCity = gov.cities.first()
+                                        govExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = cityExpanded,
+                        onExpandedChange = { cityExpanded = !cityExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = if (isArabic) selectedCity.nameAr else selectedCity.nameEn,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(strings.cityLabel) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cityExpanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = cityExpanded, onDismissRequest = { cityExpanded = false }) {
+                            selectedGov.cities.forEach { city ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isArabic) city.nameAr else city.nameEn) },
+                                    onClick = {
+                                        selectedCity = city
+                                        cityExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (showManualSection) {
+                Button(
+                    onClick = {
+                        val govStr = if (isArabic) selectedGov.nameAr else selectedGov.nameEn
+                        val cityStr = if (isArabic) selectedCity.nameAr else selectedCity.nameEn
+                        onManualLocation(govStr, cityStr)
+                    }
+                ) { Text(strings.saveBtn) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
+        }
+    )
+}
+
+@SuppressLint("MissingPermission")
+private fun fetchBestCurrentLocation(
+    context: Context,
+    onResult: (Location?) -> Unit
+) {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    if (lm == null) {
+        onResult(null)
+        return
+    }
+    val providers = listOf(
+        LocationManager.GPS_PROVIDER,
+        LocationManager.NETWORK_PROVIDER,
+        LocationManager.PASSIVE_PROVIDER
+    ).filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+
+    val cached = providers
+        .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+        .maxByOrNull { it.time }
+
+    val activeProvider = when {
+        runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) ->
+            LocationManager.GPS_PROVIDER
+        runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) ->
+            LocationManager.NETWORK_PROVIDER
+        else -> null
+    }
+
+    if (activeProvider == null) {
+        onResult(cached)
+        return
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        runCatching {
+            val cancelSignal = CancellationSignal()
+            lm.getCurrentLocation(
+                activeProvider,
+                cancelSignal,
+                ContextCompat.getMainExecutor(context)
+            ) { loc ->
+                onResult(loc ?: cached)
+            }
+        }.onFailure {
+            onResult(cached)
+        }
+    } else {
+        var settled = false
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (!settled) {
+                    settled = true
+                    runCatching { lm.removeUpdates(this) }
+                    onResult(location)
+                }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            lm.requestSingleUpdate(activeProvider, listener, Looper.getMainLooper())
+            android.os.Handler(Looper.getMainLooper()).postDelayed({
+                if (!settled) {
+                    settled = true
+                    runCatching { lm.removeUpdates(listener) }
+                    onResult(cached)
+                }
+            }, 6000L)
+        }.onFailure {
+            onResult(cached)
         }
     }
 }
@@ -989,11 +1249,12 @@ private fun CoupleCircleAvatar(
         if (showOnlineDot) {
             Box(
                 modifier = Modifier
-                    .size(12.dp)
+                    .size(13.dp)
                     .align(Alignment.BottomEnd)
                     .clip(CircleShape)
-                    .background(if (isOnline) SoftSageOnline else MaterialTheme.colorScheme.outline)
+                    .background(if (isOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF))
                     .border(2.dp, Color.White, CircleShape)
+                    .testTag("home_partner_online_dot")
             )
         }
     }

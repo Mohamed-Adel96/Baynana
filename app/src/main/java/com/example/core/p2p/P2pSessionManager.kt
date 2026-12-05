@@ -67,6 +67,10 @@ data class P2pUiState(
     val bluetoothEnabled: Boolean = false,
     val sasPrompt: SasPromptState? = null,
     val callStatus: VoiceCallStatus = VoiceCallStatus.IDLE,
+    val isVideoCall: Boolean = false,
+    val isLocalVideoEnabled: Boolean = false,
+    val isRemoteVideoEnabled: Boolean = false,
+    val isFrontCamera: Boolean = true,
     val connectionError: String? = null
 )
 
@@ -92,6 +96,7 @@ class P2pSessionManager(
     private val homeCoverAdapter = moshi.adapter(HomeCoverSyncPayload::class.java)
     private val deleteAdapter = moshi.adapter(DeleteSyncPayload::class.java)
     private val voiceAdapter = moshi.adapter(VoiceSignalPayload::class.java)
+    private val pairConfirmedAdapter = moshi.adapter(PairConfirmedPayload::class.java)
 
     private val _state = MutableStateFlow(P2pUiState())
     val state: StateFlow<P2pUiState> = _state.asStateFlow()
@@ -103,6 +108,12 @@ class P2pSessionManager(
     private val _callOfflineEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
     val callOfflineEvents: SharedFlow<Long> = _callOfflineEvents.asSharedFlow()
 
+    private val _pairingSuccessEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    val pairingSuccessEvents: SharedFlow<Long> = _pairingSuccessEvents.asSharedFlow()
+
+    private val _remoteVideoFrame = MutableStateFlow<ByteArray?>(null)
+    val remoteVideoFrame: StateFlow<ByteArray?> = _remoteVideoFrame.asStateFlow()
+
     @Volatile private var sessionKey: ByteArray? = null
     @Volatile private var pendingSessionKey: ByteArray? = null
     @Volatile private var activeChannel: TransportChannel = TransportChannel.NONE
@@ -111,6 +122,8 @@ class P2pSessionManager(
     private var autoReconnectJob: Job? = null
     private var peerObserverJob: Job? = null
     @Volatile private var lastAutoAttemptMs: Long = 0L
+    @Volatile private var isSendingVideoFrame: Boolean = false
+    @Volatile private var lastVideoSentMs: Long = 0L
 
     val wifiTransport: WifiP2pTransport = WifiP2pTransport(
         context = context,
@@ -221,10 +234,21 @@ class P2pSessionManager(
         }
         if (autoReconnectJob == null || autoReconnectJob?.isActive != true) {
             autoReconnectJob = scope.launch(Dispatchers.IO) {
+                var ticks = 0
                 while (isActive) {
-                    delay(8_000)
-                    if (!_state.value.isConnected &&
-                        _state.value.sasPrompt == null &&
+                    delay(4_000)
+                    ticks++
+                    if (_state.value.isConnected) {
+                        if (ticks % 3 == 0) {
+                            val devId = prefs.ensureDeviceId()
+                            val pingPkt = SyncPacket(
+                                packetId = UUID.randomUUID().toString(),
+                                type = TYPE_PING,
+                                senderDeviceId = devId
+                            )
+                            sendRawJson(packetAdapter.toJson(pingPkt))
+                        }
+                    } else if (_state.value.sasPrompt == null &&
                         crypto.getSavedPartnerPublicKey() != null
                     ) {
                         if (!wifiTransport.isServerRunning()) {
@@ -447,7 +471,7 @@ class P2pSessionManager(
         if (!crypto.verifyPartner15DigitCode(prompt.partnerPublicKeyBase64, enteredCode15)) {
             return false
         }
-        confirmVerifiedSession(prompt)
+        confirmVerifiedSession(prompt, sendAckToPartner = true)
         return true
     }
 
@@ -472,7 +496,7 @@ class P2pSessionManager(
         disconnectTransportOnly()
     }
 
-    private fun confirmVerifiedSession(prompt: SasPromptState) {
+    private fun confirmVerifiedSession(prompt: SasPromptState, sendAckToPartner: Boolean) {
         crypto.savePartnerPublicKey(prompt.partnerPublicKeyBase64)
         val key = pendingSessionKey ?: crypto.deriveSharedSessionKey(prompt.partnerPublicKeyBase64)
         sessionKey = key
@@ -482,11 +506,23 @@ class P2pSessionManager(
             isVerifiedSession = true,
             connectedPeerLabel = prompt.partnerName
         )
+        _pairingSuccessEvents.tryEmit(System.currentTimeMillis())
         scope.launch(Dispatchers.IO) {
+            if (sendAckToPartner) {
+                transmitEncryptedInner(
+                    InnerAction(
+                        action = ACTION_PAIR_CONFIRMED,
+                        itemId = "pair_ok",
+                        jsonBody = pairConfirmedAdapter.toJson(PairConfirmedPayload(prompt.myCode15))
+                    ),
+                    key
+                )
+            }
             prompt.handshake?.let { h ->
                 val avatarFile = savePartnerAvatarFromBase64(h.avatarBase64)
                 prefs.updatePartnerFromSync(
                     name = h.displayName,
+                    partnerNickname = h.myNickname.ifBlank { h.partnerNickname },
                     deviceModel = h.deviceModel,
                     mood = h.mood,
                     weather = h.weather,
@@ -521,6 +557,7 @@ class P2pSessionManager(
 
     fun disconnectTransportOnly() {
         voiceCallEngine.stopAudioStream()
+        _remoteVideoFrame.value = null
         sessionKey = null
         pendingSessionKey = null
         synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
@@ -532,7 +569,10 @@ class P2pSessionManager(
             activeChannel = TransportChannel.NONE,
             connectedPeerLabel = null,
             sasPrompt = null,
-            callStatus = VoiceCallStatus.IDLE
+            callStatus = VoiceCallStatus.IDLE,
+            isVideoCall = false,
+            isLocalVideoEnabled = false,
+            isRemoteVideoEnabled = false
         )
     }
 
@@ -590,6 +630,7 @@ class P2pSessionManager(
         } else if (activeChannel == channel) {
             activeChannel = TransportChannel.NONE
             voiceCallEngine.stopAudioStream()
+            _remoteVideoFrame.value = null
             sessionKey = null
             pendingSessionKey = null
             synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
@@ -599,7 +640,10 @@ class P2pSessionManager(
                 activeChannel = TransportChannel.NONE,
                 connectedPeerLabel = null,
                 sasPrompt = null,
-                callStatus = VoiceCallStatus.IDLE
+                callStatus = VoiceCallStatus.IDLE,
+                isVideoCall = false,
+                isLocalVideoEnabled = false,
+                isRemoteVideoEnabled = false
             )
         }
     }
@@ -611,7 +655,8 @@ class P2pSessionManager(
             val hello = HandshakePayload(
                 deviceId = devId,
                 displayName = s.myDisplayName.ifBlank { Build.MODEL },
-                partnerNickname = s.partnerNickname,
+                partnerNickname = s.myNickname,
+                myNickname = s.myNickname,
                 publicKeyBase64 = crypto.getPublicKeyBase64(),
                 deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
                 mood = s.myMood,
@@ -641,7 +686,8 @@ class P2pSessionManager(
         val s = prefs.settingsFlow.first()
         val profilePayload = ProfileSyncPayload(
             displayName = s.myDisplayName,
-            partnerNickname = s.partnerNickname,
+            partnerNickname = s.myNickname,
+            myNickname = s.myNickname,
             mood = s.myMood,
             weather = s.myWeather,
             locationLabel = s.myLocationLabel.ifBlank {
@@ -750,6 +796,7 @@ class P2pSessionManager(
                         val avatarPath = savePartnerAvatarFromBase64(h.avatarBase64)
                         prefs.updatePartnerFromSync(
                             name = h.displayName,
+                            partnerNickname = h.myNickname.ifBlank { h.partnerNickname },
                             deviceModel = h.deviceModel,
                             mood = h.mood,
                             weather = h.weather,
@@ -788,11 +835,26 @@ class P2pSessionManager(
                     }
                 }
             }
+            TYPE_PING -> Unit
             TYPE_E2EE -> {
                 val enc = pkt.encryptedPayload ?: return
-                // If user hasn't finished SAS verification yet, buffer encrypted blob until SAS passes (never decrypt yet)
                 if (!_state.value.isVerifiedSession) {
-                    if (_state.value.sasPrompt != null) {
+                    val prompt = _state.value.sasPrompt
+                    val pKey = pendingSessionKey
+                    if (prompt != null && pKey != null) {
+                        val inner = runCatching {
+                            val plain = crypto.decryptString(enc, pKey)
+                            innerAdapter.fromJson(plain)
+                        }.getOrNull()
+                        if (inner != null && inner.action == ACTION_PAIR_CONFIRMED) {
+                            val confirmed = runCatching { pairConfirmedAdapter.fromJson(inner.jsonBody) }.getOrNull()
+                            if (confirmed != null &&
+                                crypto.verifyPartner15DigitCode(prompt.partnerPublicKeyBase64, confirmed.verifierCode15)
+                            ) {
+                                confirmVerifiedSession(prompt, sendAckToPartner = false)
+                                return
+                            }
+                        }
                         synchronized(earlyE2eeBuffer) {
                             if (earlyE2eeBuffer.size >= 40) earlyE2eeBuffer.removeFirst()
                             earlyE2eeBuffer.addLast(enc)
@@ -962,11 +1024,13 @@ class P2pSessionManager(
                     val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
                     db.calendarDao().deleteById(d.id)
                 }
+                ACTION_PAIR_CONFIRMED -> Unit
                 ACTION_PROFILE -> {
                     val p = profileAdapter.fromJson(inner.jsonBody) ?: return@launch
                     val avatarPath = savePartnerAvatarFromBase64(p.avatarBase64)
                     prefs.updatePartnerFromSync(
                         name = p.displayName,
+                        partnerNickname = p.myNickname.ifBlank { p.partnerNickname },
                         deviceModel = "",
                         mood = p.mood,
                         weather = p.weather,
@@ -1002,14 +1066,74 @@ class P2pSessionManager(
                 ACTION_VOICE_SIGNAL -> {
                     val v = voiceAdapter.fromJson(inner.jsonBody) ?: return@launch
                     when (v.command) {
-                        "OFFER" -> _state.value = _state.value.copy(callStatus = VoiceCallStatus.INCOMING_RINGING)
+                        "OFFER" -> {
+                            _remoteVideoFrame.value = null
+                            _state.value = _state.value.copy(
+                                callStatus = VoiceCallStatus.INCOMING_RINGING,
+                                isVideoCall = false,
+                                isLocalVideoEnabled = false,
+                                isRemoteVideoEnabled = false
+                            )
+                        }
+                        "VIDEO_OFFER" -> {
+                            _remoteVideoFrame.value = null
+                            _state.value = _state.value.copy(
+                                callStatus = VoiceCallStatus.INCOMING_RINGING,
+                                isVideoCall = true,
+                                isLocalVideoEnabled = false,
+                                isRemoteVideoEnabled = true
+                            )
+                        }
                         "ACCEPT" -> {
-                            _state.value = _state.value.copy(callStatus = VoiceCallStatus.ACTIVE)
+                            _state.value = _state.value.copy(
+                                callStatus = VoiceCallStatus.ACTIVE
+                            )
                             voiceCallEngine.startAudioStream()
+                        }
+                        "VIDEO_ACCEPT" -> {
+                            _state.value = _state.value.copy(
+                                callStatus = VoiceCallStatus.ACTIVE,
+                                isVideoCall = true,
+                                isRemoteVideoEnabled = true
+                            )
+                            voiceCallEngine.startAudioStream()
+                        }
+                        "VIDEO_ON" -> {
+                            _state.value = _state.value.copy(
+                                isVideoCall = true,
+                                isRemoteVideoEnabled = true
+                            )
+                        }
+                        "VIDEO_OFF" -> {
+                            _remoteVideoFrame.value = null
+                            _state.value = _state.value.copy(
+                                isRemoteVideoEnabled = false
+                            )
+                        }
+                        "VIDEO_FRAME" -> {
+                            val b64 = v.videoBase64
+                            if (!b64.isNullOrBlank()) {
+                                val bytes = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
+                                if (bytes != null && bytes.isNotEmpty()) {
+                                    _remoteVideoFrame.value = bytes
+                                    if (!_state.value.isRemoteVideoEnabled) {
+                                        _state.value = _state.value.copy(
+                                            isVideoCall = true,
+                                            isRemoteVideoEnabled = true
+                                        )
+                                    }
+                                }
+                            }
                         }
                         "REJECT", "END" -> {
                             voiceCallEngine.stopAudioStream()
-                            _state.value = _state.value.copy(callStatus = VoiceCallStatus.IDLE)
+                            _remoteVideoFrame.value = null
+                            _state.value = _state.value.copy(
+                                callStatus = VoiceCallStatus.IDLE,
+                                isVideoCall = false,
+                                isLocalVideoEnabled = false,
+                                isRemoteVideoEnabled = false
+                            )
                         }
                         "AUDIO" -> {
                             v.audioBase64?.let { voiceCallEngine.playIncomingAudioFrame(it) }
@@ -1037,8 +1161,14 @@ class P2pSessionManager(
         }
     }
 
-    fun startVoiceCallOffer() {
-        _state.value = _state.value.copy(callStatus = VoiceCallStatus.OUTGOING_RINGING)
+    fun startVoiceCallOffer(withVideo: Boolean = false) {
+        _remoteVideoFrame.value = null
+        _state.value = _state.value.copy(
+            callStatus = VoiceCallStatus.OUTGOING_RINGING,
+            isVideoCall = withVideo,
+            isLocalVideoEnabled = withVideo,
+            isRemoteVideoEnabled = false
+        )
         scope.launch(Dispatchers.IO) {
             if (!_state.value.isConnected || !_state.value.isVerifiedSession || sessionKey == null) {
                 attemptAutoReconnectToPairedPartner(forceImmediate = true)
@@ -1051,7 +1181,12 @@ class P2pSessionManager(
             }
             val key = sessionKey
             if (!_state.value.isConnected || !_state.value.isVerifiedSession || key == null) {
-                _state.value = _state.value.copy(callStatus = VoiceCallStatus.IDLE)
+                _state.value = _state.value.copy(
+                    callStatus = VoiceCallStatus.IDLE,
+                    isVideoCall = false,
+                    isLocalVideoEnabled = false,
+                    isRemoteVideoEnabled = false
+                )
                 _callOfflineEvents.tryEmit(System.currentTimeMillis())
                 return@launch
             }
@@ -1059,37 +1194,102 @@ class P2pSessionManager(
                 InnerAction(
                     action = ACTION_VOICE_SIGNAL,
                     itemId = "call",
-                    jsonBody = voiceAdapter.toJson(VoiceSignalPayload("OFFER"))
+                    jsonBody = voiceAdapter.toJson(VoiceSignalPayload(if (withVideo) "VIDEO_OFFER" else "OFFER"))
                 ),
                 key
             )
             if (!sent) {
-                _state.value = _state.value.copy(callStatus = VoiceCallStatus.IDLE)
+                _state.value = _state.value.copy(
+                    callStatus = VoiceCallStatus.IDLE,
+                    isVideoCall = false,
+                    isLocalVideoEnabled = false,
+                    isRemoteVideoEnabled = false
+                )
                 _callOfflineEvents.tryEmit(System.currentTimeMillis())
             }
         }
     }
 
-    fun acceptIncomingCall() {
-        _state.value = _state.value.copy(callStatus = VoiceCallStatus.ACTIVE)
+    fun acceptIncomingCall(enableVideo: Boolean = _state.value.isVideoCall) {
+        val videoActive = enableVideo
+        _state.value = _state.value.copy(
+            callStatus = VoiceCallStatus.ACTIVE,
+            isVideoCall = _state.value.isVideoCall || videoActive,
+            isLocalVideoEnabled = videoActive
+        )
         sendEncryptedAction(
             ACTION_VOICE_SIGNAL,
             "call",
-            voiceAdapter.toJson(VoiceSignalPayload("ACCEPT")),
+            voiceAdapter.toJson(VoiceSignalPayload(if (videoActive) "VIDEO_ACCEPT" else "ACCEPT")),
             enqueueIfOffline = false
         )
+        if (videoActive) {
+            sendEncryptedAction(
+                ACTION_VOICE_SIGNAL,
+                "call_cam",
+                voiceAdapter.toJson(VoiceSignalPayload("VIDEO_ON")),
+                enqueueIfOffline = false
+            )
+        }
         voiceCallEngine.startAudioStream()
+    }
+
+    fun toggleCallVideo() {
+        if (_state.value.callStatus != VoiceCallStatus.ACTIVE) return
+        val next = !_state.value.isLocalVideoEnabled
+        _state.value = _state.value.copy(
+            isVideoCall = _state.value.isVideoCall || next || _state.value.isRemoteVideoEnabled,
+            isLocalVideoEnabled = next
+        )
+        sendEncryptedAction(
+            ACTION_VOICE_SIGNAL,
+            "call_cam",
+            voiceAdapter.toJson(VoiceSignalPayload(if (next) "VIDEO_ON" else "VIDEO_OFF")),
+            enqueueIfOffline = false
+        )
+    }
+
+    fun switchCallCamera() {
+        _state.value = _state.value.copy(isFrontCamera = !_state.value.isFrontCamera)
     }
 
     fun endOrRejectVoiceCall() {
         voiceCallEngine.stopAudioStream()
-        _state.value = _state.value.copy(callStatus = VoiceCallStatus.IDLE)
+        _remoteVideoFrame.value = null
+        _state.value = _state.value.copy(
+            callStatus = VoiceCallStatus.IDLE,
+            isVideoCall = false,
+            isLocalVideoEnabled = false,
+            isRemoteVideoEnabled = false
+        )
         sendEncryptedAction(
             ACTION_VOICE_SIGNAL,
             "call",
             voiceAdapter.toJson(VoiceSignalPayload("END")),
             enqueueIfOffline = false
         )
+    }
+
+    fun sendVideoFrame(jpegBytes: ByteArray, seq: Long) {
+        if (_state.value.callStatus != VoiceCallStatus.ACTIVE || !_state.value.isLocalVideoEnabled) return
+        val now = System.currentTimeMillis()
+        if (isSendingVideoFrame || now - lastVideoSentMs < 95L) return
+        val key = sessionKey ?: return
+        isSendingVideoFrame = true
+        lastVideoSentMs = now
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val inner = InnerAction(
+            action = ACTION_VOICE_SIGNAL,
+            itemId = "video",
+            jsonBody = voiceAdapter.toJson(VoiceSignalPayload(command = "VIDEO_FRAME", sequence = seq, videoBase64 = b64))
+        )
+        scope.launch(Dispatchers.IO) {
+            try {
+                transmitEncryptedInner(inner, key)
+            } finally {
+                isSendingVideoFrame = false
+            }
+        }
     }
 
     private fun sendVoiceAudioFrame(pcmBase64: String, seq: Long) {
@@ -1177,7 +1377,9 @@ class P2pSessionManager(
 
         const val TYPE_HELLO = "HELLO"
         const val TYPE_E2EE = "E2EE"
+        const val TYPE_PING = "PING"
 
+        const val ACTION_PAIR_CONFIRMED = "PAIR_CONFIRMED"
         const val ACTION_CHAT = "CHAT"
         const val ACTION_ACK = "ACK"
         const val ACTION_RECALL = "RECALL"

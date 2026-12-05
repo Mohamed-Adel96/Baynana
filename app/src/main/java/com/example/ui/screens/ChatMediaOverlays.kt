@@ -6,6 +6,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +26,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CameraFront
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -73,137 +79,375 @@ fun VoiceCallOverlay(
     strings: AppStrings,
     partnerName: String,
     partnerAvatarPath: String? = null,
+    isPartnerOnline: Boolean = true,
     callStatus: VoiceCallStatus,
+    isVideoCall: Boolean,
+    isLocalVideoEnabled: Boolean,
+    isRemoteVideoEnabled: Boolean,
+    isFrontCamera: Boolean,
+    remoteVideoFrame: ByteArray?,
     isMuted: Boolean,
     isSpeakerOn: Boolean,
     onAnswer: () -> Unit,
     onEndOrReject: () -> Unit,
     onToggleMute: () -> Unit,
-    onToggleSpeaker: () -> Unit
+    onToggleSpeaker: () -> Unit,
+    onToggleVideo: () -> Unit,
+    onSwitchCamera: () -> Unit,
+    onLocalVideoFrame: (ByteArray, Long) -> Unit
 ) {
     if (callStatus == VoiceCallStatus.IDLE) return
 
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val avatarFile = partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+
+    val remoteBitmap = remember(remoteVideoFrame) {
+        remoteVideoFrame?.let { bytes ->
+            runCatching { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                .getOrNull()
+                ?.asImageBitmap()
+        }
+    }
+
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { analysisExecutor.shutdown() }
+        }
+    }
+
+    LaunchedEffect(callStatus, isLocalVideoEnabled, isFrontCamera, previewViewRef) {
+        val pv = previewViewRef ?: return@LaunchedEffect
+        if (callStatus != VoiceCallStatus.ACTIVE || !isLocalVideoEnabled) {
+            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+            return@LaunchedEffect
+        }
+        val hasCam = ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasCam) return@LaunchedEffect
+
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        cameraProviderFuture.addListener({
+            val provider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
+            val preview = Preview.Builder().build().also {
+                it.surfaceProvider = pv.surfaceProvider
+            }
+            @Suppress("DEPRECATION")
+            val analysis = androidx.camera.core.ImageAnalysis.Builder()
+                .setTargetResolution(android.util.Size(320, 240))
+                .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+            var seq = 0L
+            analysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                try {
+                    val bmp = imageProxy.toBitmap()
+                    val rot = imageProxy.imageInfo.rotationDegrees.toFloat()
+                    val transformed = if (rot != 0f) {
+                        val matrix = android.graphics.Matrix().apply { postRotate(rot) }
+                        android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                    } else bmp
+                    val maxDim = 260f
+                    val scale = minOf(maxDim / transformed.width.coerceAtLeast(1), maxDim / transformed.height.coerceAtLeast(1), 1f)
+                    val scaled = if (scale < 1f) {
+                        android.graphics.Bitmap.createScaledBitmap(
+                            transformed,
+                            (transformed.width * scale).toInt().coerceAtLeast(1),
+                            (transformed.height * scale).toInt().coerceAtLeast(1),
+                            true
+                        )
+                    } else transformed
+                    val baos = java.io.ByteArrayOutputStream()
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 52, baos)
+                    if (scaled !== transformed) scaled.recycle()
+                    if (transformed !== bmp) transformed.recycle()
+                    bmp.recycle()
+                    onLocalVideoFrame(baos.toByteArray(), seq++)
+                } catch (_: Throwable) {
+                } finally {
+                    imageProxy.close()
+                }
+            }
+            val primarySelector = if (isFrontCamera) {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            } else {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            }
+            val fallbackSelector = if (isFrontCamera) {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            } else {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            }
+            runCatching {
+                provider.unbindAll()
+                provider.bindToLifecycle(lifecycleOwner, primarySelector, preview, analysis)
+            }.onFailure {
+                runCatching {
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, fallbackSelector, preview, analysis)
+                }
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    val statusText = when (callStatus) {
+        VoiceCallStatus.OUTGOING_RINGING -> strings.callRingingLabel
+        VoiceCallStatus.INCOMING_RINGING -> if (isVideoCall) strings.callRingingVideoIn else strings.callRingingIn
+        VoiceCallStatus.ACTIVE -> if (isVideoCall || isLocalVideoEnabled || isRemoteVideoEnabled) {
+            strings.callVideoActive
+        } else {
+            strings.callActive
+        }
+        VoiceCallStatus.IDLE -> ""
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.97f)
+        color = MaterialTheme.colorScheme.background.copy(alpha = 0.98f)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(Modifier.height(24.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Remote live video feed when partner's camera is active
+            if (callStatus == VoiceCallStatus.ACTIVE && isRemoteVideoEnabled && remoteBitmap != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = remoteBitmap,
+                    contentDescription = partnerName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Box(
                     modifier = Modifier
-                        .size(124.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.22f))
+                )
+            }
+
+            // Local CameraX Picture-in-Picture preview when local camera is enabled
+            if (callStatus == VoiceCallStatus.ACTIVE && isLocalVideoEnabled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 48.dp, end = 18.dp)
+                        .size(width = 112.dp, height = 152.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
+                        .background(Color.Black)
                 ) {
-                    if (avatarFile != null) {
-                        AsyncImage(
-                            model = avatarFile,
-                            contentDescription = partnerName,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            PreviewView(ctx).also { previewViewRef = it }
+                        },
+                        update = { pv -> previewViewRef = pv },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.height(20.dp))
+
+                if (!(callStatus == VoiceCallStatus.ACTIVE && isRemoteVideoEnabled && remoteBitmap != null)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(modifier = Modifier.size(126.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (avatarFile != null) {
+                                    AsyncImage(
+                                        model = avatarFile,
+                                        contentDescription = partnerName,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(
+                                        text = partnerName.trim().take(1).uppercase(Locale.getDefault()).ifEmpty { "♡" },
+                                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .clip(CircleShape)
+                                    .background(if (isPartnerOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF))
+                                    .border(2.dp, Color.White, CircleShape)
+                            )
+                        }
+                        Spacer(Modifier.height(20.dp))
                         Text(
-                            text = partnerName.trim().take(1).uppercase(Locale.getDefault()).ifEmpty { "♡" },
+                            text = partnerName,
                             style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = partnerName,
-                    style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = when (callStatus) {
-                        VoiceCallStatus.OUTGOING_RINGING -> strings.callRingingLabel
-                        VoiceCallStatus.INCOMING_RINGING -> strings.callRingingIn
-                        VoiceCallStatus.ACTIVE -> strings.callActive
-                        VoiceCallStatus.IDLE -> ""
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (callStatus == VoiceCallStatus.ACTIVE) {
-                    IconButton(
-                        onClick = onToggleMute,
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isMuted) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .testTag("call_mute_button")
-                    ) {
-                        Icon(
-                            if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                            contentDescription = strings.muteMic
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
-                }
-
-                if (callStatus == VoiceCallStatus.INCOMING_RINGING) {
-                    Button(
-                        onClick = onAnswer,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = SoftSageOnline),
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .size(72.dp)
-                            .testTag("call_answer_button")
+                            .align(Alignment.Start)
+                            .padding(top = 12.dp)
                     ) {
-                        Icon(Icons.Default.Call, contentDescription = strings.answerCall, tint = Color.White)
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = partnerName,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
                     }
                 }
 
-                Button(
-                    onClick = onEndOrReject,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = HeartGlow),
-                    modifier = Modifier
-                        .size(72.dp)
-                        .testTag("call_end_button")
+                // Complete Call Control Bar
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Icon(Icons.Default.CallEnd, contentDescription = strings.endCall, tint = Color.White)
-                }
+                    if (callStatus == VoiceCallStatus.ACTIVE || callStatus == VoiceCallStatus.OUTGOING_RINGING) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onToggleMute,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isMuted) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+                                    )
+                                    .testTag("call_mute_button")
+                            ) {
+                                Icon(
+                                    if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                    contentDescription = strings.muteMic,
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
 
-                if (callStatus == VoiceCallStatus.ACTIVE) {
-                    IconButton(
-                        onClick = onToggleSpeaker,
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isSpeakerOn) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .testTag("call_speaker_button")
+                            IconButton(
+                                onClick = onToggleSpeaker,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSpeakerOn) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+                                    )
+                                    .testTag("call_speaker_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.VolumeUp,
+                                    contentDescription = strings.speakerOn,
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            if (callStatus == VoiceCallStatus.ACTIVE) {
+                                IconButton(
+                                    onClick = onToggleVideo,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isLocalVideoEnabled) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+                                        )
+                                        .testTag("call_video_toggle_button")
+                                ) {
+                                    Icon(
+                                        if (isLocalVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                        contentDescription = strings.toggleVideoLabel,
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            if (callStatus == VoiceCallStatus.ACTIVE && isLocalVideoEnabled) {
+                                IconButton(
+                                    onClick = onSwitchCamera,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f))
+                                        .testTag("call_switch_camera_button")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Cameraswitch,
+                                        contentDescription = strings.switchCameraLabel,
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.VolumeUp, contentDescription = strings.speakerOn)
+                        if (callStatus == VoiceCallStatus.INCOMING_RINGING) {
+                            Button(
+                                onClick = onAnswer,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E)),
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .testTag("call_answer_button")
+                            ) {
+                                Icon(
+                                    if (isVideoCall) Icons.Default.Videocam else Icons.Default.Call,
+                                    contentDescription = strings.answerCall,
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onEndOrReject,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = HeartGlow),
+                            modifier = Modifier
+                                .size(72.dp)
+                                .testTag("call_end_button")
+                        ) {
+                            Icon(Icons.Default.CallEnd, contentDescription = strings.endCall, tint = Color.White)
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
