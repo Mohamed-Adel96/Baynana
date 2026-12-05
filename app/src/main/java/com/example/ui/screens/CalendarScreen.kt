@@ -1,0 +1,534 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.data.db.CalendarItemEntity
+import com.example.ui.i18n.AppStrings
+import com.example.ui.theme.HeartGlow
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CalendarScreen(
+    strings: AppStrings,
+    isArabic: Boolean,
+    items: List<CalendarItemEntity>,
+    onSaveItem: (
+        id: String?,
+        kind: String,
+        title: String,
+        notes: String,
+        epochDay: Long,
+        timeMinutes: Int,
+        countFromDayOne: Boolean,
+        repeatAnnually: Boolean,
+        showOnHome: Boolean,
+        colorTag: String
+    ) -> Unit,
+    onDeleteItem: (String) -> Unit,
+    onExportToSystemCalendar: (CalendarItemEntity) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showEditor by remember { mutableStateOf(false) }
+    var editingItem by remember { mutableStateOf<CalendarItemEntity?>(null) }
+
+    val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+    val todayEpoch = System.currentTimeMillis() / 86_400_000L
+
+    var displayedYear by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
+    var displayedMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH)) }
+    var selectedEpochFilter by remember { mutableStateOf<Long?>(null) }
+
+    val filtered = remember(items, selectedTab, selectedEpochFilter) {
+        val targetKind = if (selectedTab == 0) "EVENT" else "SPECIAL_DAY"
+        items.filter {
+            it.kind == targetKind && (selectedTab != 0 || selectedEpochFilter == null || it.epochDay == selectedEpochFilter)
+        }
+    }
+
+    Scaffold(
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = {
+                    editingItem = null
+                    showEditor = true
+                },
+                modifier = Modifier.testTag("calendar_add_fab")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = strings.addCalendarItem)
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            PrimaryTabRow(selectedTabIndex = selectedTab) {
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(strings.eventsTab) })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(strings.specialDaysTab) })
+            }
+
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (selectedTab == 0) {
+                    item(key = "monthly_grid") {
+                        MonthlyCalendarGridCard(
+                            year = displayedYear,
+                            month = displayedMonth,
+                            todayEpoch = todayEpoch,
+                            selectedEpochDay = selectedEpochFilter,
+                            eventEpochDays = remember(items) { items.map { it.epochDay }.toSet() },
+                            isArabic = isArabic,
+                            onPrevMonth = {
+                                if (displayedMonth == 0) {
+                                    displayedMonth = 11
+                                    displayedYear -= 1
+                                } else displayedMonth -= 1
+                            },
+                            onNextMonth = {
+                                if (displayedMonth == 11) {
+                                    displayedMonth = 0
+                                    displayedYear += 1
+                                } else displayedMonth += 1
+                            },
+                            onSelectDay = { epochDay ->
+                                selectedEpochFilter = if (selectedEpochFilter == epochDay) null else epochDay
+                            }
+                        )
+                    }
+                }
+
+                if (filtered.isEmpty()) {
+                    item(key = "empty_state") {
+                        Card(
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = if (selectedEpochFilter != null) {
+                                        if (isArabic) "مفيش مواعيد متسجلة في اليوم ده — اضغط + للإضافة"
+                                        else "No events on selected day — tap + to add"
+                                    } else strings.addCalendarItem,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { item ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    editingItem = item
+                                    showEditor = true
+                                },
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (item.showOnHome) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Icon(
+                                            if (item.kind == "SPECIAL_DAY") Icons.Default.Favorite else Icons.Default.Event,
+                                            contentDescription = null,
+                                            tint = if (item.kind == "SPECIAL_DAY") HeartGlow else MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                sdf.format(Date(item.epochDay * 86_400_000L)),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (item.showOnHome) {
+                                        Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+
+                                if (item.kind == "SPECIAL_DAY") {
+                                    Spacer(Modifier.height(8.dp))
+                                    val days = if (item.repeatAnnually) {
+                                        val delta = ((item.epochDay - todayEpoch) % 365 + 365) % 365
+                                        "${strings.daysLeftPrefix} $delta ${strings.dayLabel}"
+                                    } else {
+                                        val diff = (todayEpoch - item.epochDay) + if (item.countFromDayOne) 1 else 0
+                                        "${strings.togetherForDays} ${diff.coerceAtLeast(1)} ${strings.dayLabel}"
+                                    }
+                                    Text(
+                                        days,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    val elapsed = (todayEpoch - item.epochDay) + if (item.countFromDayOne) 1 else 0
+                                    if (!item.repeatAnnually && elapsed > 0) {
+                                        val next100 = ((elapsed / 100) + 1) * 100
+                                        val daysTo100 = next100 - elapsed
+                                        Text(
+                                            "${strings.milestone100Days}: ${next100} (${strings.daysLeftPrefix} $daysTo100 ${strings.dayLabel})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                if (item.notes.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(item.notes, style = MaterialTheme.typography.bodyMedium)
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    TextButton(onClick = { onExportToSystemCalendar(item) }) {
+                                        Icon(Icons.Default.OpenInNew, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(strings.exportToPhoneCal)
+                                    }
+                                    IconButton(onClick = { onDeleteItem(item.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = strings.deleteBtn)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showEditor) {
+        val ex = editingItem
+        var kind by remember(ex) { mutableStateOf(ex?.kind ?: if (selectedTab == 0) "EVENT" else "SPECIAL_DAY") }
+        var title by remember(ex) { mutableStateOf(ex?.title ?: "") }
+        var notes by remember(ex) { mutableStateOf(ex?.notes ?: "") }
+        var epochDay by remember(ex) { mutableLongStateOf(ex?.epochDay ?: (selectedEpochFilter ?: todayEpoch)) }
+        var countDayOne by remember(ex) { mutableStateOf(ex?.countFromDayOne ?: true) }
+        var repeatAnnual by remember(ex) { mutableStateOf(ex?.repeatAnnually ?: false) }
+        var showOnHome by remember(ex) { mutableStateOf(ex?.showOnHome ?: false) }
+        var showDatePicker by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showEditor = false },
+            title = { Text(strings.addCalendarItem) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = kind == "EVENT",
+                            onClick = { kind = "EVENT" },
+                            label = { Text(strings.eventsTab) }
+                        )
+                        FilterChip(
+                            selected = kind == "SPECIAL_DAY",
+                            onClick = { kind = "SPECIAL_DAY" },
+                            label = { Text(strings.specialDaysTab) }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text(strings.eventTitleHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text(strings.eventNotesHint) },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.CalendarMonth, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(sdf.format(Date(epochDay * 86_400_000L)))
+                    }
+                    if (kind == "SPECIAL_DAY") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(strings.countFromDayOneLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = countDayOne,
+                                onCheckedChange = {
+                                    countDayOne = it
+                                    if (it) repeatAnnual = false
+                                }
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(strings.repeatAnnuallyLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = repeatAnnual,
+                                onCheckedChange = {
+                                    repeatAnnual = it
+                                    if (it) countDayOne = false
+                                }
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(strings.pinToHomeLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = showOnHome, onCheckedChange = { showOnHome = it })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = title.isNotBlank(),
+                    onClick = {
+                        onSaveItem(
+                            ex?.id, kind, title, notes, epochDay,
+                            540, countDayOne, repeatAnnual, showOnHome, "rose"
+                        )
+                        showEditor = false
+                    }
+                ) { Text(strings.saveBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditor = false }) { Text(strings.cancelBtn) }
+            }
+        )
+
+        if (showDatePicker) {
+            val state = rememberDatePickerState(initialSelectedDateMillis = epochDay * 86_400_000L)
+            DatePickerDialog(
+                onDismissRequest = { showDatePicker = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        state.selectedDateMillis?.let { epochDay = it / 86_400_000L }
+                        showDatePicker = false
+                    }) { Text(strings.saveBtn) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDatePicker = false }) { Text(strings.cancelBtn) }
+                }
+            ) { DatePicker(state = state) }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyCalendarGridCard(
+    year: Int,
+    month: Int,
+    todayEpoch: Long,
+    selectedEpochDay: Long?,
+    eventEpochDays: Set<Long>,
+    isArabic: Boolean,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onSelectDay: (Long) -> Unit
+) {
+    val cal = remember(year, month) {
+        Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    }
+    val monthTitle = remember(year, month, isArabic) {
+        val locale = if (isArabic) Locale("ar", "EG") else Locale.ENGLISH
+        SimpleDateFormat("MMMM yyyy", locale).format(cal.time)
+    }
+    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val firstDayOffset = cal.get(Calendar.DAY_OF_WEEK) - 1 // Sunday = 0
+    val startEpoch = cal.timeInMillis / 86_400_000L
+
+    val weekDays = if (isArabic) listOf("ح", "ن", "ث", "ر", "خ", "ج", "س") else listOf("S", "M", "T", "W", "T", "F", "S")
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onPrevMonth) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous")
+                }
+                Text(
+                    text = monthTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                IconButton(onClick = onNextMonth) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next")
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                weekDays.forEach { d ->
+                    Text(
+                        text = d,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            val totalCells = firstDayOffset + daysInMonth
+            val rows = (totalCells + 6) / 7
+            for (r in 0 until rows) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    for (c in 0 until 7) {
+                        val idx = r * 7 + c
+                        val dayNum = idx - firstDayOffset + 1
+                        if (dayNum !in 1..daysInMonth) {
+                            Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                        } else {
+                            val epoch = startEpoch + (dayNum - 1)
+                            val isSelected = selectedEpochDay == epoch
+                            val isToday = todayEpoch == epoch
+                            val hasEvent = epoch in eventEpochDays
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isSelected -> MaterialTheme.colorScheme.primary
+                                            isToday -> MaterialTheme.colorScheme.primaryContainer
+                                            else -> androidx.compose.ui.graphics.Color.Transparent
+                                        }
+                                    )
+                                    .border(
+                                        width = if (isToday && !isSelected) 1.dp else 0.dp,
+                                        color = if (isToday && !isSelected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { onSelectDay(epoch) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "$dayNum",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (hasEvent) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) MaterialTheme.colorScheme.onPrimary else HeartGlow)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,848 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.CalendarContract
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.db.CalendarItemEntity
+import com.example.data.prefs.LanguageMode
+import com.example.ui.BaynanaViewModel
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.EgyptianArabicStrings
+import com.example.ui.i18n.EnglishStrings
+import com.example.ui.screens.AppLockScreen
+import com.example.ui.screens.CalendarScreen
+import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LoveLettersScreen
+import com.example.ui.screens.MemoriesAndNotesScreen
+import com.example.ui.screens.OnboardingWalkthroughScreen
+import com.example.ui.screens.PairingBottomSheet
+import com.example.ui.screens.PairingFullScreen
+import com.example.ui.screens.ProfileAndSettingsScreen
+import com.example.ui.screens.ProfileSetupScreen
+import com.example.ui.screens.SasVerificationDialog
+import com.example.ui.screens.SplashLaunchScreen
+import com.example.ui.screens.VoiceCallOverlay
+import com.example.ui.theme.BaynanaTheme
+import com.example.ui.theme.HeartGlow
+import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
+
+private const val ROUTE_HOME = "home"
+private const val ROUTE_CHAT = "chat"
+private const val ROUTE_MEMORIES = "memories"
+private const val ROUTE_CALENDAR = "calendar"
+private const val ROUTE_PROFILE = "profile"
+private const val ROUTE_LOVE_LETTERS = "love_letters"
+
+private data class NavTab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val testTag: String
+)
+
+private data class SkyHeartParticle(
+    val xFraction: Float,
+    val emoji: String,
+    val sizeSp: Float,
+    val speedMult: Float,
+    val delayFraction: Float,
+    val swayAmplitude: Float,
+    val phaseOffset: Float
+)
+
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            BaynanaRootApp()
+        }
+    }
+}
+
+@Composable
+fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
+    val context = LocalContext.current
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val messages by vm.messages.collectAsStateWithLifecycle()
+    val favoriteMedia by vm.favoriteMediaMessages.collectAsStateWithLifecycle()
+    val loveLetters by vm.loveLetters.collectAsStateWithLifecycle()
+    val memories by vm.memories.collectAsStateWithLifecycle()
+    val notes by vm.notes.collectAsStateWithLifecycle()
+    val calendarItems by vm.calendarItems.collectAsStateWithLifecycle()
+    val notifications by vm.notifications.collectAsStateWithLifecycle()
+    val p2pState by vm.p2pState.collectAsStateWithLifecycle()
+    val wifiPeers by vm.wifiPeers.collectAsStateWithLifecycle()
+    val btPeers by vm.btPeers.collectAsStateWithLifecycle()
+    val isLocked by vm.isLocked.collectAsStateWithLifecycle()
+    val isRecordingAudio by vm.isRecordingAudio.collectAsStateWithLifecycle()
+    val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
+    val isMuted by vm.p2p.voiceCallEngine.isMuted.collectAsStateWithLifecycle()
+    val isSpeakerOn by vm.p2p.voiceCallEngine.isSpeakerOn.collectAsStateWithLifecycle()
+
+    val isArabic = when (settings.languageMode) {
+        LanguageMode.AR_EG -> true
+        LanguageMode.EN -> false
+        LanguageMode.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
+    }
+    val strings: AppStrings = if (isArabic) EgyptianArabicStrings else EnglishStrings
+    val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showSplash by remember { mutableStateOf(true) }
+    var onboardingInProfileSetup by remember { mutableStateOf(false) }
+    var showInitialPairingFlow by remember { mutableStateOf(false) }
+    var showPairingSheet by remember { mutableStateOf(false) }
+    var activeHeartBurstId by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        delay(1100)
+        showSplash = false
+    }
+
+    LaunchedEffect(p2pState.isVerifiedSession) {
+        if (showInitialPairingFlow && p2pState.isVerifiedSession) {
+            showInitialPairingFlow = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.p2p.heartBurstEvents.collect { ts ->
+            activeHeartBurstId = ts
+        }
+    }
+
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            vm.clearBanner()
+        }
+    }
+
+    // Request notification permission once on Android 13+ after onboarding
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(settings.onboardingCompleted) {
+        if (settings.onboardingCompleted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val callAudioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) vm.p2p.startVoiceCallOffer()
+    }
+
+    val triggerVoiceCall = {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            vm.p2p.startVoiceCallOffer()
+        } else {
+            callAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+        BaynanaTheme(themeMode = settings.themeMode, isArabic = isArabic) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                when {
+                    showSplash -> {
+                        SplashLaunchScreen(strings = strings)
+                    }
+                    showInitialPairingFlow -> {
+                        BackHandler { showInitialPairingFlow = false }
+                        PairingFullScreen(
+                            strings = strings,
+                            isArabic = isArabic,
+                            p2pState = p2pState,
+                            wifiPeers = wifiPeers,
+                            btPeers = btPeers,
+                            myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
+                            onRefreshDiscovery = vm.p2p::refreshDiscovery,
+                            onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
+                            onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
+                            onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
+                            onQrScanned = { raw -> vm.p2p.connectUsingQrJson(raw) },
+                            onDisconnect = vm.p2p::disconnectTransportOnly,
+                            onSkipToHome = { showInitialPairingFlow = false }
+                        )
+                    }
+                    !settings.onboardingCompleted -> {
+                        if (!onboardingInProfileSetup) {
+                            OnboardingWalkthroughScreen(
+                                strings = strings,
+                                isArabic = isArabic,
+                                onContinueToProfileSetup = { onboardingInProfileSetup = true }
+                            )
+                        } else {
+                            BackHandler { onboardingInProfileSetup = false }
+                            ProfileSetupScreen(
+                                strings = strings,
+                                isArabic = isArabic,
+                                onDone = { myName, age, birthdayEpochDay, governorate, city, avatarUri ->
+                                    vm.completeProfileSetup(
+                                        myName = myName,
+                                        age = age,
+                                        birthdayEpochDay = birthdayEpochDay,
+                                        governorate = governorate,
+                                        city = city,
+                                        avatarUri = avatarUri
+                                    )
+                                    showInitialPairingFlow = true
+                                }
+                            )
+                        }
+                    }
+                    isLocked && (settings.pinLockEnabled || settings.biometricLockEnabled) -> {
+                        AppLockScreen(
+                            strings = strings,
+                            pinEnabled = settings.pinLockEnabled,
+                            biometricEnabled = settings.biometricLockEnabled,
+                            onVerifyPin = vm::unlockWithPin,
+                            onBiometricSuccess = vm::unlockAppWithBiometric
+                        )
+                    }
+                    else -> {
+                        val navController = rememberNavController()
+                        val navBackStackEntry by navController.currentBackStackEntryAsState()
+                        val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
+
+                        val tabs = remember(strings) {
+                            listOf(
+                                NavTab(ROUTE_HOME, strings.navHome, Icons.Default.Home, "nav_home"),
+                                NavTab(ROUTE_MEMORIES, strings.navMemories, Icons.Default.PhotoLibrary, "nav_memories"),
+                                NavTab(ROUTE_CHAT, strings.navChat, Icons.AutoMirrored.Filled.Chat, "nav_chat"),
+                                NavTab(ROUTE_CALENDAR, strings.navCalendar, Icons.Default.CalendarMonth, "nav_calendar"),
+                                NavTab(ROUTE_PROFILE, strings.navProfile, Icons.Default.Person, "nav_profile")
+                            )
+                        }
+
+                        val navigateToTab: (String) -> Unit = { route ->
+                            navController.navigate(route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val useRail = maxWidth >= 600.dp
+                            val showNavChrome = currentRoute != ROUTE_LOVE_LETTERS
+
+                            Scaffold(
+                                contentWindowInsets = WindowInsets.safeDrawing,
+                                snackbarHost = { SnackbarHost(snackbarHostState) },
+                                bottomBar = {
+                                    if (!useRail && showNavChrome) {
+                                        NavigationBar {
+                                            tabs.forEach { tab ->
+                                                if (tab.route == ROUTE_CHAT) {
+                                                    HeartChatNavBarItem(
+                                                        label = tab.label,
+                                                        selected = currentRoute == tab.route,
+                                                        onClick = { navigateToTab(tab.route) },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag(tab.testTag)
+                                                    )
+                                                } else {
+                                                    NavigationBarItem(
+                                                        selected = currentRoute == tab.route,
+                                                        onClick = { navigateToTab(tab.route) },
+                                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                        modifier = Modifier.testTag(tab.testTag)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ) { innerPadding ->
+                                val contentModifier = if (currentRoute == ROUTE_HOME) {
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(
+                                            start = innerPadding.calculateStartPadding(layoutDirection),
+                                            end = innerPadding.calculateEndPadding(layoutDirection),
+                                            bottom = innerPadding.calculateBottomPadding()
+                                        )
+                                } else {
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(innerPadding)
+                                }
+                                Row(
+                                    modifier = contentModifier
+                                ) {
+                                    if (useRail && showNavChrome) {
+                                        NavigationRail {
+                                            tabs.forEach { tab ->
+                                                if (tab.route == ROUTE_CHAT) {
+                                                    HeartChatNavBarItem(
+                                                        label = tab.label,
+                                                        selected = currentRoute == tab.route,
+                                                        onClick = { navigateToTab(tab.route) },
+                                                        modifier = Modifier
+                                                            .padding(vertical = 6.dp)
+                                                            .testTag(tab.testTag)
+                                                    )
+                                                } else {
+                                                    NavigationRailItem(
+                                                        selected = currentRoute == tab.route,
+                                                        onClick = { navigateToTab(tab.route) },
+                                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                        modifier = Modifier.testTag(tab.testTag)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    NavHost(
+                                        navController = navController,
+                                        startDestination = ROUTE_HOME,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        composable(ROUTE_HOME) {
+                                            val unreadLetters = loveLetters.count {
+                                                it.senderId == "PARTNER" && !it.isOpened &&
+                                                    it.deliverAt <= System.currentTimeMillis()
+                                            }
+                                            HomeScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                settings = settings,
+                                                p2pState = p2pState,
+                                                calendarItems = calendarItems,
+                                                notifications = notifications,
+                                                unreadLettersCount = unreadLetters,
+                                                onSendHeartPulse = {
+                                                    vm.sendHeartPulse()
+                                                    activeHeartBurstId = System.currentTimeMillis()
+                                                },
+                                                onOpenLoveLetters = {
+                                                    navController.navigate(ROUTE_LOVE_LETTERS)
+                                                },
+                                                onStartVoiceCall = triggerVoiceCall,
+                                                onOpenProfileTab = { navigateToTab(ROUTE_PROFILE) },
+                                                onOpenCalendarTab = { navigateToTab(ROUTE_CALENDAR) },
+                                                onRefreshWeather = vm::refreshWeather,
+                                                onSetCoverUri = vm::setHomeCoverUri,
+                                                onSetCoverEditedPath = vm::setHomeCoverFile,
+                                                onSelectPreset = vm::setHomePreset,
+                                                onResetCover = vm::resetHomeCover,
+                                                onUpdateMyMoodWeather = { mood, weather, loc ->
+                                                    vm.updateProfileAndSync(
+                                                        displayName = settings.myDisplayName,
+                                                        partnerNickname = settings.partnerNickname,
+                                                        mood = mood,
+                                                        weather = weather,
+                                                        locationLabel = loc,
+                                                        birthdayEpochDay = settings.myBirthdayEpochDay,
+                                                        socialLinks = settings.mySocialLinks
+                                                    )
+                                                },
+                                                onClearNotifications = vm::clearNotifications,
+                                                onMarkNotificationsRead = vm::markNotificationsRead
+                                            )
+                                        }
+
+                                        composable(ROUTE_CHAT) {
+                                            ChatScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                settings = settings,
+                                                p2pState = p2pState,
+                                                messages = messages,
+                                                favoriteMessages = favoriteMedia,
+                                                isRecordingAudio = isRecordingAudio,
+                                                voiceNoteRecorder = vm.voiceNoteRecorder,
+                                                onSendText = { txt, replyId ->
+                                                    vm.sendChatMessage(
+                                                        msgType = "TEXT",
+                                                        text = txt,
+                                                        replyToId = replyId
+                                                    )
+                                                },
+                                                onSendLoveYouToChat = vm::sendLoveYouLotsToChat,
+                                                onSendSticker = { sticker ->
+                                                    vm.sendChatMessage(
+                                                        msgType = "STICKER",
+                                                        text = sticker.emoji,
+                                                        stickerId = sticker.id
+                                                    )
+                                                },
+                                                onSendPhoto = vm::sendPhotoInChat,
+                                                onSendVideo = vm::sendVideoInChat,
+                                                onSendFile = vm::sendFileInChat,
+                                                onToggleVoiceRecord = vm::toggleVoiceRecording,
+                                                onStartVoiceCall = triggerVoiceCall,
+                                                onSaveGifSelfie = vm::saveGifSelfieBurst,
+                                                onRecallMessage = vm::recallMessageForBoth,
+                                                onDeleteLocal = vm::deleteMessageLocally,
+                                                onToggleFavorite = vm::toggleMessageFavorite,
+                                                onUpdateChatToggles = vm::setChatToggles,
+                                                onToggleStickerPack = vm::toggleStickerPack,
+                                                onExportChatTxt = { uri ->
+                                                    vm.exportChatTxt(
+                                                        uri,
+                                                        if (isArabic) "تم تصدير الشات بنجاح" else "Chat exported"
+                                                    )
+                                                },
+                                                onImportChatTxt = { uri ->
+                                                    vm.importExternalChat(
+                                                        uri,
+                                                        if (isArabic) "تم استيراد رسائل:" else "Imported messages:"
+                                                    )
+                                                }
+                                            )
+                                        }
+
+                                        composable(ROUTE_MEMORIES) {
+                                            MemoriesAndNotesScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                memories = memories,
+                                                notes = notes,
+                                                onAddMemoryMedia = vm::addMemoryMedia,
+                                                onToggleMemoryFavorite = vm::toggleMemoryFavorite,
+                                                onUpdateMemoryMeta = vm::updateMemoryMeta,
+                                                onDeleteMemory = vm::deleteMemory,
+                                                onDownloadAllPhotos = {
+                                                    vm.downloadAllMemories(
+                                                        if (isArabic) "تم حفظ الصور والفيديوهات في المعرض:" else "Saved media to gallery:"
+                                                    )
+                                                },
+                                                onSaveNote = vm::saveSharedNote,
+                                                onDeleteNote = vm::deleteNote
+                                            )
+                                        }
+
+                                        composable(ROUTE_CALENDAR) {
+                                            CalendarScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                items = calendarItems,
+                                                onSaveItem = vm::saveCalendarItem,
+                                                onDeleteItem = vm::deleteCalendarItem,
+                                                onExportToSystemCalendar = { item ->
+                                                    exportItemToSystemCalendar(context, item)
+                                                }
+                                            )
+                                        }
+
+                                        composable(ROUTE_PROFILE) {
+                                            ProfileAndSettingsScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                settings = settings,
+                                                p2pState = p2pState,
+                                                myPublicKeyBase64 = vm.crypto.getPublicKeyBase64(),
+                                                partnerPublicKeyBase64 = vm.crypto.getSavedPartnerPublicKey(),
+                                                onSelectThemeMode = vm::setThemeMode,
+                                                onSelectLanguageMode = vm::setLanguageMode,
+                                                onSaveProfile = vm::updateProfileAndSync,
+                                                onUpdateSecurityLocks = vm::updateSecurityLocks,
+                                                onUpdateExtraSettings = vm::setExtraSettings,
+                                                onExportEncryptedBackup = { uri, pass ->
+                                                    vm.exportEncryptedBackup(
+                                                        uri = uri,
+                                                        password = pass,
+                                                        doneMsg = if (isArabic) "تم حفظ النسخة المشفرة" else "Encrypted backup saved",
+                                                        errMsg = if (isArabic) "فشل التصدير" else "Backup export failed"
+                                                    )
+                                                },
+                                                onRestoreEncryptedBackup = { uri, pass ->
+                                                    vm.restoreEncryptedBackup(
+                                                        uri = uri,
+                                                        password = pass,
+                                                        donePrefix = if (isArabic) "تمت الاستعادة:" else "Restored items:",
+                                                        errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file"
+                                                    )
+                                                },
+                                                onUnpairKeepLocalData = vm.p2p::unpairKeepLocalData,
+                                                onOpenPairing = { showPairingSheet = true }
+                                            )
+                                        }
+
+                                        composable(ROUTE_LOVE_LETTERS) {
+                                            BackHandler { navController.popBackStack() }
+                                            LoveLettersScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                letters = loveLetters,
+                                                musicPlayer = vm.ambientMusicPlayer,
+                                                onSendLetter = vm::sendLoveLetter,
+                                                onMarkOpened = vm::markLetterOpened,
+                                                onBack = { navController.popBackStack() }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Full-screen encrypted voice call overlay
+                VoiceCallOverlay(
+                    strings = strings,
+                    partnerName = settings.partnerNickname.ifBlank {
+                        settings.partnerName.ifBlank { if (isArabic) "شريكي" else "Partner" }
+                    },
+                    partnerAvatarPath = null,
+                    callStatus = p2pState.callStatus,
+                    isMuted = isMuted,
+                    isSpeakerOn = isSpeakerOn,
+                    onAnswer = vm.p2p::acceptIncomingCall,
+                    onEndOrReject = vm.p2p::endOrRejectVoiceCall,
+                    onToggleMute = vm.p2p.voiceCallEngine::toggleMute,
+                    onToggleSpeaker = vm.p2p.voiceCallEngine::toggleSpeaker
+                )
+
+                // Sky-Rising "بحبك موت" + Multi-Heart Particle Celebration Overlay
+                HeartBurstOverlay(
+                    burstId = activeHeartBurstId,
+                    loveText = strings.loveYouLotsBtn
+                )
+
+                // Pairing Bottom Sheet (from My Account -> Pair Partner)
+                if (showPairingSheet) {
+                    PairingBottomSheet(
+                        strings = strings,
+                        p2pState = p2pState,
+                        wifiPeers = wifiPeers,
+                        btPeers = btPeers,
+                        myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
+                        onRefreshDiscovery = vm.p2p::refreshDiscovery,
+                        onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
+                        onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
+                        onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
+                        onQrScanned = { raw -> vm.p2p.connectUsingQrJson(raw) },
+                        onDisconnect = vm.p2p::disconnectTransportOnly,
+                        onDismiss = { showPairingSheet = false }
+                    )
+                }
+
+                // 15-Digit E2EE Verification Dialog
+                p2pState.sasPrompt?.let { prompt ->
+                    SasVerificationDialog(
+                        strings = strings,
+                        prompt = prompt,
+                        onVerifyPartnerCode = { enteredCode -> vm.p2p.verifyAndConfirmPartnerCode(enteredCode) },
+                        onReject = { vm.p2p.rejectSasVerification() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeartBurstOverlay(
+    burstId: Long,
+    loveText: String
+) {
+    var visible by remember { mutableStateOf(false) }
+    val wordScale = remember { Animatable(0.5f) }
+    val wordAlpha = remember { Animatable(0f) }
+    val progress = remember { Animatable(0f) }
+
+    val particles = remember {
+        val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷")
+        List(30) { idx ->
+            SkyHeartParticle(
+                xFraction = 0.06f + ((idx * 37) % 88) / 100f,
+                emoji = emojis[idx % emojis.size],
+                sizeSp = 24f + ((idx * 13) % 22),
+                speedMult = 0.78f + ((idx * 19) % 45) / 100f,
+                delayFraction = (idx % 10) * 0.045f,
+                swayAmplitude = 18f + (idx % 5) * 9f,
+                phaseOffset = (idx * 0.7f)
+            )
+        }
+    }
+
+    LaunchedEffect(burstId) {
+        if (burstId > 0L) {
+            visible = true
+            wordScale.snapTo(0.5f)
+            wordAlpha.snapTo(0f)
+            progress.snapTo(0f)
+
+            // Phase 1: Display "بحبك موت" clearly first
+            wordAlpha.animateTo(1f, tween(220))
+            wordScale.animateTo(1.16f, tween(420, easing = FastOutSlowInEasing))
+            delay(360)
+
+            // Phase 2: Launch dense sky-rising multi-heart particles from bottom to top while fading the word
+            wordAlpha.animateTo(0f, tween(400))
+            progress.animateTo(1f, tween(2000))
+            visible = false
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(300))
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+            if (wordAlpha.value > 0.02f) {
+                Surface(
+                    shape = RoundedCornerShape(32.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .scale(wordScale.value)
+                        .alpha(wordAlpha.value)
+                ) {
+                    Text(
+                        text = "💖 $loveText",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 14.dp)
+                    )
+                }
+            }
+
+            if (progress.value > 0f) {
+                particles.forEach { p ->
+                    val localT = ((progress.value - p.delayFraction) / (1f - p.delayFraction)).coerceIn(0f, 1f)
+                    if (localT > 0f) {
+                        val travel = (localT * p.speedMult).coerceIn(0f, 1f)
+                        val yPx = heightPx * (0.96f - travel * 1.10f)
+                        val xPx = widthPx * p.xFraction + sin(travel * 3f * PI.toFloat() + p.phaseOffset) * p.swayAmplitude
+                        val pAlpha = when {
+                            travel < 0.12f -> (travel / 0.12f)
+                            travel > 0.72f -> ((1f - travel) / 0.28f)
+                            else -> 1f
+                        }.coerceIn(0f, 1f)
+
+                        Text(
+                            text = p.emoji,
+                            fontSize = p.sizeSp.sp,
+                            modifier = Modifier
+                                .offset { IntOffset(xPx.toInt(), yPx.toInt()) }
+                                .alpha(pAlpha)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun exportItemToSystemCalendar(context: android.content.Context, item: CalendarItemEntity) {
+    val startMillis = item.epochDay * 86_400_000L + item.timeMinutes * 60_000L
+    val intent = Intent(Intent.ACTION_INSERT).apply {
+        data = CalendarContract.Events.CONTENT_URI
+        putExtra(CalendarContract.Events.TITLE, item.title)
+        putExtra(CalendarContract.Events.DESCRIPTION, item.notes)
+        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
+        putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, item.kind == "SPECIAL_DAY")
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+@Composable
+private fun HeartChatNavBarItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val heartScale by animateFloatAsState(
+        targetValue = if (selected) 1.07f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        label = "heart_chat_scale"
+    )
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val containerGlowColor = MaterialTheme.colorScheme.primaryContainer
+    val labelColor = if (selected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(vertical = 4.dp, horizontal = 6.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = 60.dp, height = 52.dp)
+                .scale(heartScale)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val heartPath = Path().apply {
+                    moveTo(0.50f * w, 0.26f * h)
+                    cubicTo(0.36f * w, 0.04f * h, 0.02f * w, 0.14f * h, 0.05f * w, 0.44f * h)
+                    cubicTo(0.08f * w, 0.68f * h, 0.34f * w, 0.84f * h, 0.50f * w, 0.95f * h)
+                    cubicTo(0.66f * w, 0.84f * h, 0.92f * w, 0.68f * h, 0.95f * w, 0.44f * h)
+                    cubicTo(0.98f * w, 0.14f * h, 0.64f * w, 0.04f * h, 0.50f * w, 0.26f * h)
+                    close()
+                }
+                if (selected) {
+                    drawPath(
+                        path = heartPath,
+                        color = HeartGlow.copy(alpha = 0.32f),
+                        style = Stroke(width = 5.dp.toPx())
+                    )
+                }
+                drawPath(
+                    path = heartPath,
+                    brush = Brush.verticalGradient(
+                        colors = if (selected) {
+                            listOf(HeartGlow, primaryColor)
+                        } else {
+                            listOf(HeartGlow.copy(alpha = 0.88f), primaryColor.copy(alpha = 0.92f))
+                        }
+                    )
+                )
+                drawPath(
+                    path = heartPath,
+                    color = if (selected) containerGlowColor else Color.White.copy(alpha = 0.45f),
+                    style = Stroke(width = if (selected) 1.8.dp.toPx() else 1.2.dp.toPx())
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Chat,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .offset(y = (-2).dp)
+                    .size(22.dp)
+            )
+        }
+        Spacer(Modifier.height(1.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+

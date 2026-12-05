@@ -1,0 +1,321 @@
+package com.example.data.prefs
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.ThemeMode
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+private val Context.dataStore by preferencesDataStore(name = "baynana_settings")
+
+enum class LanguageMode {
+    AUTO,
+    AR_EG,
+    EN
+}
+
+@JsonClass(generateAdapter = true)
+data class SocialLinkItem(
+    val id: String = UUID.randomUUID().toString(),
+    val platform: String,
+    val handleOrUrl: String
+)
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.AUTO,
+    val languageMode: LanguageMode = LanguageMode.AUTO,
+    val myDeviceId: String = "",
+    val myDisplayName: String = "",
+    val myAge: Int? = null,
+    val myGovernorate: String = "القاهرة",
+    val myCity: String = "وسط البلد",
+    val myMood: String = "🥰",
+    val myWeather: String = "☀️",
+    val myWeatherTempC: Double? = null,
+    val myWeatherCondition: String = "",
+    val myLocationLabel: String = "",
+    val myBirthdayEpochDay: Long? = null,
+    val mySocialLinks: List<SocialLinkItem> = emptyList(),
+    val myAvatarPath: String? = null,
+    val partnerName: String = "",
+    val partnerNickname: String = "",
+    val partnerDeviceModel: String = "",
+    val partnerMood: String = "🥰",
+    val partnerWeather: String = "🌤️",
+    val partnerLocationLabel: String = "",
+    val partnerSocialLinks: List<SocialLinkItem> = emptyList(),
+    val isPaired: Boolean = false,
+    val lastPairedAt: Long = 0L,
+    val homeCoverUri: String? = null,
+    val homeCoverPreset: Int = 0,
+    val walkieTalkieMode: Boolean = false,
+    val stickerSuggestionsEnabled: Boolean = true,
+    val pinLockEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
+    val onboardingCompleted: Boolean = false,
+    val temperatureUnit: String = "C",
+    val photoUploadQuality: String = "ORIGINAL",
+    val previewDayCountInNotif: Boolean = true,
+    val enabledStickerPacks: Set<String> = setOf("hearts", "bears", "bunnies", "cats", "egyptian")
+)
+
+class AppPreferencesStore(private val context: Context) {
+
+    private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val socialListType = Types.newParameterizedType(List::class.java, SocialLinkItem::class.java)
+    private val socialAdapter = moshi.adapter<List<SocialLinkItem>>(socialListType)
+
+    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val devId = prefs[KEY_DEVICE_ID] ?: UUID.randomUUID().toString().take(12)
+        val packsRaw = prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian"
+        AppSettings(
+            themeMode = runCatching { ThemeMode.valueOf(prefs[KEY_THEME_MODE] ?: ThemeMode.AUTO.name) }
+                .getOrDefault(ThemeMode.AUTO),
+            languageMode = runCatching { LanguageMode.valueOf(prefs[KEY_LANG_MODE] ?: LanguageMode.AUTO.name) }
+                .getOrDefault(LanguageMode.AUTO),
+            myDeviceId = devId,
+            myDisplayName = prefs[KEY_MY_NAME] ?: "",
+            myAge = prefs[KEY_MY_AGE],
+            myGovernorate = prefs[KEY_MY_GOV] ?: "القاهرة",
+            myCity = prefs[KEY_MY_CITY] ?: "وسط البلد",
+            myMood = prefs[KEY_MY_MOOD] ?: "🥰",
+            myWeather = prefs[KEY_MY_WEATHER] ?: "☀️",
+            myWeatherTempC = prefs[KEY_MY_WEATHER_TEMP],
+            myWeatherCondition = prefs[KEY_MY_WEATHER_COND] ?: "",
+            myLocationLabel = prefs[KEY_MY_LOC] ?: "",
+            myBirthdayEpochDay = prefs[KEY_MY_BDAY],
+            mySocialLinks = parseSocialLinks(prefs[KEY_MY_SOCIAL]),
+            myAvatarPath = prefs[KEY_MY_AVATAR],
+            partnerName = prefs[KEY_PARTNER_NAME] ?: "",
+            partnerNickname = prefs[KEY_PARTNER_NICKNAME] ?: "",
+            partnerDeviceModel = prefs[KEY_PARTNER_DEVICE] ?: "",
+            partnerMood = prefs[KEY_PARTNER_MOOD] ?: "🥰",
+            partnerWeather = prefs[KEY_PARTNER_WEATHER] ?: "🌤️",
+            partnerLocationLabel = prefs[KEY_PARTNER_LOC] ?: "",
+            partnerSocialLinks = parseSocialLinks(prefs[KEY_PARTNER_SOCIAL]),
+            isPaired = prefs[KEY_IS_PAIRED] ?: false,
+            lastPairedAt = prefs[KEY_LAST_PAIRED_AT] ?: 0L,
+            homeCoverUri = prefs[KEY_HOME_COVER_URI],
+            homeCoverPreset = (prefs[KEY_HOME_PRESET] ?: 0L).toInt(),
+            walkieTalkieMode = prefs[KEY_WALKIE_TALKIE] ?: false,
+            stickerSuggestionsEnabled = prefs[KEY_STICKER_SUGGEST] ?: true,
+            pinLockEnabled = prefs[KEY_PIN_LOCK] ?: false,
+            biometricLockEnabled = prefs[KEY_BIOMETRIC_LOCK] ?: false,
+            onboardingCompleted = prefs[KEY_ONBOARDED] ?: false,
+            temperatureUnit = prefs[KEY_TEMP_UNIT] ?: "C",
+            photoUploadQuality = prefs[KEY_PHOTO_QUALITY] ?: "ORIGINAL",
+            previewDayCountInNotif = prefs[KEY_PREVIEW_DAY_NOTIF] ?: true,
+            enabledStickerPacks = packsRaw.split(",").filter { it.isNotBlank() }.toSet()
+        )
+    }
+
+    suspend fun ensureDeviceId(): String {
+        var result = ""
+        context.dataStore.edit { prefs ->
+            val existing = prefs[KEY_DEVICE_ID]
+            if (existing != null) {
+                result = existing
+            } else {
+                result = UUID.randomUUID().toString().replace("-", "").take(12)
+                prefs[KEY_DEVICE_ID] = result
+            }
+        }
+        return result
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    suspend fun setLanguageMode(mode: LanguageMode) {
+        context.dataStore.edit { it[KEY_LANG_MODE] = mode.name }
+    }
+
+    suspend fun completeOnboardingProfile(
+        myName: String,
+        age: Int?,
+        birthdayEpochDay: Long?,
+        governorate: String,
+        city: String,
+        avatarPath: String?
+    ) {
+        context.dataStore.edit {
+            it[KEY_MY_NAME] = myName.trim()
+            if (age != null) it[KEY_MY_AGE] = age else it.remove(KEY_MY_AGE)
+            if (birthdayEpochDay != null) it[KEY_MY_BDAY] = birthdayEpochDay else it.remove(KEY_MY_BDAY)
+            it[KEY_MY_GOV] = governorate
+            it[KEY_MY_CITY] = city
+            it[KEY_MY_LOC] = "$city، $governorate"
+            if (avatarPath != null) it[KEY_MY_AVATAR] = avatarPath
+            it[KEY_ONBOARDED] = true
+        }
+    }
+
+    suspend fun updateLiveWeather(emoji: String, tempC: Double, condition: String) {
+        context.dataStore.edit {
+            it[KEY_MY_WEATHER] = emoji
+            it[KEY_MY_WEATHER_TEMP] = tempC
+            it[KEY_MY_WEATHER_COND] = condition
+        }
+    }
+
+    suspend fun updateMyProfile(
+        displayName: String,
+        partnerNickname: String,
+        age: Int? = null,
+        governorate: String? = null,
+        city: String? = null,
+        mood: String,
+        weather: String,
+        locationLabel: String,
+        birthdayEpochDay: Long?,
+        socialLinks: List<SocialLinkItem>,
+        avatarPath: String? = null
+    ) {
+        context.dataStore.edit {
+            it[KEY_MY_NAME] = displayName.trim()
+            it[KEY_PARTNER_NICKNAME] = partnerNickname.trim()
+            if (age != null) it[KEY_MY_AGE] = age
+            if (!governorate.isNullOrBlank()) it[KEY_MY_GOV] = governorate
+            if (!city.isNullOrBlank()) it[KEY_MY_CITY] = city
+            it[KEY_MY_MOOD] = mood
+            it[KEY_MY_WEATHER] = weather
+            it[KEY_MY_LOC] = locationLabel.trim()
+            if (birthdayEpochDay != null) it[KEY_MY_BDAY] = birthdayEpochDay else it.remove(KEY_MY_BDAY)
+            it[KEY_MY_SOCIAL] = serializeSocialLinks(socialLinks)
+            if (avatarPath != null) it[KEY_MY_AVATAR] = avatarPath
+        }
+    }
+
+    suspend fun updatePartnerFromSync(
+        name: String,
+        deviceModel: String,
+        mood: String,
+        weather: String,
+        locationLabel: String,
+        socialLinksJson: String
+    ) {
+        context.dataStore.edit {
+            if (name.isNotBlank()) it[KEY_PARTNER_NAME] = name
+            if (deviceModel.isNotBlank()) it[KEY_PARTNER_DEVICE] = deviceModel
+            it[KEY_PARTNER_MOOD] = mood
+            it[KEY_PARTNER_WEATHER] = weather
+            it[KEY_PARTNER_LOC] = locationLabel
+            it[KEY_PARTNER_SOCIAL] = socialLinksJson
+            it[KEY_IS_PAIRED] = true
+            it[KEY_LAST_PAIRED_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun setDisconnected() {
+        context.dataStore.edit {
+            it[KEY_IS_PAIRED] = false
+        }
+    }
+
+    suspend fun setHomeDecoration(coverUri: String?, preset: Int) {
+        context.dataStore.edit {
+            if (coverUri == null) it.remove(KEY_HOME_COVER_URI) else it[KEY_HOME_COVER_URI] = coverUri
+            it[KEY_HOME_PRESET] = preset.toLong()
+        }
+    }
+
+    suspend fun resetHomeDecoration() {
+        context.dataStore.edit {
+            it.remove(KEY_HOME_COVER_URI)
+            it[KEY_HOME_PRESET] = 0L
+        }
+    }
+
+    suspend fun setChatToggles(walkieTalkie: Boolean, stickerSuggestions: Boolean) {
+        context.dataStore.edit {
+            it[KEY_WALKIE_TALKIE] = walkieTalkie
+            it[KEY_STICKER_SUGGEST] = stickerSuggestions
+        }
+    }
+
+    suspend fun setSecurityLock(pinEnabled: Boolean, biometricEnabled: Boolean) {
+        context.dataStore.edit {
+            it[KEY_PIN_LOCK] = pinEnabled
+            it[KEY_BIOMETRIC_LOCK] = biometricEnabled
+        }
+    }
+
+    suspend fun setExtraSettings(tempUnit: String, photoQuality: String, previewDayCount: Boolean) {
+        context.dataStore.edit {
+            it[KEY_TEMP_UNIT] = tempUnit
+            it[KEY_PHOTO_QUALITY] = photoQuality
+            it[KEY_PREVIEW_DAY_NOTIF] = previewDayCount
+        }
+    }
+
+    suspend fun toggleStickerPack(packId: String) {
+        context.dataStore.edit { prefs ->
+            val current = (prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian")
+                .split(",").filter { it.isNotBlank() }.toMutableSet()
+            if (current.contains(packId)) {
+                if (current.size > 1) current.remove(packId)
+            } else {
+                current.add(packId)
+            }
+            prefs[KEY_STICKER_PACKS] = current.joinToString(",")
+        }
+    }
+
+    fun serializeSocialLinks(links: List<SocialLinkItem>): String =
+        socialAdapter.toJson(links)
+
+    fun parseSocialLinks(json: String?): List<SocialLinkItem> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching { socialAdapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_LANG_MODE = stringPreferencesKey("lang_mode")
+        private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
+        private val KEY_MY_NAME = stringPreferencesKey("my_name")
+        private val KEY_MY_AGE = intPreferencesKey("my_age")
+        private val KEY_MY_GOV = stringPreferencesKey("my_gov")
+        private val KEY_MY_CITY = stringPreferencesKey("my_city")
+        private val KEY_MY_MOOD = stringPreferencesKey("my_mood")
+        private val KEY_MY_WEATHER = stringPreferencesKey("my_weather")
+        private val KEY_MY_WEATHER_TEMP = doublePreferencesKey("my_weather_temp")
+        private val KEY_MY_WEATHER_COND = stringPreferencesKey("my_weather_cond")
+        private val KEY_MY_LOC = stringPreferencesKey("my_loc")
+        private val KEY_MY_BDAY = longPreferencesKey("my_bday")
+        private val KEY_MY_SOCIAL = stringPreferencesKey("my_social")
+        private val KEY_MY_AVATAR = stringPreferencesKey("my_avatar")
+        private val KEY_PARTNER_NAME = stringPreferencesKey("partner_name")
+        private val KEY_PARTNER_NICKNAME = stringPreferencesKey("partner_nickname")
+        private val KEY_PARTNER_DEVICE = stringPreferencesKey("partner_device")
+        private val KEY_PARTNER_MOOD = stringPreferencesKey("partner_mood")
+        private val KEY_PARTNER_WEATHER = stringPreferencesKey("partner_weather")
+        private val KEY_PARTNER_LOC = stringPreferencesKey("partner_loc")
+        private val KEY_PARTNER_SOCIAL = stringPreferencesKey("partner_social")
+        private val KEY_IS_PAIRED = booleanPreferencesKey("is_paired")
+        private val KEY_LAST_PAIRED_AT = longPreferencesKey("last_paired_at")
+        private val KEY_HOME_COVER_URI = stringPreferencesKey("home_cover_uri")
+        private val KEY_HOME_PRESET = longPreferencesKey("home_preset")
+        private val KEY_WALKIE_TALKIE = booleanPreferencesKey("walkie_talkie")
+        private val KEY_STICKER_SUGGEST = booleanPreferencesKey("sticker_suggest")
+        private val KEY_PIN_LOCK = booleanPreferencesKey("pin_lock")
+        private val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
+        private val KEY_ONBOARDED = booleanPreferencesKey("onboarded")
+        private val KEY_TEMP_UNIT = stringPreferencesKey("temp_unit")
+        private val KEY_PHOTO_QUALITY = stringPreferencesKey("photo_quality")
+        private val KEY_PREVIEW_DAY_NOTIF = booleanPreferencesKey("preview_day_notif")
+        private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
+    }
+}

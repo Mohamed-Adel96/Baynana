@@ -1,0 +1,1359 @@
+package com.example.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.core.p2p.P2pUiState
+import com.example.core.weather.EgyptLocationsCatalog
+import com.example.data.prefs.AppSettings
+import com.example.data.prefs.LanguageMode
+import com.example.data.prefs.SocialLinkItem
+import com.example.ui.components.ZoomableImageDialog
+import com.example.ui.i18n.AppStrings
+import com.example.ui.theme.HeartGlow
+import com.example.ui.theme.ThemeMode
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+private data class SocialPlatformSpec(
+    val name: String,
+    val badgeColor: Color,
+    val shortMark: String,
+    val icon: ImageVector
+)
+
+private val SocialPlatformCatalog = listOf(
+    SocialPlatformSpec("Instagram", Color(0xFFE1306C), "IG", Icons.Default.PhotoCamera),
+    SocialPlatformSpec("Facebook", Color(0xFF1877F2), "f", Icons.Default.Public),
+    SocialPlatformSpec("TikTok", Color(0xFF1A1A1D), "TT", Icons.Default.MusicNote),
+    SocialPlatformSpec("WhatsApp", Color(0xFF25D366), "WA", Icons.Default.ChatBubble),
+    SocialPlatformSpec("Telegram", Color(0xFF2AABEE), "TG", Icons.Default.Share),
+    SocialPlatformSpec("X", Color(0xFF14171A), "X", Icons.Default.Tag),
+    SocialPlatformSpec("Snapchat", Color(0xFFE6C200), "SC", Icons.Default.CameraAlt),
+    SocialPlatformSpec("YouTube", Color(0xFFFF0000), "YT", Icons.Default.PlayArrow),
+    SocialPlatformSpec("LinkedIn", Color(0xFF0A66C2), "in", Icons.Default.Work),
+    SocialPlatformSpec("Pinterest", Color(0xFFE60023), "P", Icons.Default.PhotoCamera),
+    SocialPlatformSpec("Spotify", Color(0xFF1DB954), "SP", Icons.Default.Headset),
+    SocialPlatformSpec("Threads", Color(0xFF232326), "@", Icons.Default.Forum),
+    SocialPlatformSpec("Discord", Color(0xFF5865F2), "DC", Icons.Default.Forum),
+    SocialPlatformSpec("Website", Color(0xFF6B5E62), "Web", Icons.Default.Public)
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ProfileAndSettingsScreen(
+    strings: AppStrings,
+    isArabic: Boolean,
+    settings: AppSettings,
+    p2pState: P2pUiState,
+    myPublicKeyBase64: String,
+    partnerPublicKeyBase64: String?,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectLanguageMode: (LanguageMode) -> Unit,
+    onSaveProfile: (
+        displayName: String,
+        partnerNickname: String,
+        age: Int?,
+        governorate: String?,
+        city: String?,
+        mood: String,
+        weather: String,
+        locationLabel: String,
+        birthdayEpochDay: Long?,
+        socialLinks: List<SocialLinkItem>,
+        avatarUri: Uri?
+    ) -> Unit,
+    onUpdateSecurityLocks: (pin: String?, pinEnabled: Boolean, biometricEnabled: Boolean) -> Unit,
+    onUpdateExtraSettings: (tempUnit: String, photoQuality: String, previewDayCount: Boolean) -> Unit,
+    onExportEncryptedBackup: (Uri, String) -> Unit,
+    onRestoreEncryptedBackup: (Uri, String) -> Unit,
+    onUnpairKeepLocalData: () -> Unit,
+    onOpenPairing: () -> Unit
+) {
+    val context = LocalContext.current
+    val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+
+    var showMyFullDetailsDialog by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
+    var showAddSocialDialog by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var showDeviceInfoDialog by remember { mutableStateOf(false) }
+    var showUnpairConfirmDialog by remember { mutableStateOf(false) }
+    var zoomPhotoModel by remember { mutableStateOf<Any?>(null) }
+
+    var pendingBackupMode by remember { mutableStateOf<String?>(null) } // "EXPORT" or "RESTORE"
+    var pendingBackupUri by remember { mutableStateOf<Uri?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            pendingBackupUri = uri
+            pendingBackupMode = "EXPORT"
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingBackupUri = uri
+            pendingBackupMode = "RESTORE"
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Text(strings.profileTitle, style = MaterialTheme.typography.headlineMedium)
+            }
+
+            // My Account Card (tap card to inspect all personal data & zoom photo)
+            item {
+                val myAvatarFile = settings.myAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showMyFullDetailsDialog = true }
+                        .testTag("my_account_profile_card")
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    .clickable(enabled = myAvatarFile != null) {
+                                        if (myAvatarFile != null) zoomPhotoModel = myAvatarFile
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (myAvatarFile != null) {
+                                    AsyncImage(
+                                        model = myAvatarFile,
+                                        contentDescription = settings.myDisplayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = settings.myDisplayName.ifBlank { if (isArabic) "أنا" else "Me" },
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                                val partnerLabel = settings.partnerNickname.ifBlank {
+                                    settings.partnerName.ifBlank {
+                                        if (isArabic) "الشريك (اضغط للربط)" else "Partner (tap to pair)"
+                                    }
+                                }
+                                Text(
+                                    text = if (isArabic) "شريكي: $partnerLabel" else "Partner: $partnerLabel",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val metaParts = buildList {
+                                    settings.myAge?.let { add(if (isArabic) "$it سنة" else "Age $it") }
+                                    if (settings.myCity.isNotBlank()) add("${settings.myCity}، ${settings.myGovernorate}")
+                                }
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        text = metaParts.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                settings.myBirthdayEpochDay?.let { epoch ->
+                                    Spacer(Modifier.height(2.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.Cake,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            sdf.format(Date(epoch * 86_400_000L)),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { showProfileDialog = true },
+                                modifier = Modifier.testTag("edit_profile_button")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = strings.editProfileBtn)
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { showProfileDialog = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.editProfileBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenPairing,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.connectPartner, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Social Media Links (clean title, brand logos per platform)
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.socialLinksTitle, style = MaterialTheme.typography.titleMedium)
+                            }
+                            TextButton(
+                                onClick = { showAddSocialDialog = true },
+                                modifier = Modifier.testTag("add_social_link_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.addSocialLinkBtn)
+                            }
+                        }
+
+                        if (settings.mySocialLinks.isEmpty()) {
+                            Text(
+                                text = if (isArabic) {
+                                    "ضيف روابط حساباتك على المنصات الاجتماعية عشان تظهر في ملفك وتشاركها مع شريكك."
+                                } else {
+                                    "Add your social platform handles to display them in your profile and share with your partner."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Spacer(Modifier.height(6.dp))
+                            settings.mySocialLinks.forEach { item ->
+                                SocialLinkRow(
+                                    item = item,
+                                    canDelete = true,
+                                    onOpen = { openSocialLink(context, item) },
+                                    onCopy = { copyToClipboard(context, item.handleOrUrl) },
+                                    onDelete = {
+                                        val updated = settings.mySocialLinks.filterNot { it.id == item.id }
+                                        onSaveProfile(
+                                            settings.myDisplayName,
+                                            settings.partnerNickname,
+                                            settings.myAge,
+                                            settings.myGovernorate,
+                                            settings.myCity,
+                                            settings.myMood,
+                                            settings.myWeather,
+                                            settings.myLocationLabel,
+                                            settings.myBirthdayEpochDay,
+                                            updated,
+                                            null
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        if (settings.partnerSocialLinks.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = if (isArabic) "روابط شريكك" else "Partner's Social Links",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            settings.partnerSocialLinks.forEach { item ->
+                                SocialLinkRow(
+                                    item = item,
+                                    canDelete = false,
+                                    onOpen = { openSocialLink(context, item) },
+                                    onCopy = { copyToClipboard(context, item.handleOrUrl) },
+                                    onDelete = {}
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Theme & Language Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.themeModeTitle, style = MaterialTheme.typography.titleMedium)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = settings.themeMode == ThemeMode.AUTO,
+                                onClick = { onSelectThemeMode(ThemeMode.AUTO) },
+                                label = { Text(strings.themeAuto) },
+                                modifier = Modifier.testTag("settings_theme_auto")
+                            )
+                            FilterChip(
+                                selected = settings.themeMode == ThemeMode.LIGHT,
+                                onClick = { onSelectThemeMode(ThemeMode.LIGHT) },
+                                label = { Text(strings.themeLight) },
+                                modifier = Modifier.testTag("settings_theme_light")
+                            )
+                            FilterChip(
+                                selected = settings.themeMode == ThemeMode.DARK,
+                                onClick = { onSelectThemeMode(ThemeMode.DARK) },
+                                label = { Text(strings.themeDark) },
+                                modifier = Modifier.testTag("settings_theme_dark")
+                            )
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.languageTitle, style = MaterialTheme.typography.titleMedium)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = settings.languageMode == LanguageMode.AUTO,
+                                onClick = { onSelectLanguageMode(LanguageMode.AUTO) },
+                                label = { Text(strings.langAuto) },
+                                modifier = Modifier.testTag("settings_lang_auto")
+                            )
+                            FilterChip(
+                                selected = settings.languageMode == LanguageMode.AR_EG,
+                                onClick = { onSelectLanguageMode(LanguageMode.AR_EG) },
+                                label = { Text(strings.langArEg) },
+                                modifier = Modifier.testTag("settings_lang_ar")
+                            )
+                            FilterChip(
+                                selected = settings.languageMode == LanguageMode.EN,
+                                onClick = { onSelectLanguageMode(LanguageMode.EN) },
+                                label = { Text(strings.langEn) },
+                                modifier = Modifier.testTag("settings_lang_en")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Extra Display & Media Settings (Weather unit, Photo upload quality, Notification Day Count)
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (isArabic) "تفضيلات العرض والصور" else "Weather & Media Preferences",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (isArabic) "وحدة درجة الحرارة" else "Temperature Unit")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = settings.temperatureUnit == "C",
+                                    onClick = {
+                                        onUpdateExtraSettings("C", settings.photoUploadQuality, settings.previewDayCountInNotif)
+                                    },
+                                    label = { Text("°C") }
+                                )
+                                FilterChip(
+                                    selected = settings.temperatureUnit == "F",
+                                    onClick = {
+                                        onUpdateExtraSettings("F", settings.photoUploadQuality, settings.previewDayCountInNotif)
+                                    },
+                                    label = { Text("°F") }
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (isArabic) "جودة رفع الصور" else "Photo Upload Quality")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = settings.photoUploadQuality == "ORIGINAL",
+                                    onClick = {
+                                        onUpdateExtraSettings(settings.temperatureUnit, "ORIGINAL", settings.previewDayCountInNotif)
+                                    },
+                                    label = { Text(if (isArabic) "الأصلية" else "Original") }
+                                )
+                                FilterChip(
+                                    selected = settings.photoUploadQuality == "STANDARD",
+                                    onClick = {
+                                        onUpdateExtraSettings(settings.temperatureUnit, "STANDARD", settings.previewDayCountInNotif)
+                                    },
+                                    label = { Text(if (isArabic) "متوسطة" else "Standard") }
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isArabic) "عرض عداد الأيام في الإشعارات" else "Preview Day Count in Notifications",
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = settings.previewDayCountInNotif,
+                                onCheckedChange = { enabled ->
+                                    onUpdateExtraSettings(settings.temperatureUnit, settings.photoUploadQuality, enabled)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Security & Privacy Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.securityPrivacyTitle, style = MaterialTheme.typography.titleMedium)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.enablePinLock)
+                            }
+                            Switch(
+                                checked = settings.pinLockEnabled,
+                                onCheckedChange = { enabled ->
+                                    if (enabled) {
+                                        showPinDialog = true
+                                    } else {
+                                        onUpdateSecurityLocks(null, false, settings.biometricLockEnabled)
+                                    }
+                                },
+                                modifier = Modifier.testTag("pin_lock_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.enableBiometric)
+                            }
+                            Switch(
+                                checked = settings.biometricLockEnabled,
+                                onCheckedChange = { enabled ->
+                                    onUpdateSecurityLocks(null, settings.pinLockEnabled, enabled)
+                                },
+                                modifier = Modifier.testTag("biometric_lock_switch")
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { showDeviceInfoDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("device_info_button")
+                        ) {
+                            Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.deviceInfoBtn)
+                        }
+                    }
+                }
+            }
+
+            // Offline Backup & Restore (<UserName>.baynana + Password Confirm) + Safe Unpair
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(strings.backupRestoreTitle, style = MaterialTheme.typography.titleMedium)
+                        Button(
+                            onClick = {
+                                val safeName = settings.myDisplayName
+                                    .ifBlank { "Baynana" }
+                                    .replace(Regex("[^a-zA-Z0-9_\\u0600-\\u06FF-]"), "_")
+                                exportBackupLauncher.launch("${safeName}.baynana")
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_backup_button")
+                        ) {
+                            Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.exportBackupBtn)
+                        }
+                        OutlinedButton(
+                            onClick = { restoreBackupLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("restore_backup_button")
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.restoreBackupBtn)
+                        }
+
+                        if (settings.isPaired || p2pState.isConnected) {
+                            OutlinedButton(
+                                onClick = { showUnpairConfirmDialog = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("unpair_keep_data_button")
+                            ) {
+                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.unpairKeepDataBtn)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+
+    // Full Account Details Popup (tap photo inside to zoom up to 8x original quality)
+    if (showMyFullDetailsDialog) {
+        val myAvatarFile = settings.myAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+        AlertDialog(
+            onDismissRequest = { showMyFullDetailsDialog = false },
+            title = { Text(settings.myDisplayName.ifBlank { strings.profileTitle }) },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                            .clickable(enabled = myAvatarFile != null) {
+                                if (myAvatarFile != null) zoomPhotoModel = myAvatarFile
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (myAvatarFile != null) {
+                            AsyncImage(
+                                model = myAvatarFile,
+                                contentDescription = settings.myDisplayName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.5f),
+                                shape = CircleShape,
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.ZoomIn,
+                                    contentDescription = "Zoom",
+                                    tint = Color.White,
+                                    modifier = Modifier.padding(4.dp).size(16.dp)
+                                )
+                            }
+                        } else {
+                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(44.dp))
+                        }
+                    }
+
+                    settings.myAge?.let {
+                        Text(
+                            text = "${strings.ageLabel}: $it",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                    settings.myBirthdayEpochDay?.let { epoch ->
+                        Text(
+                            text = "${strings.birthdayLabel}: ${sdf.format(Date(epoch * 86_400_000L))}",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("${settings.myCity}، ${settings.myGovernorate}")
+                    }
+                    if (settings.mySocialLinks.isNotEmpty()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            settings.mySocialLinks.forEach { link ->
+                                SocialLinkRow(
+                                    item = link,
+                                    canDelete = false,
+                                    onOpen = { openSocialLink(context, link) },
+                                    onCopy = { copyToClipboard(context, link.handleOrUrl) },
+                                    onDelete = {}
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showMyFullDetailsDialog = false
+                    showProfileDialog = true
+                }) {
+                    Text(strings.editProfileBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMyFullDetailsDialog = false }) { Text(strings.closeBtn) }
+            }
+        )
+    }
+
+    // Edit Profile & Original Photo Dialog
+    if (showProfileDialog) {
+        var name by remember { mutableStateOf(settings.myDisplayName) }
+        var partnerNick by remember { mutableStateOf(settings.partnerNickname) }
+        var ageText by remember { mutableStateOf(settings.myAge?.toString() ?: "") }
+        var bdayEpoch by remember { mutableStateOf(settings.myBirthdayEpochDay) }
+        var selectedGov by remember {
+            mutableStateOf(
+                EgyptLocationsCatalog.governorates.firstOrNull {
+                    it.nameAr == settings.myGovernorate || it.nameEn == settings.myGovernorate
+                } ?: EgyptLocationsCatalog.governorates.first()
+            )
+        }
+        var selectedCity by remember {
+            mutableStateOf(
+                selectedGov.cities.firstOrNull {
+                    it.nameAr == settings.myCity || it.nameEn == settings.myCity
+                } ?: selectedGov.cities.first()
+            )
+        }
+        var govExpanded by remember { mutableStateOf(false) }
+        var cityExpanded by remember { mutableStateOf(false) }
+        var showBdayPicker by remember { mutableStateOf(false) }
+        var pickedAvatarUri by remember { mutableStateOf<Uri?>(null) }
+
+        val avatarPicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.PickVisualMedia()
+        ) { uri -> if (uri != null) pickedAvatarUri = uri }
+
+        AlertDialog(
+            onDismissRequest = { showProfileDialog = false },
+            title = { Text(strings.editProfileBtn) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            avatarPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (pickedAvatarUri != null) (if (isArabic) "تم اختيار صورة جديدة ✓" else "New photo selected ✓")
+                            else strings.uploadPhotoOriginalBtn
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(strings.yourNameLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = partnerNick,
+                        onValueChange = { partnerNick = it },
+                        label = { Text(strings.partnerNicknameLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = ageText,
+                        onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) ageText = it },
+                        label = { Text(strings.ageLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = { showBdayPicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Cake, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            bdayEpoch?.let { sdf.format(Date(it * 86_400_000L)) }
+                                ?: strings.birthdayLabel
+                        )
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = govExpanded,
+                        onExpandedChange = { govExpanded = !govExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = if (isArabic) selectedGov.nameAr else selectedGov.nameEn,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(strings.governorateLabel) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = govExpanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = govExpanded, onDismissRequest = { govExpanded = false }) {
+                            EgyptLocationsCatalog.governorates.forEach { gov ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isArabic) gov.nameAr else gov.nameEn) },
+                                    onClick = {
+                                        selectedGov = gov
+                                        selectedCity = gov.cities.first()
+                                        govExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = cityExpanded,
+                        onExpandedChange = { cityExpanded = !cityExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = if (isArabic) selectedCity.nameAr else selectedCity.nameEn,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(strings.cityLabel) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cityExpanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = cityExpanded, onDismissRequest = { cityExpanded = false }) {
+                            selectedGov.cities.forEach { city ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isArabic) city.nameAr else city.nameEn) },
+                                    onClick = {
+                                        selectedCity = city
+                                        cityExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val govStr = if (isArabic) selectedGov.nameAr else selectedGov.nameEn
+                        val cityStr = if (isArabic) selectedCity.nameAr else selectedCity.nameEn
+                        onSaveProfile(
+                            name,
+                            partnerNick,
+                            ageText.toIntOrNull(),
+                            govStr,
+                            cityStr,
+                            settings.myMood,
+                            settings.myWeather,
+                            "$cityStr، $govStr",
+                            bdayEpoch,
+                            settings.mySocialLinks,
+                            pickedAvatarUri
+                        )
+                        showProfileDialog = false
+                    }
+                ) { Text(strings.saveBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProfileDialog = false }) { Text(strings.cancelBtn) }
+            }
+        )
+
+        if (showBdayPicker) {
+            val dpState = rememberDatePickerState(
+                initialSelectedDateMillis = (bdayEpoch ?: (System.currentTimeMillis() / 86_400_000L)) * 86_400_000L
+            )
+            DatePickerDialog(
+                onDismissRequest = { showBdayPicker = false },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            dpState.selectedDateMillis?.let { bdayEpoch = it / 86_400_000L }
+                            showBdayPicker = false
+                        }
+                    ) { Text(strings.saveBtn) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBdayPicker = false }) { Text(strings.cancelBtn) }
+                }
+            ) { DatePicker(state = dpState) }
+        }
+    }
+
+    // Visual Platform Catalog Picker with Custom Logo Badges beside each platform name
+    if (showAddSocialDialog) {
+        var selectedPlatform by remember { mutableStateOf(SocialPlatformCatalog.first()) }
+        var handle by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddSocialDialog = false },
+            title = { Text(strings.addSocialLinkBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.platformHint, style = MaterialTheme.typography.labelLarge)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.height(220.dp)
+                    ) {
+                        items(SocialPlatformCatalog, key = { it.name }) { spec ->
+                            val isSelected = selectedPlatform.name == spec.name
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) spec.badgeColor.copy(alpha = 0.16f)
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = if (isSelected) 2.dp else 0.dp,
+                                        color = if (isSelected) spec.badgeColor else Color.Transparent,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable { selectedPlatform = spec }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PlatformLogoBadge(spec)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = spec.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = handle,
+                        onValueChange = { handle = it },
+                        label = { Text("${selectedPlatform.name} — ${strings.handleUrlHint}") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = handle.isNotBlank(),
+                    onClick = {
+                        val updated = settings.mySocialLinks + SocialLinkItem(
+                            id = UUID.randomUUID().toString(),
+                            platform = selectedPlatform.name,
+                            handleOrUrl = handle.trim()
+                        )
+                        onSaveProfile(
+                            settings.myDisplayName,
+                            settings.partnerNickname,
+                            settings.myAge,
+                            settings.myGovernorate,
+                            settings.myCity,
+                            settings.myMood,
+                            settings.myWeather,
+                            settings.myLocationLabel,
+                            settings.myBirthdayEpochDay,
+                            updated,
+                            null
+                        )
+                        showAddSocialDialog = false
+                    }
+                ) { Text(strings.saveBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSocialDialog = false }) { Text(strings.cancelBtn) }
+            }
+        )
+    }
+
+    if (showPinDialog) {
+        var pin by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = { Text(strings.enablePinLock) },
+            text = {
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) pin = it },
+                    label = { Text(strings.setPinPrompt) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = pin.length in 4..6,
+                    onClick = {
+                        onUpdateSecurityLocks(pin, true, settings.biometricLockEnabled)
+                        showPinDialog = false
+                    }
+                ) { Text(strings.saveBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false }) { Text(strings.cancelBtn) }
+            }
+        )
+    }
+
+    if (showDeviceInfoDialog) {
+        val myFingerprint = remember(myPublicKeyBase64) { keyFingerprint(myPublicKeyBase64) }
+        val partnerFingerprint = remember(partnerPublicKeyBase64) {
+            partnerPublicKeyBase64?.let { keyFingerprint(it) } ?: "—"
+        }
+        AlertDialog(
+            onDismissRequest = { showDeviceInfoDialog = false },
+            title = { Text(strings.deviceInfoBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (isArabic) "جهازي: ${Build.MODEL} (${settings.myDeviceId})"
+                        else "This device: ${Build.MODEL} (${settings.myDeviceId})",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        if (isArabic) "خوارزمية التشفير: Paranoia C4 (2048-bit)\nبصمة المفتاح:\n$myFingerprint"
+                        else "Cipher: Paranoia C4 (2048-bit)\nKey Fingerprint:\n$myFingerprint",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Text(
+                        if (isArabic) "جهاز الشريك: ${settings.partnerDeviceModel.ifBlank { "غير مقترن" }}"
+                        else "Partner device: ${settings.partnerDeviceModel.ifBlank { "Not paired" }}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        if (isArabic) "بصمة مفتاح الشريك:\n$partnerFingerprint"
+                        else "Partner Key Fingerprint:\n$partnerFingerprint",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDeviceInfoDialog = false }) { Text(strings.closeBtn) }
+            }
+        )
+    }
+
+    if (pendingBackupMode != null && pendingBackupUri != null) {
+        var password by remember { mutableStateOf("") }
+        var confirmPassword by remember { mutableStateOf("") }
+        val mode = pendingBackupMode!!
+        val uri = pendingBackupUri!!
+        val isExport = mode == "EXPORT"
+        val mismatch = isExport && confirmPassword.isNotEmpty() && password != confirmPassword
+        val ready = if (isExport) password.length >= 4 && password == confirmPassword else password.length >= 4
+
+        AlertDialog(
+            onDismissRequest = {
+                pendingBackupMode = null
+                pendingBackupUri = null
+            },
+            title = {
+                Text(if (isExport) strings.exportBackupBtn else strings.restoreBackupBtn)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(strings.backupPasswordHint) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (isExport) {
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it },
+                            label = { Text(strings.confirmPasswordHint) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            isError = mismatch,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (mismatch) {
+                            Text(
+                                text = strings.passwordsMismatchErr,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = ready,
+                    onClick = {
+                        if (isExport) onExportEncryptedBackup(uri, password)
+                        else onRestoreEncryptedBackup(uri, password)
+                        pendingBackupMode = null
+                        pendingBackupUri = null
+                    }
+                ) { Text(strings.saveBtn) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingBackupMode = null
+                        pendingBackupUri = null
+                    }
+                ) { Text(strings.cancelBtn) }
+            }
+        )
+    }
+
+    if (showUnpairConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnpairConfirmDialog = false },
+            title = { Text(strings.unpairKeepDataBtn) },
+            text = {
+                Text(
+                    if (isArabic) {
+                        "سيتم فك ربط التشفير بين الجهازين مع الاحتفاظ بكل الرسائل والذكريات والجوابات محلياً على جهازك."
+                    } else {
+                        "This disconnects the current pairing while preserving all messages, love letters, and memories safely on your phone."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = HeartGlow),
+                    onClick = {
+                        onUnpairKeepLocalData()
+                        showUnpairConfirmDialog = false
+                    }
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnpairConfirmDialog = false }) { Text(strings.cancelBtn) }
+            }
+        )
+    }
+
+    zoomPhotoModel?.let { model ->
+        ZoomableImageDialog(
+            imageModel = model,
+            contentDescription = settings.myDisplayName,
+            closeText = strings.closeBtn,
+            onDismiss = { zoomPhotoModel = null }
+        )
+    }
+}
+
+@Composable
+private fun PlatformLogoBadge(spec: SocialPlatformSpec) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(spec.badgeColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = spec.icon,
+            contentDescription = spec.name,
+            tint = Color.White,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun SocialLinkRow(
+    item: SocialLinkItem,
+    canDelete: Boolean,
+    onOpen: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val spec = remember(item.platform) {
+        SocialPlatformCatalog.firstOrNull {
+            it.name.equals(item.platform, ignoreCase = true)
+        } ?: SocialPlatformCatalog.last()
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlatformLogoBadge(spec)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(item.platform, style = MaterialTheme.typography.labelLarge, color = spec.badgeColor)
+                Text(
+                    item.handleOrUrl,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onOpen) {
+                Icon(Icons.Default.OpenInNew, contentDescription = item.platform)
+            }
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
+            }
+            if (canDelete) {
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "Remove")
+                }
+            }
+        }
+    }
+}
+
+private fun openSocialLink(context: Context, item: SocialLinkItem) {
+    val raw = item.handleOrUrl.trim()
+    val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) {
+        raw
+    } else {
+        val handle = raw.removePrefix("@")
+        when (item.platform.lowercase(Locale.US)) {
+            "instagram" -> "https://instagram.com/$handle"
+            "facebook" -> "https://facebook.com/$handle"
+            "tiktok" -> "https://www.tiktok.com/@$handle"
+            "x", "twitter" -> "https://x.com/$handle"
+            "snapchat" -> "https://www.snapchat.com/add/$handle"
+            "whatsapp" -> "https://wa.me/${handle.filter { it.isDigit() || it == '+' }}"
+            "telegram" -> "https://t.me/$handle"
+            "youtube" -> "https://www.youtube.com/@$handle"
+            "linkedin" -> "https://www.linkedin.com/in/$handle"
+            "pinterest" -> "https://www.pinterest.com/$handle"
+            "spotify" -> "https://open.spotify.com/user/$handle"
+            "threads" -> "https://www.threads.net/@$handle"
+            "discord" -> "https://discord.com/users/$handle"
+            else -> "https://$raw"
+        }
+    }
+    val parsed = Uri.parse(url)
+    val scheme = parsed.scheme?.lowercase(Locale.US)
+    if (scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, parsed).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+    }
+}
+
+private fun copyToClipboard(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cm?.setPrimaryClip(ClipData.newPlainText("social_link", text))
+}
+
+private fun keyFingerprint(pubKeyBase64: String): String {
+    return runCatching {
+        val raw = Base64.decode(pubKeyBase64, Base64.NO_WRAP)
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw)
+        digest.take(12).joinToString(":") { "%02X".format(it) }
+    }.getOrDefault("—")
+}

@@ -1,0 +1,291 @@
+package com.example.core.crypto
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.nio.ByteBuffer
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+class CryptoManager(private val context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val random = SecureRandom()
+
+    @Synchronized
+    fun getOrCreateIdentityKeyPair(): KeyPair {
+        val existingPub = prefs.getString(KEY_PUBLIC, null)
+        val existingPriv = prefs.getString(KEY_PRIVATE_WRAPPED, null)
+        if (existingPub != null && existingPriv != null) {
+            runCatching {
+                val pubBytes = Base64.decode(existingPub, Base64.NO_WRAP)
+                val privWrapped = Base64.decode(existingPriv, Base64.NO_WRAP)
+                val privBytes = unwrapWithKeystore(privWrapped)
+                val kf = KeyFactory.getInstance("EC")
+                val pubKey = kf.generatePublic(X509EncodedKeySpec(pubBytes))
+                val privKey = kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
+                return KeyPair(pubKey, privKey)
+            }
+        }
+
+        // Generate ECDH P-384 (secp384r1) keypair (falls back to P-256 if device hardware lacks P-384)
+        val kp = runCatching {
+            KeyPairGenerator.getInstance("EC").apply {
+                initialize(ECGenParameterSpec("secp384r1"), random)
+            }.generateKeyPair()
+        }.getOrElse {
+            KeyPairGenerator.getInstance("EC").apply {
+                initialize(ECGenParameterSpec("secp256r1"), random)
+            }.generateKeyPair()
+        }
+        val wrappedPriv = wrapWithKeystore(kp.private.encoded)
+        prefs.edit()
+            .putString(KEY_PUBLIC, Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP))
+            .putString(KEY_PRIVATE_WRAPPED, Base64.encodeToString(wrappedPriv, Base64.NO_WRAP))
+            .apply()
+        return kp
+    }
+
+    fun getPublicKeyBase64(): String {
+        val kp = getOrCreateIdentityKeyPair()
+        return Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP)
+    }
+
+    private fun rawEcdhSecret(partnerPublicKeyBase64: String): ByteArray {
+        val kp = getOrCreateIdentityKeyPair()
+        val partnerPubBytes = Base64.decode(partnerPublicKeyBase64, Base64.NO_WRAP)
+        val partnerPub = KeyFactory.getInstance("EC")
+            .generatePublic(X509EncodedKeySpec(partnerPubBytes))
+
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(kp.private)
+        ka.doPhase(partnerPub, true)
+        return ka.generateSecret()
+    }
+
+    fun deriveSharedSessionKey(partnerPublicKeyBase64: String): ByteArray {
+        val kp = getOrCreateIdentityKeyPair()
+        val partnerPubBytes = Base64.decode(partnerPublicKeyBase64, Base64.NO_WRAP)
+        val rawSecret = rawEcdhSecret(partnerPublicKeyBase64)
+        val orderedInfo = sortPairBytes(kp.public.encoded, partnerPubBytes)
+        return ParanoiaC4Cipher.hkdfSha512Expand(
+            ikm = rawSecret,
+            salt = "Baynana-C4-2048-E2EE-v2".toByteArray(Charsets.UTF_8),
+            info = orderedInfo,
+            length = ParanoiaC4Cipher.MASTER_KEY_BYTES
+        )
+    }
+
+    fun computeMy15DigitCode(partnerPublicKeyBase64: String): String {
+        val kp = getOrCreateIdentityKeyPair()
+        val rawSecret = rawEcdhSecret(partnerPublicKeyBase64)
+        return ParanoiaC4Cipher.compute15DigitVerificationCode(rawSecret, kp.public.encoded)
+    }
+
+    fun computePartner15DigitCode(partnerPublicKeyBase64: String): String {
+        val partnerPubBytes = Base64.decode(partnerPublicKeyBase64, Base64.NO_WRAP)
+        val rawSecret = rawEcdhSecret(partnerPublicKeyBase64)
+        return ParanoiaC4Cipher.compute15DigitVerificationCode(rawSecret, partnerPubBytes)
+    }
+
+    fun verifyPartner15DigitCode(partnerPublicKeyBase64: String, userEntered: String): Boolean {
+        val normalized = userEntered.filter(Char::isDigit)
+        if (normalized.length != 15) return false
+        val expected = computePartner15DigitCode(partnerPublicKeyBase64)
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.US_ASCII),
+            normalized.toByteArray(Charsets.US_ASCII)
+        )
+    }
+
+    fun encryptBytes(plaintext: ByteArray, sessionKey: ByteArray): ByteArray {
+        return ParanoiaC4Cipher.encryptC42048(plaintext, sessionKey, random)
+    }
+
+    fun decryptBytes(payload: ByteArray, sessionKey: ByteArray): ByteArray {
+        return ParanoiaC4Cipher.decryptC42048(payload, sessionKey)
+    }
+
+    fun encryptString(text: String, sessionKey: ByteArray): String {
+        val enc = encryptBytes(text.toByteArray(Charsets.UTF_8), sessionKey)
+        return Base64.encodeToString(enc, Base64.NO_WRAP)
+    }
+
+    fun decryptString(base64Payload: String, sessionKey: ByteArray): String {
+        val raw = Base64.decode(base64Payload, Base64.NO_WRAP)
+        return String(decryptBytes(raw, sessionKey), Charsets.UTF_8)
+    }
+
+    fun encryptBackupWithPassword(plaintext: ByteArray, password: String): ByteArray {
+        val salt = ByteArray(24)
+        random.nextBytes(salt)
+        val masterKey2048 = deriveBackupKey2048(password, salt)
+        val encrypted = ParanoiaC4Cipher.encryptC42048(plaintext, masterKey2048, random)
+        return ByteBuffer.allocate(4 + salt.size + encrypted.size)
+            .put("BYN2".toByteArray(Charsets.US_ASCII))
+            .put(salt)
+            .put(encrypted)
+            .array()
+    }
+
+    fun decryptBackupWithPassword(archive: ByteArray, password: String): ByteArray {
+        require(archive.size > 28) { "Corrupt backup file" }
+        val header = String(archive.copyOfRange(0, 4), Charsets.US_ASCII)
+        return when (header) {
+            "BYN2" -> {
+                val salt = archive.copyOfRange(4, 28)
+                val payload = archive.copyOfRange(28, archive.size)
+                val key2048 = deriveBackupKey2048(password, salt)
+                ParanoiaC4Cipher.decryptC42048(payload, key2048)
+            }
+            "BYN1" -> {
+                val salt = archive.copyOfRange(4, 20)
+                val payload = archive.copyOfRange(20, archive.size)
+                val key = pbkdf2("PBKDF2WithHmacSHA256", password, salt, 80_000, 32)
+                val iv = payload.copyOfRange(0, 12)
+                val ciphertext = payload.copyOfRange(12, payload.size)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+                cipher.doFinal(ciphertext)
+            }
+            else -> error("Unsupported backup format")
+        }
+    }
+
+    fun savePartnerPublicKey(pubBase64: String?) {
+        prefs.edit().apply {
+            if (pubBase64 == null) remove(KEY_PARTNER_PUBLIC)
+            else putString(KEY_PARTNER_PUBLIC, pubBase64)
+        }.apply()
+    }
+
+    fun getSavedPartnerPublicKey(): String? = prefs.getString(KEY_PARTNER_PUBLIC, null)
+
+    fun isSamePublicKeyConstantTime(a: String?, b: String?): Boolean {
+        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+        return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+    }
+
+    fun savePinHash(pin: String) {
+        val salt = ByteArray(16)
+        random.nextBytes(salt)
+        val hash = pbkdf2("PBKDF2WithHmacSHA512", pin, salt, 60_000, 64)
+        prefs.edit()
+            .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
+            .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun clearPinHash() {
+        prefs.edit().remove(KEY_PIN_SALT).remove(KEY_PIN_HASH).apply()
+    }
+
+    fun verifyPin(pin: String): Boolean {
+        val saltStr = prefs.getString(KEY_PIN_SALT, null) ?: return false
+        val hashStr = prefs.getString(KEY_PIN_HASH, null) ?: return false
+        val salt = Base64.decode(saltStr, Base64.NO_WRAP)
+        val expected = Base64.decode(hashStr, Base64.NO_WRAP)
+        val algo = if (expected.size == 64) "PBKDF2WithHmacSHA512" else "PBKDF2WithHmacSHA256"
+        val iters = if (expected.size == 64) 60_000 else 20_000
+        val actual = pbkdf2(algo, pin, salt, iters, expected.size)
+        return MessageDigest.isEqual(expected, actual)
+    }
+
+    private fun deriveBackupKey2048(password: String, salt: ByteArray): ByteArray {
+        val baseKey = pbkdf2("PBKDF2WithHmacSHA512", password, salt, 120_000, 64)
+        return ParanoiaC4Cipher.hkdfSha512Expand(
+            ikm = baseKey,
+            salt = salt,
+            info = "Baynana-Backup-C4-2048".toByteArray(Charsets.UTF_8),
+            length = ParanoiaC4Cipher.MASTER_KEY_BYTES
+        )
+    }
+
+    private fun pbkdf2(algorithm: String, password: String, salt: ByteArray, iterations: Int, bytes: Int): ByteArray {
+        val factory = SecretKeyFactory.getInstance(algorithm)
+        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, bytes * 8)
+        return factory.generateSecret(spec).encoded
+    }
+
+    private fun sortPairBytes(a: ByteArray, b: ByteArray): ByteArray {
+        val aStr = Base64.encodeToString(a, Base64.NO_WRAP)
+        val bStr = Base64.encodeToString(b, Base64.NO_WRAP)
+        return if (aStr <= bStr) a + b else b + a
+    }
+
+    private fun getOrCreateKeystoreKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        return KeyGeneratorHelper.createAesGcmKey(KEYSTORE_ALIAS)
+    }
+
+    private fun wrapWithKeystore(raw: ByteArray): ByteArray {
+        val key = getOrCreateKeystoreKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val enc = cipher.doFinal(raw)
+        return ByteBuffer.allocate(1 + iv.size + enc.size)
+            .put(iv.size.toByte())
+            .put(iv)
+            .put(enc)
+            .array()
+    }
+
+    private fun unwrapWithKeystore(wrapped: ByteArray): ByteArray {
+        val key = getOrCreateKeystoreKey()
+        val ivLen = wrapped[0].toInt() and 0xFF
+        val iv = wrapped.copyOfRange(1, 1 + ivLen)
+        val enc = wrapped.copyOfRange(1 + ivLen, wrapped.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return cipher.doFinal(enc)
+    }
+
+    private object KeyGeneratorHelper {
+        fun createAesGcmKey(alias: String): SecretKey {
+            val kg = javax.crypto.KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES,
+                ANDROID_KEYSTORE
+            )
+            kg.init(
+                KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            return kg.generateKey()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "baynana_crypto_prefs"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEYSTORE_ALIAS = "baynana_identity_wrap_key"
+        private const val KEY_PUBLIC = "identity_pub"
+        private const val KEY_PRIVATE_WRAPPED = "identity_priv_wrapped"
+        private const val KEY_PARTNER_PUBLIC = "partner_pub"
+        private const val KEY_PIN_SALT = "pin_salt"
+        private const val KEY_PIN_HASH = "pin_hash"
+    }
+}

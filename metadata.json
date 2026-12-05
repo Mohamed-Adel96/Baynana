@@ -1,0 +1,6 @@
+{
+  "name": "Baynana",
+  "description": "Offline E2EE couples space over local Wi-Fi and Bluetooth with chat, voice calls, love letters, memories, calendar, and Egyptian Arabic & English support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

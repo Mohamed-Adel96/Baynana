@@ -1,0 +1,132 @@
+package com.example.core.p2p
+
+import com.squareup.moshi.JsonClass
+
+@JsonClass(generateAdapter = true)
+data class PairingQrPayload(
+    val version: Int = 1,
+    val deviceId: String,
+    val displayName: String,
+    val publicKeyBase64: String,
+    val host: String? = null,
+    val port: Int = 0,
+    val bluetoothAddress: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncPacket(
+    val packetId: String,
+    val type: String,
+    val senderDeviceId: String,
+    val timestamp: Long = System.currentTimeMillis(),
+    val encryptedPayload: String? = null,
+    val handshake: HandshakePayload? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class HandshakePayload(
+    val deviceId: String,
+    val displayName: String,
+    val partnerNickname: String,
+    val publicKeyBase64: String,
+    val deviceModel: String,
+    val mood: String,
+    val weather: String,
+    val locationLabel: String,
+    val socialLinksJson: String
+)
+
+@JsonClass(generateAdapter = true)
+data class InnerAction(
+    val action: String,
+    val itemId: String = "",
+    val jsonBody: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatSyncPayload(
+    val id: String,
+    val senderId: String,
+    val msgType: String,
+    val text: String,
+    val stickerId: String? = null,
+    val mediaBase64: String? = null,
+    val mediaName: String? = null,
+    val replyToId: String? = null,
+    val createdAt: Long,
+    val recalled: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class AckSyncPayload(
+    val messageId: String,
+    val status: String
+)
+
+@JsonClass(generateAdapter = true)
+data class LoveLetterSyncPayload(
+    val id: String,
+    val senderName: String,
+    val title: String,
+    val body: String,
+    val stationeryId: String,
+    val musicTrackId: String,
+    val deliverAt: Long,
+    val createdAt: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class MemorySyncPayload(
+    val id: String,
+    val storyDateEpochDay: Long,
+    val albumName: String,
+    val caption: String,
+    val imageBase64: String,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class NoteSyncPayload(
+    val id: String,
+    val title: String,
+    val content: String,
+    val mode: String,
+    val authorId: String,
+    val displayEpochDay: Long,
+    val updatedAt: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class CalendarSyncPayload(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val notes: String,
+    val epochDay: Long,
+    val timeMinutes: Int,
+    val countFromDayOne: Boolean,
+    val repeatAnnually: Boolean,
+    val showOnHome: Boolean,
+    val colorTag: String,
+    val updatedAt: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class ProfileSyncPayload(
+    val displayName: String,
+    val partnerNickname: String,
+    val mood: String,
+    val weather: String,
+    val locationLabel: String,
+    val birthdayEpochDay: Long?,
+    val age: Int? = null,
+    val socialLinksJson: String
+)
+
+@JsonClass(generateAdapter = true)
+data class VoiceSignalPayload(
+    val command: String,
+    val audioBase64: String? = null,
+    val sequence: Long = 0L
+)

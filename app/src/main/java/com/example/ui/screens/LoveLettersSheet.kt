@@ -1,0 +1,306 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.LockClock
+import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.audio.AmbientMusicPlayer
+import com.example.data.db.LoveLetterEntity
+import com.example.ui.i18n.AppStrings
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LoveLettersScreen(
+    strings: AppStrings,
+    isArabic: Boolean,
+    letters: List<LoveLetterEntity>,
+    musicPlayer: AmbientMusicPlayer,
+    onSendLetter: (title: String, body: String, stationeryId: String, musicTrackId: String, delayHours: Int) -> Unit,
+    onMarkOpened: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    var showComposer by remember { mutableStateOf(false) }
+    var readingLetter by remember { mutableStateOf<LoveLetterEntity?>(null) }
+    val sdf = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    DisposableEffect(readingLetter?.id) {
+        val letter = readingLetter
+        if (letter != null) {
+            onMarkOpened(letter.id)
+            musicPlayer.playMelody(letter.musicTrackId)
+        } else {
+            musicPlayer.stop()
+        }
+        onDispose { musicPlayer.stop() }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(strings.loveLettersTitle) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.closeBtn)
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showComposer = true },
+                modifier = Modifier.testTag("love_letter_add_fab")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = strings.writeLoveLetter)
+            }
+        }
+    ) { innerPadding ->
+        if (letters.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(strings.emptyLettersBody, style = MaterialTheme.typography.bodyLarge)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(letters, key = { it.id }) { letter ->
+                    val isLockedScheduled = letter.senderId == "PARTNER" &&
+                        letter.deliverAt > System.currentTimeMillis()
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isLockedScheduled) {
+                                readingLetter = letter
+                            },
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = stationeryGradient(letter.stationeryId).first.copy(alpha = 0.28f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (isLockedScheduled) Icons.Default.LockClock else Icons.Default.MailOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(letter.title, style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (isLockedScheduled) {
+                                        "${strings.scheduledLockedPrefix} ${sdf.format(Date(letter.deliverAt))}"
+                                    } else {
+                                        "${letter.senderName} • ${sdf.format(Date(letter.createdAt))}"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (letter.musicTrackId != "none") {
+                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showComposer) {
+        var title by remember { mutableStateOf("") }
+        var body by remember { mutableStateOf("") }
+        var stationery by remember { mutableStateOf("rose_parchment") }
+        var musicTrack by remember { mutableStateOf("moonlight") }
+        var delayHours by remember { mutableIntStateOf(0) }
+
+        AlertDialog(
+            onDismissRequest = { showComposer = false },
+            title = { Text(strings.writeLoveLetter) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text(strings.letterTitleHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = body,
+                        onValueChange = { body = it },
+                        label = { Text(strings.letterBodyHint) },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(strings.stationeryLabel, style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("rose_parchment", "cream_linen", "starry_plum").forEach { st ->
+                            FilterChip(
+                                selected = stationery == st,
+                                onClick = { stationery = st },
+                                label = {
+                                    Text(
+                                        when (st) {
+                                            "rose_parchment" -> if (isArabic) "وردي" else "Rose"
+                                            "cream_linen" -> if (isArabic) "كريمي" else "Cream"
+                                            else -> if (isArabic) "ليلي" else "Starry"
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    Text(strings.backgroundMusicLabel, style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("moonlight", "rose_waltz", "none").forEach { tr ->
+                            FilterChip(
+                                selected = musicTrack == tr,
+                                onClick = { musicTrack = tr },
+                                label = {
+                                    Text(
+                                        when (tr) {
+                                            "moonlight" -> "Moon"
+                                            "rose_waltz" -> "Waltz"
+                                            else -> if (isArabic) "بدون" else "None"
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    Text(strings.scheduleDeliveryLabel, style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to strings.deliverNow, 1 to strings.deliverLater1Hr, 12 to strings.deliverTomorrow).forEach { (hrs, lbl) ->
+                            FilterChip(
+                                selected = delayHours == hrs,
+                                onClick = { delayHours = hrs },
+                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = title.isNotBlank() && body.isNotBlank(),
+                    onClick = {
+                        onSendLetter(title, body, stationery, musicTrack, delayHours)
+                        showComposer = false
+                    }
+                ) { Text(strings.sendLetterBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showComposer = false }) { Text(strings.cancelBtn) }
+            }
+        )
+    }
+
+    readingLetter?.let { letter ->
+        val colors = stationeryGradient(letter.stationeryId)
+        AlertDialog(
+            onDismissRequest = { readingLetter = null },
+            title = { Text(letter.title, style = MaterialTheme.typography.headlineLarge) },
+            text = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(listOf(colors.first.copy(alpha = 0.25f), colors.second.copy(alpha = 0.25f))),
+                            RoundedCornerShape(18.dp)
+                        )
+                        .padding(18.dp)
+                ) {
+                    Column {
+                        Text(
+                            letter.body,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.height(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${letter.senderName} • ${sdf.format(Date(letter.createdAt))}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { readingLetter = null }) { Text(strings.closeBtn) }
+            }
+        )
+    }
+}
+
+private fun stationeryGradient(id: String): Pair<Color, Color> = when (id) {
+    "cream_linen" -> Color(0xFFE7C8A6) to Color(0xFFF7EFE7)
+    "starry_plum" -> Color(0xFF84678C) to Color(0xFFD6C2DE)
+    else -> Color(0xFFE08C9D) to Color(0xFFFFE5EA)
+}
