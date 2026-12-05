@@ -162,6 +162,10 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.dataStore.edit { it[KEY_ONBOARDED] = completed }
+    }
+
     suspend fun updateLiveWeather(emoji: String, tempC: Double, condition: String) {
         context.dataStore.edit {
             it[KEY_MY_WEATHER] = emoji

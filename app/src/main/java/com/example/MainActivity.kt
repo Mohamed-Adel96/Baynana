@@ -106,6 +106,7 @@ import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LoveLettersScreen
 import com.example.ui.screens.MemoriesAndNotesScreen
+import com.example.ui.screens.OnboardingChoiceScreen
 import com.example.ui.screens.OnboardingWalkthroughScreen
 import com.example.ui.screens.PairingBottomSheet
 import com.example.ui.screens.PairingFullScreen
@@ -127,6 +128,12 @@ private const val ROUTE_MEMORIES = "memories"
 private const val ROUTE_CALENDAR = "calendar"
 private const val ROUTE_PROFILE = "profile"
 private const val ROUTE_LOVE_LETTERS = "love_letters"
+
+private enum class OnboardingStep {
+    WALKTHROUGH,
+    CHOICE,
+    PROFILE_SETUP
+}
 
 private data class NavTab(
     val route: String,
@@ -185,7 +192,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showSplash by remember { mutableStateOf(true) }
-    var onboardingInProfileSetup by remember { mutableStateOf(false) }
+    var onboardingStep by remember { mutableStateOf(OnboardingStep.WALKTHROUGH) }
     var showInitialPairingFlow by remember { mutableStateOf(false) }
     var showPairingSheet by remember { mutableStateOf(false) }
     var activeHeartBurstId by remember { mutableLongStateOf(0L) }
@@ -273,29 +280,53 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         )
                     }
                     !settings.onboardingCompleted -> {
-                        if (!onboardingInProfileSetup) {
-                            OnboardingWalkthroughScreen(
-                                strings = strings,
-                                isArabic = isArabic,
-                                onContinueToProfileSetup = { onboardingInProfileSetup = true }
-                            )
-                        } else {
-                            BackHandler { onboardingInProfileSetup = false }
-                            ProfileSetupScreen(
-                                strings = strings,
-                                isArabic = isArabic,
-                                onDone = { myName, age, birthdayEpochDay, governorate, city, avatarUri ->
-                                    vm.completeProfileSetup(
-                                        myName = myName,
-                                        age = age,
-                                        birthdayEpochDay = birthdayEpochDay,
-                                        governorate = governorate,
-                                        city = city,
-                                        avatarUri = avatarUri
-                                    )
-                                    showInitialPairingFlow = true
-                                }
-                            )
+                        when (onboardingStep) {
+                            OnboardingStep.WALKTHROUGH -> {
+                                OnboardingWalkthroughScreen(
+                                    strings = strings,
+                                    isArabic = isArabic,
+                                    onContinueToProfileSetup = { onboardingStep = OnboardingStep.CHOICE }
+                                )
+                            }
+                            OnboardingStep.CHOICE -> {
+                                BackHandler { onboardingStep = OnboardingStep.WALKTHROUGH }
+                                OnboardingChoiceScreen(
+                                    strings = strings,
+                                    isArabic = isArabic,
+                                    onChooseProfileSetup = { onboardingStep = OnboardingStep.PROFILE_SETUP },
+                                    onImportBackup = { uri, pass, onResult ->
+                                        vm.restoreEncryptedBackup(
+                                            uri = uri,
+                                            password = pass,
+                                            donePrefix = if (isArabic) "تمت استعادة البيانات:" else "Restored items:",
+                                            errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file",
+                                            markOnboarded = true,
+                                            onResult = onResult
+                                        )
+                                    },
+                                    onImportSuccessNavigateToPairing = {
+                                        showInitialPairingFlow = true
+                                    }
+                                )
+                            }
+                            OnboardingStep.PROFILE_SETUP -> {
+                                BackHandler { onboardingStep = OnboardingStep.CHOICE }
+                                ProfileSetupScreen(
+                                    strings = strings,
+                                    isArabic = isArabic,
+                                    onDone = { myName, age, birthdayEpochDay, governorate, city, avatarUri ->
+                                        vm.completeProfileSetup(
+                                            myName = myName,
+                                            age = age,
+                                            birthdayEpochDay = birthdayEpochDay,
+                                            governorate = governorate,
+                                            city = city,
+                                            avatarUri = avatarUri
+                                        )
+                                        showInitialPairingFlow = true
+                                    }
+                                )
+                            }
                         }
                     }
                     isLocked && (settings.pinLockEnabled || settings.biometricLockEnabled) -> {

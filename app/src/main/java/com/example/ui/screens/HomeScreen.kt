@@ -98,6 +98,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToInt
 
 @Composable
@@ -470,7 +471,11 @@ fun HomeScreen(
 
     // Mini Profile Popup Card for ME (with blurred bokeh banner, weather & Google Weather browser link, zoom photo)
     if (showMyMiniProfile) {
-        val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+        val sdf = remember {
+            SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+        }
         MiniProfilePopupDialog(
             name = myDisplay,
             avatarPath = settings.myAvatarPath,

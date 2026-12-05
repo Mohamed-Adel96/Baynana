@@ -87,6 +87,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -105,6 +107,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -125,6 +128,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 private data class SocialPlatformSpec(
@@ -183,7 +187,11 @@ fun ProfileAndSettingsScreen(
     onOpenPairing: () -> Unit
 ) {
     val context = LocalContext.current
-    val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+    val sdf = remember {
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+    }
 
     var showMyFullDetailsDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
@@ -792,8 +800,10 @@ fun ProfileAndSettingsScreen(
     if (showProfileDialog) {
         var name by remember { mutableStateOf(settings.myDisplayName) }
         var partnerNick by remember { mutableStateOf(settings.partnerNickname) }
-        var ageText by remember { mutableStateOf(settings.myAge?.toString() ?: "") }
         var bdayEpoch by remember { mutableStateOf(settings.myBirthdayEpochDay) }
+        val calculatedAge = remember(bdayEpoch, settings.myAge) {
+            calculateAgeFromEpochDay(bdayEpoch) ?: settings.myAge
+        }
         var selectedGov by remember {
             mutableStateOf(
                 EgyptLocationsCatalog.governorates.firstOrNull {
@@ -855,23 +865,66 @@ fun ProfileAndSettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = ageText,
-                        onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) ageText = it },
-                        label = { Text(strings.ageLabel) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = { showBdayPicker = true },
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Cake, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            bdayEpoch?.let { sdf.format(Date(it * 86_400_000L)) }
-                                ?: strings.birthdayLabel
+                        Box(modifier = Modifier.weight(1.45f)) {
+                            OutlinedTextField(
+                                value = bdayEpoch?.let { sdf.format(Date(it * 86_400_000L)) } ?: "",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = {
+                                    Text(
+                                        strings.birthdayLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                placeholder = { Text("YYYY-MM-DD", maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Cake,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(role = Role.Button) { showBdayPicker = true }
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = calculatedAge?.toString() ?: "",
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = false,
+                            label = {
+                                Text(
+                                    strings.ageLabel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            placeholder = { Text("—") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                disabledBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                                disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+                            ),
+                            modifier = Modifier.weight(0.95f)
                         )
                     }
 
@@ -937,7 +990,7 @@ fun ProfileAndSettingsScreen(
                         onSaveProfile(
                             name,
                             partnerNick,
-                            ageText.toIntOrNull(),
+                            calculatedAge,
                             govStr,
                             cityStr,
                             settings.myMood,
@@ -957,8 +1010,12 @@ fun ProfileAndSettingsScreen(
         )
 
         if (showBdayPicker) {
+            val nowMillis = remember { System.currentTimeMillis() }
             val dpState = rememberDatePickerState(
-                initialSelectedDateMillis = (bdayEpoch ?: (System.currentTimeMillis() / 86_400_000L)) * 86_400_000L
+                initialSelectedDateMillis = (bdayEpoch ?: (946684800L / 86400L)) * 86_400_000L,
+                selectableDates = object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= nowMillis
+                }
             )
             DatePickerDialog(
                 onDismissRequest = { showBdayPicker = false },

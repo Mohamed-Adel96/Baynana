@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -46,9 +47,11 @@ import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.ZoomIn
@@ -56,6 +59,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -67,7 +71,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -93,10 +99,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -117,8 +125,10 @@ import com.example.ui.theme.HeartGlow
 import com.example.ui.theme.SoftSageOnline
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.Executors
 
 @Composable
@@ -329,6 +339,214 @@ private fun CalendarSlide() = WalkthroughSlide(
     descEn = "Track Day 1 milestones, anniversaries, birthdays, countdowns, and shared notes together."
 )
 
+@Composable
+fun OnboardingChoiceScreen(
+    strings: AppStrings,
+    isArabic: Boolean,
+    onChooseProfileSetup: () -> Unit,
+    onImportBackup: (uri: Uri, password: String, onResult: (Boolean) -> Unit) -> Unit,
+    onImportSuccessNavigateToPairing: () -> Unit
+) {
+    val context = LocalContext.current
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var importPassword by remember { mutableStateOf("") }
+    var isImporting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            var displayName: String? = null
+            runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = cursor.getString(idx)
+                    }
+                }
+            }
+            if (displayName != null && !displayName!!.endsWith(".baynana", ignoreCase = true)) {
+                errorMessage = strings.importInvalidExtMsg
+                pendingImportUri = null
+            } else {
+                errorMessage = null
+                importPassword = ""
+                pendingImportUri = uri
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
+            .statusBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(104.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("💞", fontSize = 44.sp)
+            }
+
+            Text(
+                text = strings.startChoiceTitle,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = strings.startChoiceSubtitle,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            errorMessage?.let { err ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Button(
+                onClick = onChooseProfileSetup,
+                enabled = !isImporting,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .testTag("choice_setup_profile_button")
+            ) {
+                Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(strings.setupProfileOptionBtn, style = MaterialTheme.typography.titleMedium)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    errorMessage = null
+                    importPicker.launch(arrayOf("*/*"))
+                },
+                enabled = !isImporting,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .testTag("choice_import_backup_button")
+            ) {
+                if (isImporting) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(strings.importAppDataBtn, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+
+    pendingImportUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { if (!isImporting) pendingImportUri = null },
+            title = { Text(strings.importAppDataBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = importPassword,
+                        onValueChange = { importPassword = it },
+                        label = { Text(strings.backupPasswordHint) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        enabled = !isImporting,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = importPassword.isNotEmpty() && !isImporting,
+                    onClick = {
+                        errorMessage = null
+                        isImporting = true
+                        onImportBackup(uri, importPassword) { ok ->
+                            isImporting = false
+                            if (ok) {
+                                pendingImportUri = null
+                                onImportSuccessNavigateToPairing()
+                            } else {
+                                errorMessage = if (isArabic) {
+                                    "كلمة السر أو ملف البيانات غير صحيح"
+                                } else {
+                                    "Invalid password or .baynana backup file"
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    if (isImporting) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(strings.doneBtn)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isImporting,
+                    onClick = { pendingImportUri = null }
+                ) { Text(strings.cancelBtn) }
+            }
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSetupScreen(
@@ -344,8 +562,8 @@ fun ProfileSetupScreen(
     ) -> Unit
 ) {
     var myName by remember { mutableStateOf("") }
-    var ageText by remember { mutableStateOf("") }
     var birthdayEpochDay by remember { mutableStateOf<Long?>(null) }
+    val calculatedAge = remember(birthdayEpochDay) { calculateAgeFromEpochDay(birthdayEpochDay) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     var selectedGov by remember { mutableStateOf(EgyptLocationsCatalog.governorates.first()) }
@@ -356,7 +574,11 @@ fun ProfileSetupScreen(
     var avatarUri by remember { mutableStateOf<Uri?>(null) }
     var showZoomViewer by remember { mutableStateOf(false) }
 
-    val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+    val sdf = remember {
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -459,34 +681,70 @@ fun ProfileSetupScreen(
                     .testTag("setup_name_input")
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = ageText,
-                    onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) ageText = it },
-                    label = { Text(strings.ageLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("setup_age_input")
-                )
-
-                OutlinedButton(
-                    onClick = { showDatePicker = true },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .weight(1.4f)
-                        .height(56.dp)
-                        .testTag("setup_birthday_button")
-                ) {
-                    Icon(Icons.Default.Cake, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        birthdayEpochDay?.let { sdf.format(Date(it * 86_400_000L)) } ?: strings.birthdayLabel,
-                        maxLines = 1
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.weight(1.45f)) {
+                    OutlinedTextField(
+                        value = birthdayEpochDay?.let { sdf.format(Date(it * 86_400_000L)) } ?: "",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = {
+                            Text(
+                                strings.birthdayLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        placeholder = { Text("YYYY-MM-DD", maxLines = 1) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Cake,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(role = Role.Button) { showDatePicker = true }
+                            .testTag("setup_birthday_button")
                     )
                 }
+
+                OutlinedTextField(
+                    value = calculatedAge?.toString() ?: "",
+                    onValueChange = {},
+                    readOnly = true,
+                    enabled = false,
+                    label = {
+                        Text(
+                            strings.ageLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    placeholder = { Text("—") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                        disabledBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+                    ),
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .testTag("setup_age_input")
+                )
             }
 
             // Governorate dropdown
@@ -561,7 +819,7 @@ fun ProfileSetupScreen(
                 onClick = {
                     onDone(
                         myName.trim(),
-                        ageText.toIntOrNull(),
+                        calculatedAge,
                         birthdayEpochDay,
                         if (isArabic) selectedGov.nameAr else selectedGov.nameEn,
                         if (isArabic) selectedCity.nameAr else selectedCity.nameEn,
@@ -581,8 +839,12 @@ fun ProfileSetupScreen(
     }
 
     if (showDatePicker) {
+        val nowMillis = remember { System.currentTimeMillis() }
         val dpState = rememberDatePickerState(
-            initialSelectedDateMillis = (birthdayEpochDay ?: 946684800L / 86400L) * 86_400_000L
+            initialSelectedDateMillis = (birthdayEpochDay ?: (946684800L / 86400L)) * 86_400_000L,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= nowMillis
+            }
         )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
@@ -1286,4 +1548,21 @@ private fun QrCameraScannerBox(
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onCancel) { Text(cancelText) }
     }
+}
+
+internal fun calculateAgeFromEpochDay(birthdayEpochDay: Long?): Int? {
+    if (birthdayEpochDay == null) return null
+    val bday = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = birthdayEpochDay * 86_400_000L
+    }
+    val today = Calendar.getInstance()
+    var age = today.get(Calendar.YEAR) - bday.get(Calendar.YEAR)
+    val todayMonth = today.get(Calendar.MONTH)
+    val bdayMonth = bday.get(Calendar.MONTH)
+    if (todayMonth < bdayMonth ||
+        (todayMonth == bdayMonth && today.get(Calendar.DAY_OF_MONTH) < bday.get(Calendar.DAY_OF_MONTH))
+    ) {
+        age--
+    }
+    return age.takeIf { it in 0..120 }
 }

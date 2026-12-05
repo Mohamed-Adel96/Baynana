@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -695,10 +696,32 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun restoreEncryptedBackup(uri: Uri, password: String, donePrefix: String, errMsg: String) {
+    fun restoreEncryptedBackup(
+        uri: Uri,
+        password: String,
+        donePrefix: String,
+        errMsg: String,
+        markOnboarded: Boolean = false,
+        onResult: (Boolean) -> Unit = {}
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val count = backupManager.importEncryptedArchive(uri, password)
-            _statusBanner.value = if (count >= 0) "$donePrefix ($count)" else errMsg
+            val ok = count >= 0
+            if (ok) {
+                if (markOnboarded) {
+                    prefsStore.setOnboardingCompleted(true)
+                }
+                val restored = prefsStore.settingsFlow.first()
+                if (restored.myGovernorate.isNotBlank() && restored.myCity.isNotBlank()) {
+                    refreshWeatherForLocation(restored.myGovernorate, restored.myCity)
+                }
+                _statusBanner.value = "$donePrefix ($count)"
+            } else {
+                _statusBanner.value = errMsg
+            }
+            withContext(Dispatchers.Main) {
+                onResult(ok)
+            }
         }
     }
 
