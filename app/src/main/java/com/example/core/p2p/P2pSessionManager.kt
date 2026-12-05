@@ -18,6 +18,7 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -59,7 +60,8 @@ data class P2pUiState(
     val localPort: Int = 0,
     val bluetoothEnabled: Boolean = false,
     val sasPrompt: SasPromptState? = null,
-    val callStatus: VoiceCallStatus = VoiceCallStatus.IDLE
+    val callStatus: VoiceCallStatus = VoiceCallStatus.IDLE,
+    val connectionError: String? = null
 )
 
 class P2pSessionManager(
@@ -98,6 +100,12 @@ class P2pSessionManager(
         onPacketReceived = { json -> handleIncomingRawPacket(json, TransportChannel.WIFI_LAN) },
         onConnectionStateChanged = { connected, label ->
             handleTransportState(TransportChannel.WIFI_LAN, connected, label)
+        },
+        onConnectionError = { err ->
+            _state.value = _state.value.copy(connectionError = err)
+        },
+        onServerListening = { ip, port ->
+            _state.value = _state.value.copy(localIp = ip, localPort = port)
         }
     )
 
@@ -107,6 +115,9 @@ class P2pSessionManager(
         onPacketReceived = { json -> handleIncomingRawPacket(json, TransportChannel.BLUETOOTH) },
         onConnectionStateChanged = { connected, label ->
             handleTransportState(TransportChannel.BLUETOOTH, connected, label)
+        },
+        onConnectionError = { err ->
+            _state.value = _state.value.copy(connectionError = err)
         }
     )
 
@@ -137,20 +148,40 @@ class P2pSessionManager(
     }
 
     fun refreshDiscovery() {
-        wifiTransport.startDiscovery()
-        if (bluetoothTransport.isBluetoothEnabled()) {
-            bluetoothTransport.startDiscovery()
+        scope.launch(Dispatchers.IO) {
+            if (!wifiTransport.isServerRunning()) {
+                val settings = prefs.settingsFlow.first()
+                val label = settings.myDisplayName.ifBlank { settings.myDeviceId }
+                wifiTransport.startServerAndAdvertise(label)
+            }
+            wifiTransport.startDiscovery()
+            if (bluetoothTransport.isBluetoothEnabled()) {
+                bluetoothTransport.startDiscovery()
+            }
+            _state.value = _state.value.copy(
+                localIp = wifiTransport.getLocalIpv4Address(),
+                localPort = wifiTransport.getListeningPort(),
+                bluetoothEnabled = bluetoothTransport.isBluetoothEnabled(),
+                connectionError = null
+            )
         }
-        _state.value = _state.value.copy(
-            localIp = wifiTransport.getLocalIpv4Address(),
-            localPort = wifiTransport.getListeningPort(),
-            bluetoothEnabled = bluetoothTransport.isBluetoothEnabled()
-        )
+    }
+
+    fun clearConnectionError() {
+        _state.value = _state.value.copy(connectionError = null)
     }
 
     suspend fun buildMyQrPayloadJson(): String {
         val settings = prefs.settingsFlow.first()
         val devId = prefs.ensureDeviceId()
+        if (!wifiTransport.isServerRunning()) {
+            val label = settings.myDisplayName.ifBlank { devId }
+            wifiTransport.startServerAndAdvertise(label)
+            repeat(12) {
+                if (wifiTransport.getListeningPort() > 0) return@repeat
+                delay(100)
+            }
+        }
         val payload = PairingQrPayload(
             deviceId = devId,
             displayName = settings.myDisplayName.ifBlank { Build.MODEL },
@@ -162,33 +193,106 @@ class P2pSessionManager(
         return qrAdapter.toJson(payload)
     }
 
+    suspend fun buildShareablePairingCode(): String {
+        val json = buildMyQrPayloadJson()
+        val encoded = Base64.encodeToString(
+            json.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        return "$PAIRING_CODE_PREFIX$encoded"
+    }
+
     fun connectUsingQrJson(qrJson: String): Boolean {
-        val parsed = runCatching { qrAdapter.fromJson(qrJson) }.getOrNull() ?: return false
-        crypto.savePartnerPublicKey(parsed.publicKeyBase64)
-        sessionKey = crypto.deriveSharedSessionKey(parsed.publicKeyBase64)
+        val parsed = runCatching { qrAdapter.fromJson(qrJson.trim()) }.getOrNull() ?: run {
+            _state.value = _state.value.copy(connectionError = "Invalid pairing QR / code")
+            return false
+        }
+        _state.value = _state.value.copy(connectionError = null)
+        // Do NOT save partner public key before 15-digit SAS verification completes on both devices.
         pendingSessionKey = null
         val host = parsed.host
-        if (!host.isNullOrBlank() && parsed.port > 0) {
-            wifiTransport.connectToPeer(host, parsed.port)
+        if (!host.isNullOrBlank() && parsed.port in 1..65535) {
+            wifiTransport.connectToPeer(host.trim(), parsed.port)
             return true
         }
-        val btAddr = parsed.bluetoothAddress
+        val btAddr = parsed.bluetoothAddress?.takeIf { it.isNotBlank() }
+            ?: bluetoothTransport.findPeerAddressByName(parsed.displayName)
         if (!btAddr.isNullOrBlank()) {
             bluetoothTransport.connectToAddress(btAddr)
             return true
         }
+        _state.value = _state.value.copy(
+            connectionError = "No reachable Wi-Fi IP or Bluetooth address found in pairing code"
+        )
+        return false
+    }
+
+    fun connectUsingPairingCode(rawInput: String): Boolean {
+        val cleaned = rawInput
+            .replace(Regex("[\\s\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]"), "")
+        if (cleaned.isBlank()) return false
+        if (cleaned.startsWith(PAIRING_CODE_PREFIX, ignoreCase = true)) {
+            val b64 = cleaned.substring(PAIRING_CODE_PREFIX.length)
+            val json = runCatching {
+                String(
+                    Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING),
+                    Charsets.UTF_8
+                )
+            }.getOrElse {
+                runCatching {
+                    String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
+                }.getOrNull()
+            }
+            if (!json.isNullOrBlank()) {
+                return connectUsingQrJson(json)
+            }
+            _state.value = _state.value.copy(connectionError = "Invalid Baynana pairing code")
+            return false
+        }
+        if (cleaned.startsWith("{")) {
+            return connectUsingQrJson(cleaned)
+        }
+        val normalizedHostPort = normalizeHostString(cleaned)
+        if (normalizedHostPort.contains(":")) {
+            val parts = normalizedHostPort.split(":")
+            val host = parts.getOrNull(0).orEmpty()
+            val port = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            if (host.isNotBlank() && port in 1..65535) {
+                connectWifiManual(host, port)
+                return true
+            }
+        }
+        _state.value = _state.value.copy(connectionError = "Unrecognized pairing code format")
         return false
     }
 
     fun connectWifiPeer(peer: DiscoveredWifiPeer) {
+        _state.value = _state.value.copy(connectionError = null)
         wifiTransport.connectToPeer(peer.host, peer.port)
     }
 
     fun connectWifiManual(host: String, port: Int) {
-        wifiTransport.connectToPeer(host.trim(), port)
+        val normalizedInput = normalizeHostString(host.trim())
+        val finalHost: String
+        val finalPort: Int
+        if (normalizedInput.contains(":") && port <= 0) {
+            val parts = normalizedInput.split(":")
+            finalHost = parts.getOrNull(0).orEmpty().trim()
+            finalPort = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        } else {
+            finalHost = normalizedInput.substringBefore(":").trim()
+            finalPort = port
+        }
+        if (finalHost.isBlank() || finalPort !in 1..65535) {
+            _state.value = _state.value.copy(connectionError = "Invalid IP address or port")
+            return
+        }
+        _state.value = _state.value.copy(connectionError = null)
+        wifiTransport.connectToPeer(finalHost, finalPort)
     }
 
     fun connectBluetoothPeer(peer: DiscoveredBluetoothPeer) {
+        _state.value = _state.value.copy(connectionError = null)
         bluetoothTransport.connectToAddress(peer.address)
     }
 
@@ -199,6 +303,19 @@ class P2pSessionManager(
         }
         confirmVerifiedSession(prompt)
         return true
+    }
+
+    private fun normalizeHostString(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            val d = Character.digit(ch, 10)
+            if (d in 0..9) {
+                sb.append(('0'.code + d).toChar())
+            } else if (ch != '\u200E' && ch != '\u200F') {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     fun rejectSasVerification() {
@@ -267,7 +384,8 @@ class P2pSessionManager(
                 activeChannel = channel,
                 connectedPeerLabel = label,
                 localIp = wifiTransport.getLocalIpv4Address(),
-                localPort = wifiTransport.getListeningPort()
+                localPort = wifiTransport.getListeningPort(),
+                connectionError = null
             )
             sendHelloHandshake()
         } else if (activeChannel == channel) {
@@ -679,6 +797,8 @@ class P2pSessionManager(
     }
 
     companion object {
+        const val PAIRING_CODE_PREFIX = "BAYNANA1:"
+
         const val TYPE_HELLO = "HELLO"
         const val TYPE_E2EE = "E2EE"
 

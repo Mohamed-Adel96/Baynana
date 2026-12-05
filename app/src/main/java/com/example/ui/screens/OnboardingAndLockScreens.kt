@@ -1,11 +1,20 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Size
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,7 +54,12 @@ import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
@@ -57,6 +71,7 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +95,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,6 +112,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -105,6 +122,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -123,7 +141,11 @@ import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import com.example.ui.theme.SoftSageOnline
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -630,7 +652,7 @@ fun ProfileSetupScreen(
                     AsyncImage(
                         model = avatarUri,
                         contentDescription = strings.uploadPhotoOriginalBtn,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                     Surface(
@@ -867,6 +889,9 @@ fun ProfileSetupScreen(
             imageModel = avatarUri!!,
             contentDescription = strings.uploadPhotoOriginalBtn,
             closeText = strings.closeBtn,
+            saveText = strings.savePhotoBtn,
+            savedSuccessText = strings.photoSavedMsg,
+            saveFailedText = strings.photoSaveFailedMsg,
             onDismiss = { showZoomViewer = false }
         )
     }
@@ -879,13 +904,17 @@ fun PairingFullScreen(
     p2pState: P2pUiState,
     wifiPeers: List<DiscoveredWifiPeer>,
     btPeers: List<DiscoveredBluetoothPeer>,
+    isPaired: Boolean = false,
     myQrPayloadProvider: suspend () -> String,
+    shareableCodeProvider: (suspend () -> String)? = null,
     onRefreshDiscovery: () -> Unit,
     onConnectWifiPeer: (DiscoveredWifiPeer) -> Unit,
     onConnectManualWifi: (String, Int) -> Unit,
     onConnectBtPeer: (DiscoveredBluetoothPeer) -> Unit,
     onQrScanned: (String) -> Unit,
+    onConnectByCode: ((String) -> Boolean)? = null,
     onDisconnect: () -> Unit,
+    onUnpairPartner: (() -> Unit)? = null,
     onSkipToHome: () -> Unit
 ) {
     Column(
@@ -901,12 +930,19 @@ fun PairingFullScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(strings.connectPartner, style = MaterialTheme.typography.headlineMedium)
+            Text(
+                strings.connectPartner,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
             TextButton(
                 onClick = onSkipToHome,
                 modifier = Modifier.testTag("pairing_skip_home_button")
             ) {
-                Text(if (isArabic) "تخطي للرئيسية" else "Continue to Home")
+                Text(
+                    if (isArabic) "تخطي للرئيسية" else "Continue to Home",
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -915,13 +951,17 @@ fun PairingFullScreen(
             p2pState = p2pState,
             wifiPeers = wifiPeers,
             btPeers = btPeers,
+            isPaired = isPaired,
             myQrPayloadProvider = myQrPayloadProvider,
+            shareableCodeProvider = shareableCodeProvider,
             onRefreshDiscovery = onRefreshDiscovery,
             onConnectWifiPeer = onConnectWifiPeer,
             onConnectManualWifi = onConnectManualWifi,
             onConnectBtPeer = onConnectBtPeer,
             onQrScanned = onQrScanned,
-            onDisconnect = onDisconnect
+            onConnectByCode = onConnectByCode,
+            onDisconnect = onDisconnect,
+            onUnpairPartner = onUnpairPartner
         )
     }
 }
@@ -1068,8 +1108,11 @@ fun SasVerificationDialog(
     onVerifyPartnerCode: (String) -> Boolean,
     onReject: () -> Unit
 ) {
+    val context = LocalContext.current
     var partnerCodeInput by remember { mutableStateOf("") }
     var showMismatchErr by remember { mutableStateOf(false) }
+    var copiedNotice by remember { mutableStateOf(false) }
+    val themeColor = MaterialTheme.colorScheme.primary
 
     AlertDialog(
         onDismissRequest = onReject,
@@ -1077,50 +1120,102 @@ fun SasVerificationDialog(
             Icon(
                 Icons.Default.Security,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = themeColor,
                 modifier = Modifier.size(36.dp)
             )
         },
-        title = { Text(strings.sasVerifyTitle) },
+        title = {
+            Text(
+                strings.sasVerifyTitle,
+                color = themeColor,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+            )
+        },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     "${prompt.partnerName} (${if (prompt.channel == TransportChannel.WIFI_LAN) strings.wifiLanTab else strings.bluetoothTab})",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = themeColor
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(strings.sasVerifyBody, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                Text(
+                    strings.sasVerifyBody,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = themeColor.copy(alpha = 0.88f),
+                    textAlign = TextAlign.Center
+                )
                 Spacer(Modifier.height(12.dp))
-                Text(strings.my15CodeLabel, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    strings.my15CodeLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = themeColor
+                )
                 Spacer(Modifier.height(6.dp))
-                Box(
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            copyTextToClipboard(context, prompt.myCode15)
+                            copiedNotice = true
+                            Toast.makeText(context, strings.copiedToClipboardMsg, Toast.LENGTH_SHORT).show()
+                        }
+                        .testTag("sas_my_15_code_box")
                 ) {
-                    Text(
-                        text = prompt.myCode15.chunked(3).joinToString(" "),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        textAlign = TextAlign.Center
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = prompt.myCode15.chunked(3).joinToString(" "),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = themeColor,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = strings.tapCodeToCopyHint,
+                                tint = themeColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (copiedNotice) strings.copiedToClipboardMsg else strings.tapCodeToCopyHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = themeColor
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = partnerCodeInput,
-                    onValueChange = {
-                        val digits = it.filter(Char::isDigit)
-                        if (digits.length <= 15) {
-                            partnerCodeInput = digits
-                            showMismatchErr = false
-                        }
+                    onValueChange = { raw ->
+                        val digits = normalizeToAsciiDigits(raw).take(15)
+                        partnerCodeInput = digits
+                        showMismatchErr = false
                     },
-                    label = { Text(strings.enterPartner15CodeLabel) },
+                    label = { Text(strings.enterPartner15CodeLabel, color = themeColor) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = themeColor,
+                        unfocusedTextColor = themeColor,
+                        focusedLabelColor = themeColor,
+                        unfocusedLabelColor = themeColor.copy(alpha = 0.85f),
+                        focusedBorderColor = themeColor,
+                        unfocusedBorderColor = themeColor.copy(alpha = 0.6f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("sas_15_digit_input")
@@ -1153,7 +1248,7 @@ fun SasVerificationDialog(
                 onClick = onReject,
                 modifier = Modifier.testTag("sas_reject_button")
             ) {
-                Text(strings.sasReject)
+                Text(strings.sasReject, color = themeColor)
             }
         }
     )
@@ -1166,36 +1261,49 @@ fun PairingBottomSheet(
     p2pState: P2pUiState,
     wifiPeers: List<DiscoveredWifiPeer>,
     btPeers: List<DiscoveredBluetoothPeer>,
+    isPaired: Boolean = false,
     myQrPayloadProvider: suspend () -> String,
+    shareableCodeProvider: (suspend () -> String)? = null,
     onRefreshDiscovery: () -> Unit,
     onConnectWifiPeer: (DiscoveredWifiPeer) -> Unit,
     onConnectManualWifi: (String, Int) -> Unit,
     onConnectBtPeer: (DiscoveredBluetoothPeer) -> Unit,
     onQrScanned: (String) -> Unit,
+    onConnectByCode: ((String) -> Boolean)? = null,
     onDisconnect: () -> Unit,
+    onUnpairPartner: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
-            Text(strings.connectPartner, style = MaterialTheme.typography.headlineMedium)
+            Text(
+                strings.connectPartner,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
             Spacer(Modifier.height(10.dp))
             PairingContentBody(
                 strings = strings,
                 p2pState = p2pState,
                 wifiPeers = wifiPeers,
                 btPeers = btPeers,
+                isPaired = isPaired,
                 myQrPayloadProvider = myQrPayloadProvider,
+                shareableCodeProvider = shareableCodeProvider,
                 onRefreshDiscovery = onRefreshDiscovery,
                 onConnectWifiPeer = onConnectWifiPeer,
                 onConnectManualWifi = onConnectManualWifi,
                 onConnectBtPeer = onConnectBtPeer,
                 onQrScanned = onQrScanned,
-                onDisconnect = onDisconnect
+                onConnectByCode = onConnectByCode,
+                onDisconnect = onDisconnect,
+                onUnpairPartner = onUnpairPartner
             )
         }
     }
@@ -1208,19 +1316,27 @@ private fun PairingContentBody(
     p2pState: P2pUiState,
     wifiPeers: List<DiscoveredWifiPeer>,
     btPeers: List<DiscoveredBluetoothPeer>,
+    isPaired: Boolean,
     myQrPayloadProvider: suspend () -> String,
+    shareableCodeProvider: (suspend () -> String)?,
     onRefreshDiscovery: () -> Unit,
     onConnectWifiPeer: (DiscoveredWifiPeer) -> Unit,
     onConnectManualWifi: (String, Int) -> Unit,
     onConnectBtPeer: (DiscoveredBluetoothPeer) -> Unit,
     onQrScanned: (String) -> Unit,
-    onDisconnect: () -> Unit
+    onConnectByCode: ((String) -> Boolean)?,
+    onDisconnect: () -> Unit,
+    onUnpairPartner: (() -> Unit)?
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val themeColor = MaterialTheme.colorScheme.primary
     var selectedTab by remember { mutableIntStateOf(0) }
     var manualIp by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("") }
     var qrPayload by remember { mutableStateOf("") }
+    var shareableCode by remember { mutableStateOf("") }
+    var partnerCodeInput by remember { mutableStateOf("") }
     var showQrScanner by remember { mutableStateOf(false) }
 
     val btPermsLauncher = rememberLauncherForActivityResult(
@@ -1233,8 +1349,33 @@ private fun PairingContentBody(
         if (granted) showQrScanner = true
     }
 
-    LaunchedEffect(Unit) {
+    val qrImagePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.let { bmp ->
+                                QrCodeUtils.decodeQrFromBitmap(bmp)
+                            }
+                        }
+                    }.getOrNull()
+                }
+                if (!decoded.isNullOrBlank()) {
+                    if (onConnectByCode != null) onConnectByCode(decoded)
+                    else onQrScanned(decoded)
+                } else {
+                    Toast.makeText(context, strings.qrNotFoundInImageMsg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(p2pState.localIp, p2pState.localPort, p2pState.bluetoothEnabled) {
         qrPayload = myQrPayloadProvider()
+        shareableCode = shareableCodeProvider?.invoke() ?: qrPayload
     }
 
     Row(
@@ -1242,7 +1383,7 @@ private fun PairingContentBody(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(strings.e2eeVerifiedBadge, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(strings.e2eeVerifiedBadge, style = MaterialTheme.typography.labelLarge, color = themeColor)
         IconButtonWithBadge(
             connected = p2pState.isConnected,
             onRefresh = onRefreshDiscovery
@@ -1250,31 +1391,78 @@ private fun PairingContentBody(
     }
     Spacer(Modifier.height(8.dp))
 
-    if (p2pState.isConnected) {
+    p2pState.connectionError?.let { err ->
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(12.dp)
+            ) {
+                Icon(
+                    Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = err,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+
+    if (p2pState.isConnected || isPaired) {
         Card(
             colors = CardDefaults.cardColors(containerColor = SoftSageOnline.copy(alpha = 0.16f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SoftSageOnline)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (p2pState.activeChannel == TransportChannel.WIFI_LAN) {
-                            strings.connectedViaWifi
-                        } else strings.connectedViaBt,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = p2pState.connectedPeerLabel ?: "",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SoftSageOnline)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                p2pState.isConnected && p2pState.activeChannel == TransportChannel.WIFI_LAN -> strings.connectedViaWifi
+                                p2pState.isConnected -> strings.connectedViaBt
+                                else -> strings.connectPartner
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = themeColor
+                        )
+                        if (!p2pState.connectedPeerLabel.isNullOrBlank()) {
+                            Text(
+                                text = p2pState.connectedPeerLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = themeColor.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    if (p2pState.isConnected) {
+                        TextButton(onClick = onDisconnect) {
+                            Text(strings.disconnectSessionBtn, color = themeColor)
+                        }
+                    }
                 }
-                TextButton(onClick = onDisconnect) {
-                    Text(strings.disconnectSessionBtn)
+                if (onUnpairPartner != null) {
+                    OutlinedButton(
+                        onClick = onUnpairPartner,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pairing_disconnect_partner_button")
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.disconnectPartnerBtn)
+                    }
                 }
             }
         }
@@ -1285,8 +1473,8 @@ private fun PairingContentBody(
         Tab(
             selected = selectedTab == 0,
             onClick = { selectedTab = 0 },
-            text = { Text(strings.wifiLanTab) },
-            icon = { Icon(Icons.Default.Wifi, contentDescription = null) }
+            text = { Text(strings.wifiLanTab, color = themeColor) },
+            icon = { Icon(Icons.Default.Wifi, contentDescription = null, tint = themeColor) }
         )
         Tab(
             selected = selectedTab == 1,
@@ -1303,34 +1491,70 @@ private fun PairingContentBody(
                 }
                 btPermsLauncher.launch(perms)
             },
-            text = { Text(strings.bluetoothTab) },
-            icon = { Icon(Icons.Default.Bluetooth, contentDescription = null) }
+            text = { Text(strings.bluetoothTab, color = themeColor) },
+            icon = { Icon(Icons.Default.Bluetooth, contentDescription = null, tint = themeColor) }
         )
         Tab(
             selected = selectedTab == 2,
             onClick = { selectedTab = 2 },
-            text = { Text(strings.qrTab) },
-            icon = { Icon(Icons.Default.QrCode2, contentDescription = null) }
+            text = { Text(strings.qrTab, color = themeColor) },
+            icon = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = themeColor) }
         )
     }
 
     Spacer(Modifier.height(14.dp))
 
+    val themedFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = themeColor,
+        unfocusedTextColor = themeColor,
+        focusedLabelColor = themeColor,
+        unfocusedLabelColor = themeColor.copy(alpha = 0.85f),
+        focusedBorderColor = themeColor,
+        unfocusedBorderColor = themeColor.copy(alpha = 0.55f)
+    )
+
     when (selectedTab) {
         0 -> {
-            if (!p2pState.localIp.isNullOrBlank()) {
-                Text(
-                    "IP: ${p2pState.localIp}:${p2pState.localPort}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
+            if (!p2pState.localIp.isNullOrBlank() && p2pState.localPort > 0) {
+                val localEndpoint = "${p2pState.localIp}:${p2pState.localPort}"
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            copyTextToClipboard(context, localEndpoint)
+                            Toast.makeText(context, strings.copiedToClipboardMsg, Toast.LENGTH_SHORT).show()
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                "IP: $localEndpoint",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = themeColor
+                            )
+                        }
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = strings.tapCodeToCopyHint,
+                            tint = themeColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
             }
             if (wifiPeers.isEmpty()) {
                 Text(
                     strings.noPeersFound,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = themeColor.copy(alpha = 0.85f)
                 )
             } else {
                 wifiPeers.forEach { peer ->
@@ -1344,34 +1568,46 @@ private fun PairingContentBody(
                             modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Wifi, contentDescription = null, tint = themeColor)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(peer.serviceName, style = MaterialTheme.typography.titleMedium)
-                                Text("${peer.host}:${peer.port}", style = MaterialTheme.typography.bodyMedium)
+                                Text(peer.serviceName, style = MaterialTheme.typography.titleMedium, color = themeColor)
+                                Text("${peer.host}:${peer.port}", style = MaterialTheme.typography.bodyMedium, color = themeColor.copy(alpha = 0.8f))
                             }
-                            Text(strings.connectBtn, color = MaterialTheme.colorScheme.primary)
+                            Text(strings.connectBtn, color = themeColor, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text(strings.manualConnectTitle, style = MaterialTheme.typography.labelLarge)
+            Text(strings.manualConnectTitle, style = MaterialTheme.typography.labelLarge, color = themeColor)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = manualIp,
-                    onValueChange = { manualIp = it },
-                    label = { Text(strings.ipAddressHint) },
+                    onValueChange = { raw ->
+                        val cleaned = raw.trim()
+                        if (cleaned.contains(":")) {
+                            val parts = cleaned.split(":")
+                            manualIp = parts.getOrNull(0).orEmpty()
+                            val pastedPort = normalizeToAsciiDigits(parts.getOrNull(1).orEmpty())
+                            if (pastedPort.isNotBlank()) manualPort = pastedPort
+                        } else {
+                            manualIp = raw
+                        }
+                    },
+                    label = { Text(strings.ipAddressHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     singleLine = true,
+                    colors = themedFieldColors,
                     modifier = Modifier.weight(2f)
                 )
                 OutlinedTextField(
                     value = manualPort,
-                    onValueChange = { manualPort = it.filter(Char::isDigit) },
-                    label = { Text(strings.portHint) },
+                    onValueChange = { manualPort = normalizeToAsciiDigits(it) },
+                    label = { Text(strings.portHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = themedFieldColors,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1379,7 +1615,7 @@ private fun PairingContentBody(
             Button(
                 onClick = {
                     val port = manualPort.toIntOrNull() ?: 0
-                    if (manualIp.isNotBlank() && port > 0) onConnectManualWifi(manualIp, port)
+                    if (manualIp.isNotBlank()) onConnectManualWifi(manualIp, port)
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1391,7 +1627,7 @@ private fun PairingContentBody(
                 Text(
                     strings.noPeersFound,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = themeColor.copy(alpha = 0.85f)
                 )
             } else {
                 btPeers.forEach { peer ->
@@ -1405,13 +1641,13 @@ private fun PairingContentBody(
                             modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Bluetooth, contentDescription = null, tint = themeColor)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(peer.name, style = MaterialTheme.typography.titleMedium)
-                                Text(peer.address, style = MaterialTheme.typography.bodyMedium)
+                                Text(peer.name, style = MaterialTheme.typography.titleMedium, color = themeColor)
+                                Text(peer.address, style = MaterialTheme.typography.bodyMedium, color = themeColor.copy(alpha = 0.8f))
                             }
-                            Text(strings.connectBtn, color = MaterialTheme.colorScheme.primary)
+                            Text(strings.connectBtn, color = themeColor, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1432,37 +1668,222 @@ private fun PairingContentBody(
                         cancelText = strings.cancelBtn
                     )
                 } else {
-                    Text(strings.myQrTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(strings.myQrTitle, style = MaterialTheme.typography.titleMedium, color = themeColor)
                     Spacer(Modifier.height(10.dp))
                     if (qrPayload.isNotBlank()) {
-                        val qrBitmap = remember(qrPayload) { QrCodeUtils.generateQrBitmap(qrPayload, 440) }
+                        val qrBitmap = remember(qrPayload) { QrCodeUtils.generateQrBitmap(qrPayload, 512) }
                         Image(
                             bitmap = qrBitmap.asImageBitmap(),
                             contentDescription = strings.myQrTitle,
                             modifier = Modifier
-                                .size(210.dp)
+                                .size(196.dp)
                                 .clip(RoundedCornerShape(18.dp))
                         )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        saveQrBitmapToGallery(context, qrBitmap)
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        if (saved) strings.qrSavedMsg else strings.photoSaveFailedMsg,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pairing_save_qr_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.saveQrBtn, color = themeColor)
+                        }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    if (shareableCode.isNotBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    copyTextToClipboard(context, shareableCode)
+                                    Toast.makeText(context, strings.copiedToClipboardMsg, Toast.LENGTH_SHORT).show()
+                                }
+                                .testTag("pairing_copy_code_box")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        contentDescription = strings.tapCodeToCopyHint,
+                                        tint = themeColor,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.pairingCodeTitle,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = themeColor
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = shareableCode,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = themeColor,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = strings.tapCodeToCopyHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = themeColor.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = partnerCodeInput,
+                        onValueChange = { partnerCodeInput = it },
+                        label = { Text(strings.pairingCodeInputHint) },
+                        singleLine = true,
+                        colors = themedFieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pairing_paste_code_input")
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Button(
+                        enabled = partnerCodeInput.isNotBlank(),
                         onClick = {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) showQrScanner = true
-                            else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                            if (onConnectByCode != null) {
+                                onConnectByCode(partnerCodeInput)
+                            } else {
+                                onQrScanned(partnerCodeInput)
+                            }
                         },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pairing_connect_by_code_button")
+                    ) {
+                        Text(strings.connectByCodeBtn)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.scanPartnerQrBtn)
+                        OutlinedButton(
+                            onClick = {
+                                qrImagePickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pairing_upload_qr_image_button")
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                strings.uploadQrImageBtn,
+                                color = themeColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) showQrScanner = true
+                                else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pairing_scan_qr_camera_button")
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                strings.scanPartnerQrBtn,
+                                color = themeColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun saveQrBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
+    return runCatching {
+        val fileName = "Baynana_QR_${System.currentTimeMillis()}.png"
+        val resolver = context.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Baynana")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val uri = resolver.insert(collection, values) ?: return false
+            resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } ?: return false
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        } else {
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                ?.let { File(it, "Baynana") }
+                ?: File(context.filesDir, "saved_qr")
+            dir.mkdirs()
+            val outFile = File(dir, fileName)
+            FileOutputStream(outFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            true
+        }
+    }.getOrDefault(false)
+}
+
+private fun normalizeToAsciiDigits(input: String): String {
+    val sb = StringBuilder(input.length)
+    for (ch in input) {
+        val digit = Character.digit(ch, 10)
+        if (digit in 0..9) {
+            sb.append(('0'.code + digit).toChar())
+        }
+    }
+    return sb.toString()
+}
+
+private fun copyTextToClipboard(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cm?.setPrimaryClip(ClipData.newPlainText("baynana_code", text))
 }
 
 @Composable

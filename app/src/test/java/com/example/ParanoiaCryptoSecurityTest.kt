@@ -66,4 +66,16 @@ class ParanoiaCryptoSecurityTest {
         val cairoCity = EgyptLocationsCatalog.findCity("القاهرة", "مدينة نصر")
         assertEquals("Nasr City", cairoCity.nameEn)
     }
+
+    @Test
+    fun arabicIndicDigits_normalizeAccuratelyToAsciiDigits() {
+        val mixedInput = " ١٢٣-٤٥٦ ٧٨٩\u200F٠١٢ ٣٤٥ "
+        val normalized = buildString {
+            for (ch in mixedInput) {
+                val d = Character.digit(ch, 10)
+                if (d in 0..9) append(('0'.code + d).toChar())
+            }
+        }
+        assertEquals("123456789012345", normalized)
+    }
 }

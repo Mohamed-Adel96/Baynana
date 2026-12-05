@@ -10,6 +10,7 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,33 +44,24 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Cake
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Smartphone
-import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -102,17 +95,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.p2p.P2pUiState
 import com.example.core.weather.EgyptLocationsCatalog
@@ -133,26 +135,24 @@ import java.util.UUID
 
 private data class SocialPlatformSpec(
     val name: String,
-    val badgeColor: Color,
-    val shortMark: String,
-    val icon: ImageVector
+    val badgeColor: Color
 )
 
 private val SocialPlatformCatalog = listOf(
-    SocialPlatformSpec("Instagram", Color(0xFFE1306C), "IG", Icons.Default.PhotoCamera),
-    SocialPlatformSpec("Facebook", Color(0xFF1877F2), "f", Icons.Default.Public),
-    SocialPlatformSpec("TikTok", Color(0xFF1A1A1D), "TT", Icons.Default.MusicNote),
-    SocialPlatformSpec("WhatsApp", Color(0xFF25D366), "WA", Icons.Default.ChatBubble),
-    SocialPlatformSpec("Telegram", Color(0xFF2AABEE), "TG", Icons.Default.Share),
-    SocialPlatformSpec("X", Color(0xFF14171A), "X", Icons.Default.Tag),
-    SocialPlatformSpec("Snapchat", Color(0xFFE6C200), "SC", Icons.Default.CameraAlt),
-    SocialPlatformSpec("YouTube", Color(0xFFFF0000), "YT", Icons.Default.PlayArrow),
-    SocialPlatformSpec("LinkedIn", Color(0xFF0A66C2), "in", Icons.Default.Work),
-    SocialPlatformSpec("Pinterest", Color(0xFFE60023), "P", Icons.Default.PhotoCamera),
-    SocialPlatformSpec("Spotify", Color(0xFF1DB954), "SP", Icons.Default.Headset),
-    SocialPlatformSpec("Threads", Color(0xFF232326), "@", Icons.Default.Forum),
-    SocialPlatformSpec("Discord", Color(0xFF5865F2), "DC", Icons.Default.Forum),
-    SocialPlatformSpec("Website", Color(0xFF6B5E62), "Web", Icons.Default.Public)
+    SocialPlatformSpec("Instagram", Color(0xFFE1306C)),
+    SocialPlatformSpec("Facebook", Color(0xFF1877F2)),
+    SocialPlatformSpec("TikTok", Color(0xFF010101)),
+    SocialPlatformSpec("WhatsApp", Color(0xFF25D366)),
+    SocialPlatformSpec("Telegram", Color(0xFF26A5E4)),
+    SocialPlatformSpec("X", Color(0xFF000000)),
+    SocialPlatformSpec("Snapchat", Color(0xFFFFD600)),
+    SocialPlatformSpec("YouTube", Color(0xFFFF0000)),
+    SocialPlatformSpec("LinkedIn", Color(0xFF0A66C2)),
+    SocialPlatformSpec("Pinterest", Color(0xFFE60023)),
+    SocialPlatformSpec("Spotify", Color(0xFF1DB954)),
+    SocialPlatformSpec("Threads", Color(0xFF101010)),
+    SocialPlatformSpec("Discord", Color(0xFF5865F2)),
+    SocialPlatformSpec("Website", Color(0xFF6B5E62))
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -262,7 +262,7 @@ fun ProfileAndSettingsScreen(
                                     AsyncImage(
                                         model = myAvatarFile,
                                         contentDescription = settings.myDisplayName,
-                                        contentScale = ContentScale.Crop,
+                                        contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
@@ -343,6 +343,21 @@ fun ProfileAndSettingsScreen(
                                 Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(strings.connectPartner, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        if (settings.isPaired || p2pState.isConnected) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { showUnpairConfirmDialog = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("account_disconnect_partner_button")
+                            ) {
+                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.disconnectPartnerBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -730,7 +745,7 @@ fun ProfileAndSettingsScreen(
                             AsyncImage(
                                 model = myAvatarFile,
                                 contentDescription = settings.myDisplayName,
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize()
                             )
                             Surface(
@@ -1265,7 +1280,7 @@ fun ProfileAndSettingsScreen(
     if (showUnpairConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showUnpairConfirmDialog = false },
-            title = { Text(strings.unpairKeepDataBtn) },
+            title = { Text(strings.disconnectPartnerBtn) },
             text = {
                 Text(
                     if (isArabic) {
@@ -1282,7 +1297,7 @@ fun ProfileAndSettingsScreen(
                         onUnpairKeepLocalData()
                         showUnpairConfirmDialog = false
                     }
-                ) { Text(strings.deleteBtn) }
+                ) { Text(strings.disconnectPartnerBtn) }
             },
             dismissButton = {
                 TextButton(onClick = { showUnpairConfirmDialog = false }) { Text(strings.cancelBtn) }
@@ -1295,6 +1310,9 @@ fun ProfileAndSettingsScreen(
             imageModel = model,
             contentDescription = settings.myDisplayName,
             closeText = strings.closeBtn,
+            saveText = strings.savePhotoBtn,
+            savedSuccessText = strings.photoSavedMsg,
+            saveFailedText = strings.photoSaveFailedMsg,
             onDismiss = { zoomPhotoModel = null }
         )
     }
@@ -1302,19 +1320,243 @@ fun ProfileAndSettingsScreen(
 
 @Composable
 private fun PlatformLogoBadge(spec: SocialPlatformSpec) {
+    val boxShape = when (spec.name) {
+        "Instagram", "LinkedIn", "YouTube", "Snapchat", "Discord", "X", "TikTok", "Threads" ->
+            RoundedCornerShape(9.dp)
+        else -> CircleShape
+    }
+    val igBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFFF58529),
+                Color(0xFFDD2A7B),
+                Color(0xFF8134AF),
+                Color(0xFF515BD4)
+            )
+        )
+    }
+
     Box(
         modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(spec.badgeColor),
+            .size(32.dp)
+            .clip(boxShape)
+            .then(
+                if (spec.name == "Instagram") Modifier.background(igBrush)
+                else Modifier.background(spec.badgeColor)
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = spec.icon,
-            contentDescription = spec.name,
-            tint = Color.White,
-            modifier = Modifier.size(16.dp)
-        )
+        when (spec.name) {
+            "Instagram" -> {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val s = size.minDimension
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(s * 0.10f, s * 0.10f),
+                        size = Size(s * 0.80f, s * 0.80f),
+                        cornerRadius = CornerRadius(s * 0.24f, s * 0.24f),
+                        style = Stroke(width = s * 0.11f)
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = s * 0.21f,
+                        center = Offset(s * 0.50f, s * 0.50f),
+                        style = Stroke(width = s * 0.11f)
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = s * 0.06f,
+                        center = Offset(s * 0.72f, s * 0.28f)
+                    )
+                }
+            }
+            "Facebook" -> {
+                Text(
+                    text = "f",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.SansSerif,
+                    modifier = Modifier.offset(y = 1.dp)
+                )
+            }
+            "TikTok" -> {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val notePath = { dx: Float, dy: Float ->
+                        Path().apply {
+                            moveTo(0.56f * w + dx, 0.15f * h + dy)
+                            lineTo(0.56f * w + dx, 0.68f * h + dy)
+                            moveTo(0.56f * w + dx, 0.22f * h + dy)
+                            cubicTo(0.62f * w + dx, 0.34f * h + dy, 0.76f * w + dx, 0.36f * h + dy, 0.82f * w + dx, 0.35f * h + dy)
+                        }
+                    }
+                    // Cyan left offset + Magenta right offset + Crisp white top layer
+                    val strokeW = w * 0.14f
+                    drawCircle(Color(0xFF25F4EE), radius = w * 0.18f, center = Offset(0.40f * w - 1.5f, 0.70f * h - 1.5f), style = Stroke(strokeW))
+                    drawPath(notePath(-1.5f, -1.5f), Color(0xFF25F4EE), style = Stroke(strokeW, cap = StrokeCap.Round))
+
+                    drawCircle(Color(0xFFFE2C55), radius = w * 0.18f, center = Offset(0.40f * w + 1.5f, 0.70f * h + 1.5f), style = Stroke(strokeW))
+                    drawPath(notePath(1.5f, 1.5f), Color(0xFFFE2C55), style = Stroke(strokeW, cap = StrokeCap.Round))
+
+                    drawCircle(Color.White, radius = w * 0.17f, center = Offset(0.40f * w, 0.70f * h), style = Stroke(strokeW * 0.9f))
+                    drawPath(notePath(0f, 0f), Color.White, style = Stroke(strokeW * 0.9f, cap = StrokeCap.Round))
+                }
+            }
+            "WhatsApp" -> {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    drawCircle(
+                        color = Color.White,
+                        radius = w * 0.38f,
+                        center = Offset(w * 0.50f, h * 0.48f),
+                        style = Stroke(width = w * 0.11f)
+                    )
+                    val tail = Path().apply {
+                        moveTo(0.24f * w, 0.76f * h)
+                        lineTo(0.16f * w, 0.90f * h)
+                        lineTo(0.34f * w, 0.84f * h)
+                        close()
+                    }
+                    drawPath(tail, Color.White)
+                    val handset = Path().apply {
+                        moveTo(0.37f * w, 0.34f * h)
+                        quadraticTo(0.35f * w, 0.56f * h, 0.62f * w, 0.62f * h)
+                    }
+                    drawPath(handset, Color.White, style = Stroke(width = w * 0.12f, cap = StrokeCap.Round))
+                }
+            }
+            "Telegram" -> {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val plane = Path().apply {
+                        moveTo(0.86f * w, 0.18f * h)
+                        lineTo(0.14f * w, 0.48f * h)
+                        lineTo(0.40f * w, 0.58f * h)
+                        lineTo(0.76f * w, 0.28f * h)
+                        lineTo(0.48f * w, 0.62f * h)
+                        lineTo(0.68f * w, 0.80f * h)
+                        close()
+                    }
+                    drawPath(plane, Color.White)
+                }
+            }
+            "X" -> {
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    drawLine(Color.White, Offset(0.16f * w, 0.16f * h), Offset(0.84f * w, 0.84f * h), strokeWidth = w * 0.16f, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(0.84f * w, 0.16f * h), Offset(0.16f * w, 0.84f * h), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
+                }
+            }
+            "Snapchat" -> {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val ghost = Path().apply {
+                        moveTo(0.50f * w, 0.14f * h)
+                        cubicTo(0.30f * w, 0.14f * h, 0.28f * w, 0.38f * h, 0.30f * w, 0.52f * h)
+                        lineTo(0.20f * w, 0.58f * h)
+                        lineTo(0.28f * w, 0.64f * h)
+                        cubicTo(0.24f * w, 0.78f * h, 0.16f * w, 0.82f * h, 0.36f * w, 0.84f * h)
+                        lineTo(0.50f * w, 0.88f * h)
+                        lineTo(0.64f * w, 0.84f * h)
+                        cubicTo(0.84f * w, 0.82f * h, 0.76f * w, 0.78f * h, 0.72f * w, 0.64f * h)
+                        lineTo(0.80f * w, 0.58f * h)
+                        lineTo(0.70f * w, 0.52f * h)
+                        cubicTo(0.72f * w, 0.38f * h, 0.70f * w, 0.14f * h, 0.50f * w, 0.14f * h)
+                        close()
+                    }
+                    drawPath(ghost, Color.White)
+                    drawPath(ghost, Color.Black, style = Stroke(width = w * 0.08f, join = StrokeJoin.Round))
+                }
+            }
+            "YouTube" -> {
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val play = Path().apply {
+                        moveTo(0.34f * w, 0.24f * h)
+                        lineTo(0.78f * w, 0.50f * h)
+                        lineTo(0.34f * w, 0.76f * h)
+                        close()
+                    }
+                    drawPath(play, Color.White)
+                }
+            }
+            "LinkedIn" -> {
+                Text(
+                    text = "in",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.SansSerif
+                )
+            }
+            "Pinterest" -> {
+                Text(
+                    text = "P",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Serif
+                )
+            }
+            "Spotify" -> {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val wave1 = Path().apply {
+                        moveTo(0.18f * w, 0.34f * h)
+                        quadraticTo(0.50f * w, 0.22f * h, 0.82f * w, 0.36f * h)
+                    }
+                    val wave2 = Path().apply {
+                        moveTo(0.24f * w, 0.52f * h)
+                        quadraticTo(0.50f * w, 0.42f * h, 0.76f * w, 0.54f * h)
+                    }
+                    val wave3 = Path().apply {
+                        moveTo(0.30f * w, 0.70f * h)
+                        quadraticTo(0.50f * w, 0.62f * h, 0.70f * w, 0.72f * h)
+                    }
+                    drawPath(wave1, Color.White, style = Stroke(width = w * 0.12f, cap = StrokeCap.Round))
+                    drawPath(wave2, Color.White, style = Stroke(width = w * 0.11f, cap = StrokeCap.Round))
+                    drawPath(wave3, Color.White, style = Stroke(width = w * 0.10f, cap = StrokeCap.Round))
+                }
+            }
+            "Threads" -> {
+                Text(
+                    text = "@",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            "Discord" -> {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(0.14f * w, 0.24f * h),
+                        size = Size(0.72f * w, 0.52f * h),
+                        cornerRadius = CornerRadius(0.24f * w, 0.24f * w)
+                    )
+                    drawCircle(Color(0xFF5865F2), radius = w * 0.09f, center = Offset(0.37f * w, 0.50f * h))
+                    drawCircle(Color(0xFF5865F2), radius = w * 0.09f, center = Offset(0.63f * w, 0.50f * h))
+                }
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Default.Public,
+                    contentDescription = spec.name,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 

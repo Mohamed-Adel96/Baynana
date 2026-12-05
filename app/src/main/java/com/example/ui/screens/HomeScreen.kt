@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Notifications
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -122,7 +124,8 @@ fun HomeScreen(
     onResetCover: () -> Unit,
     onUpdateMyMoodWeather: (String, String, String) -> Unit,
     onClearNotifications: () -> Unit,
-    onMarkNotificationsRead: () -> Unit
+    onMarkNotificationsRead: () -> Unit,
+    onDisconnectPartner: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showDecorateDialog by remember { mutableStateOf(false) }
@@ -538,6 +541,11 @@ fun HomeScreen(
                 showPartnerMiniProfile = false
                 onStartVoiceCall()
             },
+            showDisconnectAction = settings.isPaired || p2pState.isConnected,
+            onDisconnectPartner = {
+                showPartnerMiniProfile = false
+                onDisconnectPartner()
+            },
             onDismiss = { showPartnerMiniProfile = false }
         )
     }
@@ -711,6 +719,9 @@ fun HomeScreen(
             imageModel = model,
             contentDescription = myDisplay,
             closeText = strings.closeBtn,
+            saveText = strings.savePhotoBtn,
+            savedSuccessText = strings.photoSavedMsg,
+            saveFailedText = strings.photoSaveFailedMsg,
             onDismiss = { zoomImageModel = null }
         )
     }
@@ -735,6 +746,8 @@ private fun MiniProfilePopupDialog(
     onRefreshWeather: () -> Unit,
     onChangeWeatherSettings: () -> Unit,
     onPrimaryAction: () -> Unit,
+    showDisconnectAction: Boolean = false,
+    onDisconnectPartner: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val avatarFile = avatarPath?.let { File(it) }?.takeIf { it.exists() }
@@ -799,7 +812,7 @@ private fun MiniProfilePopupDialog(
                         AsyncImage(
                             model = avatarFile,
                             contentDescription = name,
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -899,6 +912,18 @@ private fun MiniProfilePopupDialog(
                             Text(strings.closeBtn)
                         }
                     }
+
+                    if (isPartner && showDisconnectAction) {
+                        OutlinedButton(
+                            onClick = onDisconnectPartner,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.disconnectPartnerBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
         }
@@ -927,7 +952,7 @@ private fun CoupleCircleAvatar(
                 AsyncImage(
                     model = avatarFile,
                     contentDescription = name,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

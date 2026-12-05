@@ -749,6 +749,9 @@ fun MemoriesAndNotesScreen(
                 imageModel = f,
                 contentDescription = strings.storyTab,
                 closeText = strings.closeBtn,
+                saveText = strings.savePhotoBtn,
+                savedSuccessText = strings.photoSavedMsg,
+                saveFailedText = strings.photoSaveFailedMsg,
                 onDismiss = { zoomImagePath = null }
             )
         }

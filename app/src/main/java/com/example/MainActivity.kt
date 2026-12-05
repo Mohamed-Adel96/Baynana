@@ -269,13 +269,17 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             p2pState = p2pState,
                             wifiPeers = wifiPeers,
                             btPeers = btPeers,
+                            isPaired = settings.isPaired,
                             myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
+                            shareableCodeProvider = { vm.p2p.buildShareablePairingCode() },
                             onRefreshDiscovery = vm.p2p::refreshDiscovery,
                             onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
                             onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
                             onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
-                            onQrScanned = { raw -> vm.p2p.connectUsingQrJson(raw) },
+                            onQrScanned = { raw -> vm.p2p.connectUsingPairingCode(raw) },
+                            onConnectByCode = { code -> vm.p2p.connectUsingPairingCode(code) },
                             onDisconnect = vm.p2p::disconnectTransportOnly,
+                            onUnpairPartner = vm.p2p::unpairKeepLocalData,
                             onSkipToHome = { showInitialPairingFlow = false }
                         )
                     }
@@ -483,7 +487,8 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     )
                                                 },
                                                 onClearNotifications = vm::clearNotifications,
-                                                onMarkNotificationsRead = vm::markNotificationsRead
+                                                onMarkNotificationsRead = vm::markNotificationsRead,
+                                                onDisconnectPartner = vm.p2p::unpairKeepLocalData
                                             )
                                         }
 
@@ -653,13 +658,17 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         p2pState = p2pState,
                         wifiPeers = wifiPeers,
                         btPeers = btPeers,
+                        isPaired = settings.isPaired,
                         myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
+                        shareableCodeProvider = { vm.p2p.buildShareablePairingCode() },
                         onRefreshDiscovery = vm.p2p::refreshDiscovery,
                         onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
                         onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
                         onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
-                        onQrScanned = { raw -> vm.p2p.connectUsingQrJson(raw) },
+                        onQrScanned = { raw -> vm.p2p.connectUsingPairingCode(raw) },
+                        onConnectByCode = { code -> vm.p2p.connectUsingPairingCode(code) },
                         onDisconnect = vm.p2p::disconnectTransportOnly,
+                        onUnpairPartner = vm.p2p::unpairKeepLocalData,
                         onDismiss = { showPairingSheet = false }
                     )
                 }

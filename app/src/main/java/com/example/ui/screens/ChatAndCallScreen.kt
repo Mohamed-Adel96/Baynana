@@ -842,6 +842,9 @@ fun ChatScreen(
                 imageModel = file,
                 contentDescription = strings.addPhotoBtn,
                 closeText = strings.closeBtn,
+                saveText = strings.savePhotoBtn,
+                savedSuccessText = strings.photoSavedMsg,
+                saveFailedText = strings.photoSaveFailedMsg,
                 onDismiss = { zoomImagePath = null }
             )
         }

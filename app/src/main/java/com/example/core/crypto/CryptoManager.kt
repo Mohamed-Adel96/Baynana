@@ -103,8 +103,19 @@ class CryptoManager(private val context: Context) {
         return ParanoiaC4Cipher.compute15DigitVerificationCode(rawSecret, partnerPubBytes)
     }
 
+    fun normalizeDigits(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            val digit = Character.digit(ch, 10)
+            if (digit in 0..9) {
+                sb.append(('0'.code + digit).toChar())
+            }
+        }
+        return sb.toString()
+    }
+
     fun verifyPartner15DigitCode(partnerPublicKeyBase64: String, userEntered: String): Boolean {
-        val normalized = userEntered.filter(Char::isDigit)
+        val normalized = normalizeDigits(userEntered)
         if (normalized.length != 15) return false
         val expected = computePartner15DigitCode(partnerPublicKeyBase64)
         return MessageDigest.isEqual(

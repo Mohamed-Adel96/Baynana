@@ -110,7 +110,7 @@ fun VoiceCallOverlay(
                         AsyncImage(
                             model = avatarFile,
                             contentDescription = partnerName,
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {

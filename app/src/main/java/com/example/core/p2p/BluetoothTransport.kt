@@ -33,7 +33,8 @@ class BluetoothTransport(
     private val context: Context,
     private val scope: CoroutineScope,
     private val onPacketReceived: (String) -> Unit,
-    private val onConnectionStateChanged: (Boolean, String?) -> Unit
+    private val onConnectionStateChanged: (Boolean, String?) -> Unit,
+    private val onConnectionError: (String) -> Unit = {}
 ) {
     private val bluetoothManager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -69,7 +70,10 @@ class BluetoothTransport(
     }
 
     @SuppressLint("MissingPermission")
-    fun getLocalAdapterAddress(): String? = runCatching { adapter?.address }.getOrNull()
+    fun getLocalAdapterAddress(): String? {
+        val raw = runCatching { adapter?.address }.getOrNull()
+        return if (raw.isNullOrBlank() || raw == "02:00:00:00:00:00") null else raw
+    }
 
     fun isBluetoothEnabled(): Boolean = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
 
@@ -80,17 +84,37 @@ class BluetoothTransport(
             val name = runCatching { dev.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: dev.address
             DiscoveredBluetoothPeer(name, dev.address, isBonded = true)
         }
-        _peers.value = list
+        if (list.isNotEmpty()) {
+            val merged = (list + _peers.value).distinctBy { it.address }
+            _peers.value = merged
+        }
+    }
+
+    fun findPeerAddressByName(displayName: String): String? {
+        val target = displayName.trim()
+        if (target.isBlank()) return null
+        return _peers.value.firstOrNull {
+            it.name.contains(target, ignoreCase = true) || target.contains(it.name, ignoreCase = true)
+        }?.address
+    }
+
+    fun ensureServerStarted() {
+        if (serverJob?.isActive == true && serverSocket != null) return
+        startServer()
     }
 
     @SuppressLint("MissingPermission")
     fun startServer() {
-        stopServer()
+        stopServerOnly()
         val btAdapter = adapter ?: return
         if (!btAdapter.isEnabled) return
         serverJob = scope.launch(Dispatchers.IO) {
             runCatching {
-                val ss = btAdapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID)
+                val ss = runCatching {
+                    btAdapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID)
+                }.getOrElse {
+                    btAdapter.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID)
+                }
                 serverSocket = ss
                 while (isActive) {
                     val client = ss.accept()
@@ -102,6 +126,7 @@ class BluetoothTransport(
 
     @SuppressLint("MissingPermission")
     fun startDiscovery() {
+        ensureServerStarted()
         refreshBondedDevices()
         val btAdapter = adapter ?: return
         if (!btAdapter.isEnabled) return
@@ -124,16 +149,29 @@ class BluetoothTransport(
 
     @SuppressLint("MissingPermission")
     fun connectToAddress(address: String) {
-        val btAdapter = adapter ?: return
+        val btAdapter = adapter ?: run {
+            onConnectionError("Bluetooth unavailable")
+            return
+        }
+        if (!btAdapter.isEnabled) {
+            onConnectionError("Bluetooth is turned off")
+            return
+        }
         scope.launch(Dispatchers.IO) {
             runCatching {
                 if (btAdapter.isDiscovering) btAdapter.cancelDiscovery()
                 val device = btAdapter.getRemoteDevice(address)
-                val socket = device.createRfcommSocketToServiceRecord(SERVICE_UUID)
-                socket.connect()
+                val socket = runCatching {
+                    device.createRfcommSocketToServiceRecord(SERVICE_UUID).apply { connect() }
+                }.getOrElse {
+                    device.createInsecureRfcommSocketToServiceRecord(SERVICE_UUID).apply { connect() }
+                }
                 attachSocket(socket)
-            }.onFailure {
-                onConnectionStateChanged(false, it.message)
+            }.onFailure { err ->
+                onConnectionError(err.localizedMessage ?: "Bluetooth connection failed")
+                if (activeSocket == null) {
+                    onConnectionStateChanged(false, null)
+                }
             }
         }
     }
@@ -156,7 +194,7 @@ class BluetoothTransport(
 
     @SuppressLint("MissingPermission")
     private fun attachSocket(socket: BluetoothSocket) {
-        closeActiveSocket()
+        closeActiveSocketInternal(notifyDisconnected = false)
         activeSocket = socket
         outputStream = DataOutputStream(socket.outputStream)
         val label = runCatching { socket.remoteDevice.name }.getOrNull() ?: socket.remoteDevice.address
@@ -173,18 +211,26 @@ class BluetoothTransport(
                     onPacketReceived(String(buf, Charsets.UTF_8))
                 }
             }
-            closeActiveSocket()
+            if (activeSocket === socket) {
+                closeActiveSocketInternal(notifyDisconnected = true)
+            }
         }
     }
 
     fun closeActiveSocket() {
+        closeActiveSocketInternal(notifyDisconnected = true)
+    }
+
+    private fun closeActiveSocketInternal(notifyDisconnected: Boolean) {
         readerJob?.cancel()
         readerJob = null
         runCatching { outputStream?.close() }
         runCatching { activeSocket?.close() }
         outputStream = null
         activeSocket = null
-        onConnectionStateChanged(false, null)
+        if (notifyDisconnected) {
+            onConnectionStateChanged(false, null)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -196,13 +242,17 @@ class BluetoothTransport(
         }
     }
 
-    fun stopServer() {
-        closeActiveSocket()
-        stopDiscovery()
+    private fun stopServerOnly() {
         runCatching { serverSocket?.close() }
         serverSocket = null
         serverJob?.cancel()
         serverJob = null
+    }
+
+    fun stopServer() {
+        closeActiveSocketInternal(notifyDisconnected = true)
+        stopDiscovery()
+        stopServerOnly()
     }
 
     companion object {

@@ -30,9 +30,14 @@ class WifiP2pTransport(
     private val context: Context,
     private val scope: CoroutineScope,
     private val onPacketReceived: (String) -> Unit,
-    private val onConnectionStateChanged: (Boolean, String?) -> Unit
+    private val onConnectionStateChanged: (Boolean, String?) -> Unit,
+    private val onConnectionError: (String) -> Unit = {},
+    private val onServerListening: (String?, Int) -> Unit = { _, _ -> }
 ) {
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
+    private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private var multicastLock: WifiManager.MulticastLock? = null
+
     private val _discoveredPeers = MutableStateFlow<List<DiscoveredWifiPeer>>(emptyList())
     val discoveredPeers: StateFlow<List<DiscoveredWifiPeer>> = _discoveredPeers.asStateFlow()
 
@@ -49,61 +54,113 @@ class WifiP2pTransport(
 
     fun getListeningPort(): Int = localPort
 
+    fun isServerRunning(): Boolean =
+        serverJob?.isActive == true && serverSocket?.isClosed == false && localPort > 0
+
     fun getLocalIpv4Address(): String? {
+        val candidates = mutableListOf<Pair<Int, String>>()
         runCatching {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
             while (interfaces.hasMoreElements()) {
                 val nif = interfaces.nextElement()
                 if (!nif.isUp || nif.isLoopback) continue
+                val ifName = nif.name.orEmpty().lowercase()
+                val baseScore = when {
+                    ifName.startsWith("wlan") || ifName.startsWith("ap") || ifName.contains("wifi") -> 100
+                    ifName.startsWith("eth") -> 80
+                    ifName.startsWith("rmnet") || ifName.startsWith("ccmni") ||
+                        ifName.startsWith("pdp") || ifName.startsWith("tun") ||
+                        ifName.startsWith("ppp") || ifName.startsWith("dummy") -> -100
+                    else -> 10
+                }
                 val addrs = nif.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
                     if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        return addr.hostAddress
+                        val ip = addr.hostAddress ?: continue
+                        val siteScore = if (addr.isSiteLocalAddress) 50 else 0
+                        candidates.add((baseScore + siteScore) to ip)
                     }
                 }
             }
         }
-        return runCatching {
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            val ip = wm?.connectionInfo?.ipAddress ?: 0
+        val best = candidates.maxByOrNull { it.first }?.takeIf { it.first > 0 }?.second
+        if (!best.isNullOrBlank()) return best
+
+        @Suppress("DEPRECATION")
+        val wifiIp = runCatching {
+            val ip = wifiManager?.connectionInfo?.ipAddress ?: 0
             if (ip != 0) {
                 "${ip and 0xff}.${ip shr 8 and 0xff}.${ip shr 16 and 0xff}.${ip shr 24 and 0xff}"
             } else null
         }.getOrNull()
+        if (!wifiIp.isNullOrBlank()) return wifiIp
+
+        return candidates.maxByOrNull { it.first }?.second
+    }
+
+    private fun acquireMulticastLock() {
+        runCatching {
+            if (multicastLock == null) {
+                multicastLock = wifiManager?.createMulticastLock("BaynanaNsdLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (multicastLock?.isHeld == false) {
+                multicastLock?.acquire()
+            }
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        runCatching {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+        }
     }
 
     fun startServerAndAdvertise(deviceLabel: String) {
         stopServerAndAdvertise()
+        acquireMulticastLock()
         serverJob = scope.launch(Dispatchers.IO) {
             runCatching {
                 val ss = ServerSocket(0)
                 serverSocket = ss
                 localPort = ss.localPort
                 registerNsdService(deviceLabel, localPort)
+                onServerListening(getLocalIpv4Address(), localPort)
                 while (isActive && !ss.isClosed) {
                     val client = ss.accept()
                     attachSocket(client)
                 }
+            }.onFailure { err ->
+                onConnectionError(err.localizedMessage ?: "Server socket error")
             }
         }
     }
 
     fun startDiscovery() {
         stopDiscovery()
+        acquireMulticastLock()
         val mgr = nsdManager ?: return
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {}
             override fun onServiceFound(service: NsdServiceInfo) {
-                if (service.serviceType != SERVICE_TYPE) return
+                val cleanType = service.serviceType.trimEnd('.')
+                if (cleanType != SERVICE_TYPE_NO_DOT) return
                 if (service.serviceName == registeredServiceName) return
                 runCatching {
                     @Suppress("DEPRECATION")
                     mgr.resolveService(service, object : NsdManager.ResolveListener {
                         override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
                         override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                            @Suppress("DEPRECATION")
                             val host = serviceInfo.host?.hostAddress ?: return
                             val port = serviceInfo.port
+                            if (port <= 0) return
+                            val myIp = getLocalIpv4Address()
+                            if (host == myIp && port == localPort) return
                             val peer = DiscoveredWifiPeer(serviceInfo.serviceName, host, port)
                             val updated = (_discoveredPeers.value.filterNot {
                                 it.host == host && it.port == port
@@ -139,10 +196,14 @@ class WifiP2pTransport(
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val socket = Socket()
-                socket.connect(InetSocketAddress(host, port), 5000)
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(host.trim(), port), 8000)
                 attachSocket(socket)
-            }.onFailure {
-                onConnectionStateChanged(false, it.message)
+            }.onFailure { err ->
+                onConnectionError(err.localizedMessage ?: "Wi-Fi connection failed")
+                if (activeSocket == null) {
+                    onConnectionStateChanged(false, null)
+                }
             }
         }
     }
@@ -164,7 +225,8 @@ class WifiP2pTransport(
     }
 
     private fun attachSocket(socket: Socket) {
-        closeActiveSocket()
+        closeActiveSocketInternal(notifyDisconnected = false)
+        runCatching { socket.tcpNoDelay = true }
         activeSocket = socket
         outputStream = DataOutputStream(socket.getOutputStream())
         val remoteLabel = socket.inetAddress?.hostAddress
@@ -181,14 +243,21 @@ class WifiP2pTransport(
                     onPacketReceived(String(buf, Charsets.UTF_8))
                 }
             }
-            closeActiveSocket()
+            if (activeSocket === socket) {
+                closeActiveSocketInternal(notifyDisconnected = true)
+            }
         }
     }
 
     private fun registerNsdService(deviceLabel: String, port: Int) {
         val mgr = nsdManager ?: return
+        val asciiLabel = deviceLabel
+            .replace(Regex("[^a-zA-Z0-9_-]"), "")
+            .take(24)
+            .ifBlank { "Device" }
+        val suffix = (System.currentTimeMillis() % 10000).toString().padStart(4, '0')
         val serviceInfo = NsdServiceInfo().apply {
-            serviceName = "Baynana-$deviceLabel"
+            serviceName = "Baynana-$asciiLabel-$suffix"
             serviceType = SERVICE_TYPE
             setPort(port)
         }
@@ -215,18 +284,25 @@ class WifiP2pTransport(
     }
 
     fun closeActiveSocket() {
+        closeActiveSocketInternal(notifyDisconnected = true)
+    }
+
+    private fun closeActiveSocketInternal(notifyDisconnected: Boolean) {
         readerJob?.cancel()
         readerJob = null
         runCatching { outputStream?.close() }
         runCatching { activeSocket?.close() }
         outputStream = null
         activeSocket = null
-        onConnectionStateChanged(false, null)
+        if (notifyDisconnected) {
+            onConnectionStateChanged(false, null)
+        }
     }
 
     fun stopServerAndAdvertise() {
-        closeActiveSocket()
+        closeActiveSocketInternal(notifyDisconnected = true)
         stopDiscovery()
+        releaseMulticastLock()
         registrationListener?.let { listener ->
             runCatching { nsdManager?.unregisterService(listener) }
         }
@@ -239,6 +315,7 @@ class WifiP2pTransport(
 
     companion object {
         private const val SERVICE_TYPE = "_baynana._tcp."
+        private const val SERVICE_TYPE_NO_DOT = "_baynana._tcp"
         private const val MAX_PACKET_BYTES = 32 * 1024 * 1024
     }
 }
