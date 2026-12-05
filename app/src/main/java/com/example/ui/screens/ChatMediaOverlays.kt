@@ -256,10 +256,11 @@ fun VoiceCallOverlay(
 
                 if (!(callStatus == VoiceCallStatus.ACTIVE && isRemoteVideoEnabled && remoteBitmap != null)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(modifier = Modifier.size(126.dp)) {
+                        Box(modifier = Modifier.size(134.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .size(124.dp)
+                                    .align(Alignment.Center)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primaryContainer)
                                     .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape),
@@ -282,11 +283,12 @@ fun VoiceCallOverlay(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .align(Alignment.BottomEnd)
+                                    .padding(2.dp)
                                     .clip(CircleShape)
                                     .background(if (isPartnerOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF))
-                                    .border(2.dp, Color.White, CircleShape)
+                                    .border(2.5.dp, Color.White, CircleShape)
                             )
                         }
                         Spacer(Modifier.height(20.dp))

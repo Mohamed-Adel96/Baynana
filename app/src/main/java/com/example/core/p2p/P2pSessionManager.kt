@@ -16,6 +16,7 @@ import com.example.data.db.MemoryPhotoEntity
 import com.example.data.db.PendingSyncEntity
 import com.example.data.db.SharedNoteEntity
 import com.example.data.prefs.AppPreferencesStore
+import com.example.data.prefs.HomeCoverEntry
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,7 @@ data class P2pUiState(
     val activeChannel: TransportChannel = TransportChannel.NONE,
     val connectedPeerLabel: String? = null,
     val localIp: String? = null,
+    val zeroTierIp: String? = null,
     val localPort: Int = 0,
     val bluetoothEnabled: Boolean = false,
     val sasPrompt: SasPromptState? = null,
@@ -124,6 +126,7 @@ class P2pSessionManager(
     @Volatile private var lastAutoAttemptMs: Long = 0L
     @Volatile private var isSendingVideoFrame: Boolean = false
     @Volatile private var lastVideoSentMs: Long = 0L
+    @Volatile private var isChatScreenActive: Boolean = false
 
     val wifiTransport: WifiP2pTransport = WifiP2pTransport(
         context = context,
@@ -136,7 +139,11 @@ class P2pSessionManager(
             _state.value = _state.value.copy(connectionError = err)
         },
         onServerListening = { ip, port ->
-            _state.value = _state.value.copy(localIp = ip, localPort = port)
+            _state.value = _state.value.copy(
+                localIp = ip,
+                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
+                localPort = port
+            )
         }
     )
 
@@ -176,10 +183,31 @@ class P2pSessionManager(
             }
             _state.value = _state.value.copy(
                 localIp = wifiTransport.getLocalIpv4Address(),
+                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
                 localPort = wifiTransport.getListeningPort(),
                 bluetoothEnabled = bluetoothTransport.isBluetoothEnabled()
             )
             startAutoReconnectMonitor()
+        }
+    }
+
+    fun setChatScreenActive(active: Boolean) {
+        isChatScreenActive = active
+        if (active) {
+            scope.launch(Dispatchers.IO) {
+                val unreadIds = db.chatDao().getUnreadPartnerMessageIds()
+                if (unreadIds.isNotEmpty()) {
+                    db.chatDao().markAllIncomingAsRead()
+                    unreadIds.forEach { msgId ->
+                        sendEncryptedAction(
+                            ACTION_ACK,
+                            msgId,
+                            ackAdapter.toJson(AckSyncPayload(msgId, "READ")),
+                            enqueueIfOffline = true
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -209,6 +237,7 @@ class P2pSessionManager(
             }
             _state.value = _state.value.copy(
                 localIp = wifiTransport.getLocalIpv4Address(),
+                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
                 localPort = wifiTransport.getListeningPort(),
                 bluetoothEnabled = bluetoothTransport.isBluetoothEnabled()
             )
@@ -312,6 +341,7 @@ class P2pSessionManager(
             }
             _state.value = _state.value.copy(
                 localIp = wifiTransport.getLocalIpv4Address(),
+                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
                 localPort = wifiTransport.getListeningPort(),
                 bluetoothEnabled = bluetoothTransport.isBluetoothEnabled(),
                 connectionError = null
@@ -342,6 +372,7 @@ class P2pSessionManager(
             displayName = settings.myDisplayName.ifBlank { Build.MODEL },
             publicKeyBase64 = crypto.getPublicKeyBase64(),
             host = wifiTransport.getLocalIpv4Address(),
+            zeroTierHost = wifiTransport.getZeroTierIpv4Address(),
             port = wifiTransport.getListeningPort(),
             bluetoothAddress = bluetoothTransport.getLocalAdapterAddress()
         )
@@ -365,12 +396,15 @@ class P2pSessionManager(
         _state.value = _state.value.copy(connectionError = null)
         // Do NOT save partner public key before 15-digit SAS verification completes on both devices.
         pendingSessionKey = null
-        val host = parsed.host
-        if (!host.isNullOrBlank() && parsed.port in 1..65535) {
+        val hosts = listOfNotNull(parsed.host, parsed.zeroTierHost)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (hosts.isNotEmpty() && parsed.port in 1..65535) {
             scope.launch(Dispatchers.IO) {
-                prefs.saveLastPartnerEndpoint(host.trim(), parsed.port, parsed.bluetoothAddress)
+                prefs.saveLastPartnerEndpoint(hosts.first(), parsed.port, parsed.bluetoothAddress)
             }
-            wifiTransport.connectToPeer(host.trim(), parsed.port)
+            wifiTransport.connectToPeerWithFallback(hosts, parsed.port)
             return true
         }
         val btAddr = parsed.bluetoothAddress?.takeIf { it.isNotBlank() }
@@ -623,6 +657,7 @@ class P2pSessionManager(
                 activeChannel = channel,
                 connectedPeerLabel = label,
                 localIp = wifiTransport.getLocalIpv4Address(),
+                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
                 localPort = wifiTransport.getListeningPort(),
                 connectionError = null
             )
@@ -705,15 +740,52 @@ class P2pSessionManager(
             key
         )
 
-        if (!s.homeCoverUri.isNullOrBlank() || s.homeCoverPreset != 0) {
-            val coverB64 = encodeImageForSync(s.homeCoverUri, maxDim = 1280, quality = 82)
-            val coverPayload = HomeCoverSyncPayload(
-                coverBase64 = coverB64,
-                preset = s.homeCoverPreset,
-                isReset = false
-            )
+        transmitEncryptedInner(
+            InnerAction(
+                ACTION_HOME_COVER,
+                "home_cover_mode",
+                homeCoverAdapter.toJson(
+                    HomeCoverSyncPayload(
+                        actionType = "MODE",
+                        displayMode = s.homeCoverMode
+                    )
+                )
+            ),
+            key
+        )
+        if (s.homeCoverGallery.isNotEmpty()) {
+            s.homeCoverGallery.forEach { entry ->
+                val coverB64 = encodeImageForSync(entry.path, maxDim = 1280, quality = 82)
+                if (!coverB64.isNullOrBlank()) {
+                    transmitEncryptedInner(
+                        InnerAction(
+                            ACTION_HOME_COVER,
+                            "cover_${entry.id}",
+                            homeCoverAdapter.toJson(
+                                HomeCoverSyncPayload(
+                                    actionType = "ADD",
+                                    coverId = entry.id,
+                                    coverBase64 = coverB64,
+                                    preset = 0
+                                )
+                            )
+                        ),
+                        key
+                    )
+                }
+            }
+        } else if (s.homeCoverPreset != 0) {
             transmitEncryptedInner(
-                InnerAction(ACTION_HOME_COVER, "home_cover", homeCoverAdapter.toJson(coverPayload)),
+                InnerAction(
+                    ACTION_HOME_COVER,
+                    "home_cover_preset",
+                    homeCoverAdapter.toJson(
+                        HomeCoverSyncPayload(
+                            actionType = "PRESET",
+                            preset = s.homeCoverPreset
+                        )
+                    )
+                ),
                 key
             )
         }
@@ -727,9 +799,6 @@ class P2pSessionManager(
             if (verified && key != null) {
                 val sent = transmitEncryptedInner(inner, key)
                 if (sent) {
-                    if (action == ACTION_CHAT) {
-                        db.chatDao().updateStatus(itemId, "DELIVERED")
-                    }
                     return@launch
                 }
             }
@@ -769,9 +838,6 @@ class P2pSessionManager(
             val inner = InnerAction(item.action, item.itemId, item.jsonBody)
             if (transmitEncryptedInner(inner, key)) {
                 db.pendingSyncDao().remove(item.id)
-                if (item.action == ACTION_CHAT) {
-                    db.chatDao().updateStatus(item.itemId, "DELIVERED")
-                }
             } else {
                 break
             }
@@ -876,6 +942,7 @@ class P2pSessionManager(
                 ACTION_CHAT -> {
                     val payload = chatAdapter.fromJson(inner.jsonBody) ?: return@launch
                     val savedPath = decodeMediaIfPresent(payload.id, payload.mediaBase64, payload.mediaName)
+                    val ackStatus = if (isChatScreenActive) "READ" else "DELIVERED"
                     val entity = ChatMessageEntity(
                         id = payload.id,
                         senderId = "PARTNER",
@@ -885,7 +952,7 @@ class P2pSessionManager(
                         localFilePath = savedPath,
                         mediaName = payload.mediaName,
                         replyToId = payload.replyToId,
-                        status = "DELIVERED",
+                        status = ackStatus,
                         recalled = payload.recalled,
                         epochDay = payload.createdAt / 86_400_000L,
                         createdAt = payload.createdAt
@@ -905,8 +972,8 @@ class P2pSessionManager(
                     sendEncryptedAction(
                         ACTION_ACK,
                         payload.id,
-                        ackAdapter.toJson(AckSyncPayload(payload.id, "READ")),
-                        enqueueIfOffline = false
+                        ackAdapter.toJson(AckSyncPayload(payload.id, ackStatus)),
+                        enqueueIfOffline = true
                     )
                 }
                 ACTION_ACK -> {
@@ -1046,15 +1113,33 @@ class P2pSessionManager(
                 ACTION_HOME_COVER -> {
                     val hc = homeCoverAdapter.fromJson(inner.jsonBody) ?: return@launch
                     when {
-                        hc.isReset -> prefs.resetHomeDecoration()
-                        !hc.coverBase64.isNullOrBlank() -> {
+                        hc.isReset || hc.actionType == "RESET" -> prefs.resetHomeDecoration()
+                        hc.actionType == "MODE" -> {
+                            hc.displayMode?.let { prefs.setHomeCoverMode(it) }
+                        }
+                        hc.actionType == "DELETE" -> {
+                            if (hc.coverId.isNotBlank()) prefs.removeHomeCoverEntry(hc.coverId)
+                        }
+                        hc.actionType == "UPDATE" && !hc.coverBase64.isNullOrBlank() -> {
+                            val id = hc.coverId.ifBlank { UUID.randomUUID().toString() }
                             val coverPath = decodeMediaIfPresent(
-                                "home_cover_${System.currentTimeMillis()}",
+                                "home_cover_upd_${id}_${System.currentTimeMillis()}",
                                 hc.coverBase64,
-                                "partner_cover.jpg"
+                                "partner_cover_${id}.jpg"
                             )
                             if (coverPath != null) {
-                                prefs.setHomeDecoration(coverPath, 0)
+                                prefs.updateHomeCoverEntry(id, coverPath)
+                            }
+                        }
+                        !hc.coverBase64.isNullOrBlank() -> {
+                            val id = hc.coverId.ifBlank { UUID.randomUUID().toString() }
+                            val coverPath = decodeMediaIfPresent(
+                                "home_cover_${id}",
+                                hc.coverBase64,
+                                "partner_cover_${id}.jpg"
+                            )
+                            if (coverPath != null) {
+                                prefs.addHomeCoverEntry(HomeCoverEntry(id = id, path = coverPath))
                             }
                         }
                         else -> prefs.setHomeDecoration(null, hc.preset)

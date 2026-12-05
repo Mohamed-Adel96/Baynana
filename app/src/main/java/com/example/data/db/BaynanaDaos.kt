@@ -29,7 +29,16 @@ interface ChatDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(msgs: List<ChatMessageEntity>)
 
-    @Query("UPDATE chat_messages SET status = :status WHERE id = :id")
+    @Query("SELECT COUNT(*) FROM chat_messages WHERE senderId = 'PARTNER' AND recalled = 0 AND status != 'READ'")
+    fun observeUnreadPartnerCount(): Flow<Int>
+
+    @Query("SELECT id FROM chat_messages WHERE senderId = 'PARTNER' AND status != 'READ'")
+    suspend fun getUnreadPartnerMessageIds(): List<String>
+
+    @Query("UPDATE chat_messages SET status = 'READ' WHERE senderId = 'PARTNER' AND status != 'READ'")
+    suspend fun markAllIncomingAsRead()
+
+    @Query("UPDATE chat_messages SET status = :status WHERE id = :id AND (status != 'READ' OR :status = 'READ')")
     suspend fun updateStatus(id: String, status: String)
 
     @Query("UPDATE chat_messages SET status = 'READ' WHERE senderId = 'ME' AND status != 'READ'")

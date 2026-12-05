@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fingerprint
@@ -647,66 +648,86 @@ fun ProfileSetupScreen(
                 color = MaterialTheme.colorScheme.primary
             )
 
-            // Original-quality profile photo uploader + tap-to-zoom preview
+            // Circle-only profile photo picker (tap circle or camera badge to pick photo; optional zoom badge when set)
             Box(
-                modifier = Modifier
-                    .size(118.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                    .clickable {
-                        if (avatarUri != null) {
-                            showZoomViewer = true
-                        } else {
+                modifier = Modifier.size(134.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(124.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        .clickable {
                             photoPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (avatarUri != null) {
-                    AsyncImage(
-                        model = avatarUri,
-                        contentDescription = strings.uploadPhotoOriginalBtn,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                    ) {
+                        .testTag("setup_avatar_circle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (avatarUri != null) {
+                        AsyncImage(
+                            model = avatarUri,
+                            contentDescription = strings.uploadPhotoOriginalBtn,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
                         Icon(
-                            Icons.Default.ZoomIn,
-                            contentDescription = "Zoom",
-                            tint = Color.White,
-                            modifier = Modifier.padding(6.dp).size(16.dp)
+                            Icons.Default.AddAPhoto,
+                            contentDescription = strings.uploadPhotoOriginalBtn,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(38.dp)
                         )
                     }
-                } else {
-                    Icon(
-                        Icons.Default.AddAPhoto,
-                        contentDescription = strings.uploadPhotoOriginalBtn,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(36.dp)
-                    )
                 }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    photoPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                modifier = Modifier.testTag("setup_upload_photo_button")
-            ) {
-                Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(strings.uploadPhotoOriginalBtn)
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            if (avatarUri != null) Icons.Default.Edit else Icons.Default.AddAPhoto,
+                            contentDescription = strings.uploadPhotoOriginalBtn,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (avatarUri != null) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable { showZoomViewer = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                Icons.Default.ZoomIn,
+                                contentDescription = "Zoom",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             OutlinedTextField(
@@ -1690,6 +1711,7 @@ private fun PairingContentBody(
                             copyTextToClipboard(context, localEndpoint)
                             Toast.makeText(context, strings.copiedToClipboardMsg, Toast.LENGTH_SHORT).show()
                         }
+                        .testTag("pairing_copy_wifi_ip")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1698,10 +1720,53 @@ private fun PairingContentBody(
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
-                                "IP: $localEndpoint",
+                                "Wi-Fi IP: $localEndpoint",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = themeColor
                             )
+                        }
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = strings.tapCodeToCopyHint,
+                            tint = themeColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (!p2pState.zeroTierIp.isNullOrBlank() && p2pState.localPort > 0) {
+                val ztEndpoint = "${p2pState.zeroTierIp}:${p2pState.localPort}"
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            copyTextToClipboard(context, ztEndpoint)
+                            Toast.makeText(context, strings.copiedToClipboardMsg, Toast.LENGTH_SHORT).show()
+                        }
+                        .testTag("pairing_copy_zerotier_ip")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                strings.zeroTierMyAddressLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = themeColor.copy(alpha = 0.85f)
+                            )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    ztEndpoint,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = themeColor
+                                )
+                            }
                         }
                         Icon(
                             Icons.Default.ContentCopy,
@@ -1743,8 +1808,14 @@ private fun PairingContentBody(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text(strings.manualConnectTitle, style = MaterialTheme.typography.labelLarge, color = themeColor)
-            Spacer(Modifier.height(6.dp))
+            Text(strings.manualConnectTitle, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = themeColor)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                strings.zeroTierHintDesc,
+                style = MaterialTheme.typography.bodySmall,
+                color = themeColor.copy(alpha = 0.85f)
+            )
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = manualIp,

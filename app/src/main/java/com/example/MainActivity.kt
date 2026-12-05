@@ -20,6 +20,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -179,6 +182,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val notes by vm.notes.collectAsStateWithLifecycle()
     val calendarItems by vm.calendarItems.collectAsStateWithLifecycle()
     val notifications by vm.notifications.collectAsStateWithLifecycle()
+    val unreadChatCount by vm.unreadChatCount.collectAsStateWithLifecycle()
     val p2pState by vm.p2pState.collectAsStateWithLifecycle()
     val wifiPeers by vm.wifiPeers.collectAsStateWithLifecycle()
     val btPeers by vm.btPeers.collectAsStateWithLifecycle()
@@ -484,6 +488,22 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         val navController = rememberNavController()
                         val navBackStackEntry by navController.currentBackStackEntryAsState()
                         val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
+                        var isHomeShowcaseMode by remember { mutableStateOf(false) }
+
+                        LaunchedEffect(currentRoute) {
+                            if (currentRoute != ROUTE_HOME) {
+                                isHomeShowcaseMode = false
+                            }
+                        }
+
+                        LaunchedEffect(currentRoute, isLocked, settings.onboardingCompleted) {
+                            val chatVisible = settings.onboardingCompleted && !isLocked && currentRoute == ROUTE_CHAT
+                            vm.onChatScreenVisibleChanged(chatVisible)
+                        }
+
+                        BackHandler(enabled = isHomeShowcaseMode && currentRoute == ROUTE_HOME) {
+                            isHomeShowcaseMode = false
+                        }
 
                         val tabs = remember(strings) {
                             listOf(
@@ -507,7 +527,8 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
 
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val useRail = maxWidth >= 600.dp
-                            val showNavChrome = currentRoute != ROUTE_LOVE_LETTERS
+                            val showNavChrome = currentRoute != ROUTE_LOVE_LETTERS &&
+                                !(isHomeShowcaseMode && currentRoute == ROUTE_HOME)
 
                             Scaffold(
                                 contentWindowInsets = WindowInsets.safeDrawing,
@@ -520,6 +541,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     HeartChatNavBarItem(
                                                         label = tab.label,
                                                         selected = currentRoute == tab.route,
+                                                        unreadCount = unreadChatCount,
                                                         onClick = { navigateToTab(tab.route) },
                                                         modifier = Modifier
                                                             .weight(1f)
@@ -539,18 +561,24 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                     }
                                 }
                             ) { innerPadding ->
-                                val contentModifier = if (currentRoute == ROUTE_HOME) {
-                                    Modifier
-                                        .fillMaxSize()
-                                        .padding(
-                                            start = innerPadding.calculateStartPadding(layoutDirection),
-                                            end = innerPadding.calculateEndPadding(layoutDirection),
-                                            bottom = innerPadding.calculateBottomPadding()
-                                        )
-                                } else {
-                                    Modifier
-                                        .fillMaxSize()
-                                        .padding(innerPadding)
+                                val contentModifier = when {
+                                    currentRoute == ROUTE_HOME && isHomeShowcaseMode -> {
+                                        Modifier.fillMaxSize()
+                                    }
+                                    currentRoute == ROUTE_HOME -> {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(
+                                                start = innerPadding.calculateStartPadding(layoutDirection),
+                                                end = innerPadding.calculateEndPadding(layoutDirection),
+                                                bottom = innerPadding.calculateBottomPadding()
+                                            )
+                                    }
+                                    else -> {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(innerPadding)
+                                    }
                                 }
                                 Row(
                                     modifier = contentModifier
@@ -562,6 +590,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     HeartChatNavBarItem(
                                                         label = tab.label,
                                                         selected = currentRoute == tab.route,
+                                                        unreadCount = unreadChatCount,
                                                         onClick = { navigateToTab(tab.route) },
                                                         modifier = Modifier
                                                             .padding(vertical = 6.dp)
@@ -598,6 +627,8 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 calendarItems = calendarItems,
                                                 notifications = notifications,
                                                 unreadLettersCount = unreadLetters,
+                                                isShowcaseMode = isHomeShowcaseMode,
+                                                onSetShowcaseMode = { isHomeShowcaseMode = it },
                                                 onSendHeartPulse = {
                                                     vm.sendHeartPulse()
                                                     activeHeartBurstId = System.currentTimeMillis()
@@ -606,24 +637,27 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     navController.navigate(ROUTE_LOVE_LETTERS)
                                                 },
                                                 onStartVoiceCall = triggerVoiceCall,
+                                                onStartVideoCall = triggerVideoCall,
                                                 onOpenCalendarTab = { navigateToTab(ROUTE_CALENDAR) },
-                                                onSetCoverUri = vm::setHomeCoverUri,
-                                                onSetCoverEditedPath = vm::setHomeCoverFile,
+                                                onAddCoverPhotos = vm::addHomeCoverUris,
+                                                onSaveEditedCover = vm::saveEditedHomeCover,
+                                                onRemoveCoverPhoto = vm::removeHomeCover,
+                                                onSetCoverMode = vm::setHomeCoverMode,
                                                 onSelectPreset = vm::setHomePreset,
                                                 onResetCover = vm::resetHomeCover,
                                                 onSaveProfile = vm::updateProfileAndSync,
-                                                onUpdateLocationGps = { lat, lon ->
-                                                    vm.updateLocationByGps(
-                                                        lat = lat,
-                                                        lon = lon,
-                                                        isArabic = isArabic,
-                                                        doneMsg = if (isArabic) "تم تحديث موقعك بنجاح ✓" else "Location updated ✓"
-                                                    )
-                                                },
-                                                onUpdateLocationManual = vm::updateLocationManual,
-                                                onLocationMessage = vm::showBanner,
                                                 onClearNotifications = vm::clearNotifications,
                                                 onMarkNotificationsRead = vm::markNotificationsRead,
+                                                onOpenNotification = { notif ->
+                                                    when (notif.kind.lowercase(Locale.US)) {
+                                                        "chat" -> navigateToTab(ROUTE_CHAT)
+                                                        "letter" -> navController.navigate(ROUTE_LOVE_LETTERS)
+                                                        "memory", "note" -> navigateToTab(ROUTE_MEMORIES)
+                                                        "calendar" -> navigateToTab(ROUTE_CALENDAR)
+                                                        "profile", "system" -> navigateToTab(ROUTE_PROFILE)
+                                                        else -> navigateToTab(ROUTE_CHAT)
+                                                    }
+                                                },
                                                 onDisconnectPartner = {
                                                     vm.p2p.unpairKeepLocalData()
                                                     showInitialPairingFlow = true
@@ -964,6 +998,7 @@ private fun exportItemToSystemCalendar(context: android.content.Context, item: C
 private fun HeartChatNavBarItem(
     label: String,
     selected: Boolean,
+    unreadCount: Int = 0,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -989,51 +1024,78 @@ private fun HeartChatNavBarItem(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(width = 60.dp, height = 52.dp)
+                .size(width = 66.dp, height = 54.dp)
                 .scale(heartScale)
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val heartPath = Path().apply {
-                    moveTo(0.50f * w, 0.26f * h)
-                    cubicTo(0.36f * w, 0.04f * h, 0.02f * w, 0.14f * h, 0.05f * w, 0.44f * h)
-                    cubicTo(0.08f * w, 0.68f * h, 0.34f * w, 0.84f * h, 0.50f * w, 0.95f * h)
-                    cubicTo(0.66f * w, 0.84f * h, 0.92f * w, 0.68f * h, 0.95f * w, 0.44f * h)
-                    cubicTo(0.98f * w, 0.14f * h, 0.64f * w, 0.04f * h, 0.50f * w, 0.26f * h)
-                    close()
-                }
-                if (selected) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(width = 60.dp, height = 52.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val heartPath = Path().apply {
+                        moveTo(0.50f * w, 0.26f * h)
+                        cubicTo(0.36f * w, 0.04f * h, 0.02f * w, 0.14f * h, 0.05f * w, 0.44f * h)
+                        cubicTo(0.08f * w, 0.68f * h, 0.34f * w, 0.84f * h, 0.50f * w, 0.95f * h)
+                        cubicTo(0.66f * w, 0.84f * h, 0.92f * w, 0.68f * h, 0.95f * w, 0.44f * h)
+                        cubicTo(0.98f * w, 0.14f * h, 0.64f * w, 0.04f * h, 0.50f * w, 0.26f * h)
+                        close()
+                    }
+                    if (selected) {
+                        drawPath(
+                            path = heartPath,
+                            color = HeartGlow.copy(alpha = 0.32f),
+                            style = Stroke(width = 5.dp.toPx())
+                        )
+                    }
                     drawPath(
                         path = heartPath,
-                        color = HeartGlow.copy(alpha = 0.32f),
-                        style = Stroke(width = 5.dp.toPx())
+                        brush = Brush.verticalGradient(
+                            colors = if (selected) {
+                                listOf(HeartGlow, primaryColor)
+                            } else {
+                                listOf(HeartGlow.copy(alpha = 0.88f), primaryColor.copy(alpha = 0.92f))
+                            }
+                        )
+                    )
+                    drawPath(
+                        path = heartPath,
+                        color = if (selected) containerGlowColor else Color.White.copy(alpha = 0.45f),
+                        style = Stroke(width = if (selected) 1.8.dp.toPx() else 1.2.dp.toPx())
                     )
                 }
-                drawPath(
-                    path = heartPath,
-                    brush = Brush.verticalGradient(
-                        colors = if (selected) {
-                            listOf(HeartGlow, primaryColor)
-                        } else {
-                            listOf(HeartGlow.copy(alpha = 0.88f), primaryColor.copy(alpha = 0.92f))
-                        }
-                    )
-                )
-                drawPath(
-                    path = heartPath,
-                    color = if (selected) containerGlowColor else Color.White.copy(alpha = 0.45f),
-                    style = Stroke(width = if (selected) 1.8.dp.toPx() else 1.2.dp.toPx())
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .offset(y = 0.dp)
+                        .size(22.dp)
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Chat,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier
-                    .offset(y = 0.dp)
-                    .size(22.dp)
-            )
+            if (unreadCount > 0) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(21.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444))
+                        .border(1.5.dp, Color.White, CircleShape)
+                        .testTag("chat_unread_badge")
+                ) {
+                    Text(
+                        text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (unreadCount > 99) 8.sp else 10.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(1.dp))
         Text(

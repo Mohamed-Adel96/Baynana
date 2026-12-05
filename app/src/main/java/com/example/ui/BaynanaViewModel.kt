@@ -33,18 +33,21 @@ import com.example.data.db.MemoryPhotoEntity
 import com.example.data.db.SharedNoteEntity
 import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.AppSettings
+import com.example.data.prefs.HomeCoverEntry
 import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.SocialLinkItem
 import com.example.ui.theme.ThemeMode
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -98,6 +101,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         db.notificationDao().observeNotifications()
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val unreadChatCount: StateFlow<Int> =
+        db.chatDao().observeUnreadPartnerCount()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
     val p2pState: StateFlow<P2pUiState> = p2p.state
     val remoteVideoFrame: StateFlow<ByteArray?> = p2p.remoteVideoFrame
     val wifiPeers: StateFlow<List<DiscoveredWifiPeer>> = p2p.wifiTransport.discoveredPeers
@@ -123,8 +130,23 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 _isLocked.value = true
             }
             lockCheckedOnce = true
-            if (s.onboardingCompleted) {
-                refreshWeatherForSavedLocation(s)
+            while (isActive) {
+                val cur = prefsStore.settingsFlow.first()
+                if (cur.onboardingCompleted) {
+                    val prevTemp = cur.myWeatherTempC
+                    val prevCond = cur.myWeatherCondition
+                    val prevEmoji = cur.myWeather
+                    val snap = EgyptWeatherService.fetchLiveWeather(cur.myGovernorate, cur.myCity)
+                    if (snap != null) {
+                        prefsStore.updateLiveWeather(snap.emoji, snap.tempCelsius, snap.conditionAr)
+                        val latest = prefsStore.settingsFlow.first()
+                        val changed = prevTemp != snap.tempCelsius || prevCond != snap.conditionAr || prevEmoji != snap.emoji
+                        if (changed && (latest.isPaired || p2pState.value.isVerifiedSession)) {
+                            pushProfilePacket(latest)
+                        }
+                    }
+                }
+                delay(60_000L)
             }
         }
         p2p.startLocalServices()
@@ -186,46 +208,13 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshWeather() {
         viewModelScope.launch(Dispatchers.IO) {
-            refreshWeatherForSavedLocation(prefsStore.settingsFlow.first())
+            val cur = prefsStore.settingsFlow.first()
+            refreshWeatherForLocation(cur.myGovernorate, cur.myCity)
         }
     }
 
-    fun updateLocationByGps(lat: Double, lon: Double, isArabic: Boolean, doneMsg: String? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val label = EgyptWeatherService.reverseGeocodeLabel(appContext, lat, lon, isArabic)
-            prefsStore.updateMyLocationGps(lat, lon, label)
-            val snap = EgyptWeatherService.fetchLiveWeatherByCoords(lat, lon)
-            if (snap != null) {
-                prefsStore.updateLiveWeather(snap.emoji, snap.tempCelsius, if (isArabic) snap.conditionAr else snap.conditionEn)
-            }
-            val latest = prefsStore.settingsFlow.first()
-            if (latest.isPaired || p2pState.value.isVerifiedSession) {
-                pushProfilePacket(latest)
-            }
-            if (!doneMsg.isNullOrBlank()) {
-                _statusBanner.value = "$doneMsg ($label)"
-            }
-        }
-    }
-
-    fun updateLocationManual(governorate: String, city: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsStore.updateMyLocationManual(governorate, city)
-            refreshWeatherForLocation(governorate, city)
-        }
-    }
-
-    private suspend fun refreshWeatherForSavedLocation(s: AppSettings) {
-        val snap = if (s.myLat != null && s.myLon != null) {
-            EgyptWeatherService.fetchLiveWeatherByCoords(s.myLat, s.myLon)
-        } else {
-            EgyptWeatherService.fetchLiveWeather(s.myGovernorate, s.myCity)
-        } ?: return
-        prefsStore.updateLiveWeather(snap.emoji, snap.tempCelsius, snap.conditionAr)
-        val latest = prefsStore.settingsFlow.first()
-        if (latest.isPaired || p2pState.value.isVerifiedSession) {
-            pushProfilePacket(latest)
-        }
+    fun onChatScreenVisibleChanged(active: Boolean) {
+        p2p.setChatScreenActive(active)
     }
 
     private suspend fun refreshWeatherForLocation(governorate: String, city: String) {
@@ -276,30 +265,87 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsStore.toggleStickerPack(packId) }
     }
 
-    fun setHomeCoverUri(uri: Uri?) {
+    fun addHomeCoverUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            if (uri == null) return@launch
-            val savedPath = copyUriToInternalFile(uri, "home_cover_${System.currentTimeMillis()}.jpg")
-            if (savedPath != null) {
-                prefsStore.setHomeDecoration(savedPath, 0)
-                val b64 = p2p.encodeImageForSync(savedPath, maxDim = 1280, quality = 82)
-                p2p.sendEncryptedAction(
-                    P2pSessionManager.ACTION_HOME_COVER,
-                    "home_cover",
-                    homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = b64, preset = 0, isReset = false))
-                )
+            uris.forEach { uri ->
+                val coverId = UUID.randomUUID().toString()
+                val savedPath = copyUriToInternalFile(uri, "home_cover_${coverId}.jpg")
+                if (savedPath != null) {
+                    prefsStore.addHomeCoverEntry(HomeCoverEntry(id = coverId, path = savedPath))
+                    val b64 = p2p.encodeImageForSync(savedPath, maxDim = 1280, quality = 82)
+                    p2p.sendEncryptedAction(
+                        P2pSessionManager.ACTION_HOME_COVER,
+                        "cover_$coverId",
+                        homeCoverPayloadAdapter.toJson(
+                            HomeCoverSyncPayload(
+                                actionType = "ADD",
+                                coverId = coverId,
+                                coverBase64 = b64,
+                                preset = 0,
+                                isReset = false
+                            )
+                        )
+                    )
+                }
             }
         }
     }
 
-    fun setHomeCoverFile(path: String) {
+    fun saveEditedHomeCover(coverId: String?, editedPath: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            prefsStore.setHomeDecoration(path, 0)
-            val b64 = p2p.encodeImageForSync(path, maxDim = 1280, quality = 82)
+            val targetId = coverId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val action = if (coverId != null) "UPDATE" else "ADD"
+            if (coverId != null) {
+                prefsStore.updateHomeCoverEntry(targetId, editedPath)
+            } else {
+                prefsStore.addHomeCoverEntry(HomeCoverEntry(id = targetId, path = editedPath))
+            }
+            val b64 = p2p.encodeImageForSync(editedPath, maxDim = 1280, quality = 82)
             p2p.sendEncryptedAction(
                 P2pSessionManager.ACTION_HOME_COVER,
-                "home_cover",
-                homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = b64, preset = 0, isReset = false))
+                "cover_$targetId",
+                homeCoverPayloadAdapter.toJson(
+                    HomeCoverSyncPayload(
+                        actionType = action,
+                        coverId = targetId,
+                        coverBase64 = b64,
+                        preset = 0,
+                        isReset = false
+                    )
+                )
+            )
+        }
+    }
+
+    fun removeHomeCover(coverId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsStore.removeHomeCoverEntry(coverId)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_HOME_COVER,
+                "cover_del_$coverId",
+                homeCoverPayloadAdapter.toJson(
+                    HomeCoverSyncPayload(
+                        actionType = "DELETE",
+                        coverId = coverId
+                    )
+                )
+            )
+        }
+    }
+
+    fun setHomeCoverMode(mode: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsStore.setHomeCoverMode(mode)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_HOME_COVER,
+                "home_cover_mode",
+                homeCoverPayloadAdapter.toJson(
+                    HomeCoverSyncPayload(
+                        actionType = "MODE",
+                        displayMode = mode
+                    )
+                )
             )
         }
     }
@@ -310,7 +356,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             p2p.sendEncryptedAction(
                 P2pSessionManager.ACTION_HOME_COVER,
                 "home_cover",
-                homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = null, preset = preset, isReset = false))
+                homeCoverPayloadAdapter.toJson(
+                    HomeCoverSyncPayload(
+                        actionType = "PRESET",
+                        coverBase64 = null,
+                        preset = preset,
+                        isReset = false
+                    )
+                )
             )
         }
     }
@@ -321,7 +374,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             p2p.sendEncryptedAction(
                 P2pSessionManager.ACTION_HOME_COVER,
                 "home_cover",
-                homeCoverPayloadAdapter.toJson(HomeCoverSyncPayload(coverBase64 = null, preset = 0, isReset = true))
+                homeCoverPayloadAdapter.toJson(
+                    HomeCoverSyncPayload(
+                        actionType = "RESET",
+                        coverBase64 = null,
+                        preset = 0,
+                        isReset = true
+                    )
+                )
             )
         }
     }

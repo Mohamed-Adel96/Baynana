@@ -139,6 +139,30 @@ class WifiP2pTransport(
         return candidates.maxByOrNull { it.first }?.second
     }
 
+    fun getZeroTierIpv4Address(): String? {
+        val candidates = mutableListOf<Pair<Int, String>>()
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (interfaces.hasMoreElements()) {
+                val nif = interfaces.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                val ifName = nif.name.orEmpty().lowercase()
+                val isTunnel = ifName.startsWith("zt") || ifName.startsWith("tun") || ifName.startsWith("tap")
+                if (!isTunnel) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val score = if (ifName.startsWith("zt")) 100 else 60
+                        candidates.add(score to ip)
+                    }
+                }
+            }
+        }
+        return candidates.maxByOrNull { it.first }?.second
+    }
+
     private fun acquireMulticastLock() {
         runCatching {
             if (multicastLock == null) {
@@ -291,10 +315,15 @@ class WifiP2pTransport(
         activeSocket?.let { it.isConnected && !it.isClosed } == true
 
     fun connectToPeer(host: String, port: Int, silent: Boolean = false) {
-        val cleanHost = host.trim()
+        connectToPeerWithFallback(listOf(host), port, silent)
+    }
+
+    fun connectToPeerWithFallback(hosts: List<String>, port: Int, silent: Boolean = false) {
+        val uniqueHosts = hosts.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (uniqueHosts.isEmpty() || port !in 1..65535) return
         val existing = activeSocket
         if (existing != null && existing.isConnected && !existing.isClosed &&
-            existing.inetAddress?.hostAddress == cleanHost && existing.port == port
+            existing.inetAddress?.hostAddress in uniqueHosts && existing.port == port
         ) {
             return
         }
@@ -302,15 +331,26 @@ class WifiP2pTransport(
         scope.launch(Dispatchers.IO) {
             isConnectingOutbound = true
             try {
-                runCatching {
-                    val socket = Socket()
-                    socket.tcpNoDelay = true
-                    socket.keepAlive = true
-                    socket.connect(InetSocketAddress(cleanHost, port), 6000)
-                    attachSocket(socket)
-                }.onFailure { err ->
+                var lastErr: Throwable? = null
+                var connected = false
+                for (cleanHost in uniqueHosts) {
+                    val attempt = runCatching {
+                        val socket = Socket()
+                        socket.tcpNoDelay = true
+                        socket.keepAlive = true
+                        socket.connect(InetSocketAddress(cleanHost, port), 10_000)
+                        attachSocket(socket)
+                    }
+                    if (attempt.isSuccess) {
+                        connected = true
+                        break
+                    } else {
+                        lastErr = attempt.exceptionOrNull()
+                    }
+                }
+                if (!connected) {
                     if (!silent) {
-                        onConnectionError(err.localizedMessage ?: "Wi-Fi connection failed")
+                        onConnectionError(lastErr?.localizedMessage ?: "Connection failed")
                     }
                     if (activeSocket == null) {
                         onConnectionStateChanged(false, null)

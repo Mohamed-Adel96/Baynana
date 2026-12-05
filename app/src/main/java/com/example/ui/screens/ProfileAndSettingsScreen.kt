@@ -297,10 +297,11 @@ fun ProfileAndSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Box(modifier = Modifier.size(24.dp)) {
+                                    Box(modifier = Modifier.size(30.dp)) {
                                         Box(
                                             modifier = Modifier
-                                                .fillMaxSize()
+                                                .size(24.dp)
+                                                .align(Alignment.Center)
                                                 .clip(CircleShape)
                                                 .background(MaterialTheme.colorScheme.primaryContainer)
                                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
@@ -327,7 +328,7 @@ fun ProfileAndSettingsScreen(
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .size(9.dp)
+                                                .size(10.dp)
                                                 .align(Alignment.BottomEnd)
                                                 .clip(CircleShape)
                                                 .background(if (p2pState.isConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF))

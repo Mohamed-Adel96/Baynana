@@ -9,6 +9,7 @@ data class PairingQrPayload(
     val displayName: String,
     val publicKeyBase64: String,
     val host: String? = null,
+    val zeroTierHost: String? = null,
     val port: Int = 0,
     val bluetoothAddress: String? = null
 )
@@ -148,8 +149,11 @@ data class ProfileSyncPayload(
 
 @JsonClass(generateAdapter = true)
 data class HomeCoverSyncPayload(
+    val actionType: String = "", // "ADD", "UPDATE", "DELETE", "MODE", "RESET", "PRESET"
+    val coverId: String = "",
     val coverBase64: String? = null,
     val preset: Int = 0,
+    val displayMode: String? = null, // "AUTO_25S" or "SWIPE"
     val isReset: Boolean = false
 )
 

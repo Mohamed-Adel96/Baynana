@@ -249,10 +249,11 @@ fun ChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.size(40.dp)) {
+                Box(modifier = Modifier.size(46.dp)) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .size(40.dp)
+                            .align(Alignment.Center)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primaryContainer)
                             .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), CircleShape),
@@ -275,7 +276,7 @@ fun ChatScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .size(12.dp)
+                            .size(13.dp)
                             .align(Alignment.BottomEnd)
                             .clip(CircleShape)
                             .background(if (p2pState.isConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF))
@@ -1283,26 +1284,66 @@ private fun ChatBubbleRow(
             }
 
             AnimatedVisibility(visible = showDate) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                Text(
+                    timeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        timeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (isMe) {
-                        Spacer(Modifier.width(4.dp))
-                        val isRead = msg.status == "READ"
-                        Icon(
-                            imageVector = if (isRead) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = msg.status,
-                            tint = if (isRead) HeartGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
+                )
+            }
+            if (isMe && !msg.recalled) {
+                MessageStatusHearts(status = msg.status)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageStatusHearts(status: String) {
+    val grayTint = Color(0xFF9CA3AF)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .testTag("message_status_hearts")
+    ) {
+        when (status) {
+            "READ" -> {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "READ",
+                    tint = HeartGlow,
+                    modifier = Modifier.size(13.dp)
+                )
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = null,
+                    tint = HeartGlow,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            "DELIVERED" -> {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "DELIVERED",
+                    tint = grayTint,
+                    modifier = Modifier.size(13.dp)
+                )
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = null,
+                    tint = grayTint,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "SENT",
+                    tint = grayTint,
+                    modifier = Modifier.size(13.dp)
+                )
             }
         }
     }

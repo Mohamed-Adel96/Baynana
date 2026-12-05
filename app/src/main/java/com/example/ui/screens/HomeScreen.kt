@@ -1,32 +1,28 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.os.CancellationSignal
-import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,81 +38,87 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MailOutline
-import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.core.p2p.P2pUiState
-import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.AppSettings
+import com.example.data.prefs.HomeCoverEntry
 import com.example.data.prefs.SocialLinkItem
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
-import com.example.ui.stickers.AnimatedRomanticStickerView
-import com.example.ui.stickers.RomanticStickerCatalog
 import com.example.ui.theme.HeartGlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun HomeScreen(
@@ -126,12 +129,17 @@ fun HomeScreen(
     calendarItems: List<CalendarItemEntity>,
     notifications: List<ActivityNotificationEntity>,
     unreadLettersCount: Int,
+    isShowcaseMode: Boolean = false,
+    onSetShowcaseMode: (Boolean) -> Unit = {},
     onSendHeartPulse: () -> Unit,
     onOpenLoveLetters: () -> Unit,
     onStartVoiceCall: () -> Unit,
+    onStartVideoCall: () -> Unit = {},
     onOpenCalendarTab: () -> Unit = {},
-    onSetCoverUri: (Uri?) -> Unit,
-    onSetCoverEditedPath: (String) -> Unit = {},
+    onAddCoverPhotos: (List<Uri>) -> Unit = {},
+    onSaveEditedCover: (coverId: String?, editedPath: String) -> Unit = { _, _ -> },
+    onRemoveCoverPhoto: (String) -> Unit = {},
+    onSetCoverMode: (String) -> Unit = {},
     onSelectPreset: (Int) -> Unit,
     onResetCover: () -> Unit,
     onSaveProfile: (
@@ -147,27 +155,23 @@ fun HomeScreen(
         socialLinks: List<SocialLinkItem>,
         avatarUri: Uri?
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
-    onUpdateLocationGps: (Double, Double) -> Unit = { _, _ -> },
-    onUpdateLocationManual: (String, String) -> Unit = { _, _ -> },
-    onLocationMessage: (String) -> Unit = {},
     onClearNotifications: () -> Unit,
     onMarkNotificationsRead: () -> Unit,
+    onOpenNotification: (ActivityNotificationEntity) -> Unit = {},
     onDisconnectPartner: () -> Unit = {}
 ) {
-    val context = LocalContext.current
     var showDecorateDialog by remember { mutableStateOf(false) }
-    var pendingCoverEditUri by remember { mutableStateOf<Uri?>(null) }
-    var showLocationDialog by remember { mutableStateOf(false) }
+    var editingCoverEntry by remember { mutableStateOf<HomeCoverEntry?>(null) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showNotifDialog by remember { mutableStateOf(false) }
     var showMyMiniProfile by remember { mutableStateOf(false) }
     var showPartnerMiniProfile by remember { mutableStateOf(false) }
     var zoomImageModel by remember { mutableStateOf<Any?>(null) }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) pendingCoverEditUri = uri
+    val multiCoverPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) onAddCoverPhotos(uris)
     }
 
     val mainSpecial = remember(calendarItems) {
@@ -230,292 +234,378 @@ fun HomeScreen(
         listOf(Color(0xFF281D21), Color(0xFF53333D), Color(0xFF8B515F))
     )
     val chosenGradient = presetPalettes[settings.homeCoverPreset.coerceIn(0, presetPalettes.lastIndex)]
-    val coverFile = settings.homeCoverUri?.let { File(it) }?.takeIf { it.exists() }
+    val validCovers = remember(settings.homeCoverGallery, settings.homeCoverUri) {
+        val list = settings.homeCoverGallery.filter { File(it.path).exists() }
+        if (list.isNotEmpty()) {
+            list
+        } else {
+            settings.homeCoverUri?.takeIf { File(it).exists() }?.let {
+                listOf(HomeCoverEntry(id = "legacy_cover", path = it))
+            } ?: emptyList()
+        }
+    }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { validCovers.size.coerceAtLeast(1) })
+
+    LaunchedEffect(validCovers.size, settings.homeCoverMode) {
+        if (validCovers.size > 1 && settings.homeCoverMode == "AUTO_25S") {
+            while (isActive) {
+                delay(25_000L)
+                val count = validCovers.size
+                if (count > 1) {
+                    val nextPage = (pagerState.currentPage + 1) % count
+                    pagerState.animateScrollToPage(nextPage)
+                }
+            }
+        }
+    }
+
     val unreadNotifCount = remember(notifications) { notifications.count { !it.isRead } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Full-Bleed Romantic Cover Background
-        if (coverFile != null) {
-            AsyncImage(
-                model = coverFile,
-                contentDescription = strings.homeGreetingDefault,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(chosenGradient))
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.22f),
-                        radius = size.width * 0.42f,
-                        center = Offset(size.width * 0.22f, size.height * 0.42f)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.16f),
-                        radius = size.width * 0.50f,
-                        center = Offset(size.width * 0.78f, size.height * 0.62f)
-                    )
-                    drawCircle(
-                        color = Color(0xFFFFE5EB).copy(alpha = 0.20f),
-                        radius = size.width * 0.30f,
-                        center = Offset(size.width * 0.50f, size.height * 0.48f)
-                    )
-                }
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally
+        // 1. Full-Bleed Romantic Cover Background (tap background to showcase full photo with rising hearts)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() }
                 ) {
-                    Text("💞", fontSize = 68.sp, modifier = Modifier.scale(pulseScale))
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = strings.homeGreetingDefault,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
+                    if (!isShowcaseMode) onSetShowcaseMode(true)
+                }
+        ) {
+            if (validCovers.isNotEmpty()) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = validCovers.size > 1 && (settings.homeCoverMode == "SWIPE" || isShowcaseMode),
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val entry = validCovers.getOrNull(page)
+                    if (entry != null) {
+                        AsyncImage(
+                            model = File(entry.path),
+                            contentDescription = strings.homeGreetingDefault,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(chosenGradient))
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.22f),
+                            radius = size.width * 0.42f,
+                            center = Offset(size.width * 0.22f, size.height * 0.42f)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.16f),
+                            radius = size.width * 0.50f,
+                            center = Offset(size.width * 0.78f, size.height * 0.62f)
+                        )
+                        drawCircle(
+                            color = Color(0xFFFFE5EB).copy(alpha = 0.20f),
+                            radius = size.width * 0.30f,
+                            center = Offset(size.width * 0.50f, size.height * 0.48f)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("💞", fontSize = 68.sp, modifier = Modifier.scale(pulseScale))
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = strings.homeGreetingDefault,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                    }
                 }
             }
         }
 
-        // Top soft frosted header scrim
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(180.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.52f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        // Bottom gentle scrim
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(145.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.28f)
-                        )
-                    )
-                )
-        )
-
-        // 2. Main Top Header (Avatars + Weather + Centered Counter & Couple Names)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+        AnimatedVisibility(
+            visible = !isShowcaseMode,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(220))
         ) {
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                // Start: My Circular Avatar + Live Weather (tap to open Mini Profile popup)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { showMyMiniProfile = true }
-                        .padding(4.dp)
-                        .testTag("home_mood_weather_card")
-                ) {
-                    CoupleCircleAvatar(
-                        name = myDisplay,
-                        avatarPath = settings.myAvatarPath,
-                        isOnline = true,
-                        showOnlineDot = false
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(weatherToEmoji(settings.myWeather), fontSize = 18.sp)
-                        if (tempText != null) {
-                            Text(
-                                text = tempText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        } else {
-                            Text(moodToEmoji(settings.myMood), fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                // Center: Event Name, Bold Day Counter, Name ♥ Partner
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onOpenCalendarTab() }
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = mainSpecial?.title ?: strings.homeGreetingDefault,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = counterText,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { onSendHeartPulse() }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = myDisplay,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            Icons.Default.Favorite,
-                            contentDescription = strings.sendHeartPulse,
-                            tint = HeartGlow,
-                            modifier = Modifier
-                                .size(14.dp)
-                                .scale(pulseScale)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = partnerDisplay,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // End: Partner Weather + Circular Avatar (tap to open Partner Mini Profile popup)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { showPartnerMiniProfile = true }
-                        .padding(4.dp)
-                        .testTag("home_partner_avatar")
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(weatherToEmoji(settings.partnerWeather), fontSize = 18.sp)
-                        if (partnerTempText != null) {
-                            Text(
-                                text = partnerTempText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        } else {
-                            Text(moodToEmoji(settings.partnerMood), fontSize = 12.sp)
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    CoupleCircleAvatar(
-                        name = partnerDisplay,
-                        avatarPath = settings.partnerAvatarPath,
-                        isOnline = p2pState.isConnected,
-                        showOnlineDot = true
-                    )
-                }
-            }
-
-            // 3. Bottom Overlay: Circular Floating "بحبك موت" Sticker + Circular Dock
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Top soft frosted header scrim
                 Box(
                     modifier = Modifier
-                        .offset(y = floatOffset.dp)
-                        .clip(CircleShape)
-                        .clickable { onSendHeartPulse() }
-                        .testTag("home_send_heart_button")
-                ) {
-                    AnimatedRomanticStickerView(
-                        sticker = RomanticStickerCatalog.allStickers.first(),
-                        size = 76.dp,
-                        isArabic = isArabic
-                    )
-                }
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.52f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Bottom gentle scrim
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(145.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.28f)
+                                )
+                            )
+                        )
+                )
+
+                // 2. Main Top Header (Avatars + Weather + Centered Counter & Couple Names)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
-                    FrostedHomeActionCircle(
-                        icon = Icons.Default.Image,
-                        contentDescription = strings.customizeHomeBtn,
-                        badgeCount = 0,
-                        onClick = { showDecorateDialog = true },
-                        modifier = Modifier.testTag("home_decorate_button")
-                    )
-                    FrostedHomeActionCircle(
-                        icon = Icons.Default.MailOutline,
-                        contentDescription = strings.loveLettersBtn,
-                        badgeCount = unreadLettersCount,
-                        onClick = onOpenLoveLetters,
-                        modifier = Modifier.testTag("home_love_letters_button")
-                    )
-                    FrostedHomeActionCircle(
-                        icon = Icons.Default.Call,
-                        contentDescription = strings.freeVoiceCallBtn,
-                        badgeCount = 0,
-                        onClick = onStartVoiceCall,
-                        modifier = Modifier.testTag("home_voice_call_button")
-                    )
-                    FrostedHomeActionCircle(
-                        icon = Icons.Default.Notifications,
-                        contentDescription = strings.notificationsBtn,
-                        badgeCount = unreadNotifCount,
-                        onClick = {
-                            onMarkNotificationsRead()
-                            showNotifDialog = true
-                        },
-                        modifier = Modifier.testTag("home_notifications_button")
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        // Start: My Circular Avatar + Live Weather
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { showMyMiniProfile = true }
+                                .padding(4.dp)
+                                .testTag("home_mood_weather_card")
+                        ) {
+                            CoupleCircleAvatar(
+                                name = myDisplay,
+                                avatarPath = settings.myAvatarPath,
+                                isOnline = true,
+                                showOnlineDot = false
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(weatherToEmoji(settings.myWeather), fontSize = 18.sp)
+                                if (tempText != null) {
+                                    Text(
+                                        text = tempText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                } else {
+                                    Text(moodToEmoji(settings.myMood), fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        // Center: Event Name, Bold Day Counter, Name ♥ Partner
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onOpenCalendarTab() }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = mainSpecial?.title ?: strings.homeGreetingDefault,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = counterText,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 20.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onSendHeartPulse() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = myDisplay,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Default.Favorite,
+                                    contentDescription = strings.sendHeartPulse,
+                                    tint = HeartGlow,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .scale(pulseScale)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = partnerDisplay,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // End: Partner Weather + Circular Avatar
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { showPartnerMiniProfile = true }
+                                .padding(4.dp)
+                                .testTag("home_partner_avatar")
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(weatherToEmoji(settings.partnerWeather), fontSize = 18.sp)
+                                if (partnerTempText != null) {
+                                    Text(
+                                        text = partnerTempText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                } else {
+                                    Text(moodToEmoji(settings.partnerMood), fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            CoupleCircleAvatar(
+                                name = partnerDisplay,
+                                avatarPath = settings.partnerAvatarPath,
+                                isOnline = p2pState.isConnected,
+                                showOnlineDot = true
+                            )
+                        }
+                    }
+
+                    // 3. Bottom Overlay: Transparent Heart-Shaped "بحبك موت" Button + 5-Icon Dock
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FloatingHeartLoveButton(
+                            text = strings.loveYouLotsBtn,
+                            isArabic = isArabic,
+                            pulseScale = pulseScale,
+                            floatOffset = floatOffset,
+                            onClick = onSendHeartPulse,
+                            modifier = Modifier.testTag("home_send_heart_button")
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FrostedHomeActionCircle(
+                                icon = Icons.Default.Image,
+                                contentDescription = strings.customizeHomeBtn,
+                                badgeCount = 0,
+                                onClick = { showDecorateDialog = true },
+                                modifier = Modifier.testTag("home_decorate_button")
+                            )
+                            FrostedHomeActionCircle(
+                                icon = Icons.Default.MailOutline,
+                                contentDescription = strings.loveLettersBtn,
+                                badgeCount = unreadLettersCount,
+                                onClick = onOpenLoveLetters,
+                                modifier = Modifier.testTag("home_love_letters_button")
+                            )
+                            FrostedHomeActionCircle(
+                                icon = Icons.Default.Call,
+                                contentDescription = strings.freeVoiceCallBtn,
+                                badgeCount = 0,
+                                onClick = onStartVoiceCall,
+                                modifier = Modifier.testTag("home_voice_call_button")
+                            )
+                            FrostedHomeActionCircle(
+                                icon = Icons.Default.Videocam,
+                                contentDescription = strings.videoCallBtn,
+                                badgeCount = 0,
+                                onClick = onStartVideoCall,
+                                modifier = Modifier.testTag("home_video_call_button")
+                            )
+                            FrostedHomeActionCircle(
+                                icon = Icons.Default.Notifications,
+                                contentDescription = strings.notificationsBtn,
+                                badgeCount = unreadNotifCount,
+                                onClick = {
+                                    onMarkNotificationsRead()
+                                    showNotifDialog = true
+                                },
+                                modifier = Modifier.testTag("home_notifications_button")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fullscreen Showcase Mode: Animated hearts over full cover image + Exit button only
+        AnimatedVisibility(
+            visible = isShowcaseMode,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(240))
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ShowcaseHeartsOverlay()
+                Button(
+                    onClick = { onSetShowcaseMode(false) },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Black.copy(alpha = 0.58f),
+                        contentColor = Color.White
+                    ),
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 28.dp)
+                        .testTag("home_showcase_exit_button")
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = strings.exitShowcaseBtn,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )
                 }
             }
         }
     }
 
-    // Mini Profile Popup Card for ME (with Set Your Location + Edit Profile opening shared EditProfileDialog)
+    // Mini Profile Popup Card for ME
     if (showMyMiniProfile) {
         val sdf = remember {
             SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
@@ -541,10 +631,6 @@ fun HomeScreen(
                     val f = File(path)
                     if (f.exists()) zoomImageModel = f
                 }
-            },
-            onSetLocation = {
-                showMyMiniProfile = false
-                showLocationDialog = true
             },
             onPrimaryAction = {
                 showMyMiniProfile = false
@@ -583,7 +669,6 @@ fun HomeScreen(
                     if (f.exists()) zoomImageModel = f
                 }
             },
-            onSetLocation = { showPartnerMiniProfile = false },
             onPrimaryAction = {
                 showPartnerMiniProfile = false
                 onStartVoiceCall()
@@ -605,17 +690,128 @@ fun HomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
-                            showDecorateDialog = false
-                            photoPicker.launch(
+                            multiCoverPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_decorate_add_photos_button")
                     ) {
                         Icon(Icons.Default.Image, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(strings.pickCoverPhoto)
                     }
+
+                    if (validCovers.isNotEmpty()) {
+                        Text(
+                            text = "${strings.coverGalleryTitle} (${validCovers.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = strings.tapPhotoToEditHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(validCovers, key = { it.id }) { entry ->
+                                Box(modifier = Modifier.size(96.dp)) {
+                                    AsyncImage(
+                                        model = File(entry.path),
+                                        contentDescription = strings.coverGalleryTitle,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(
+                                                1.5.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { editingCoverEntry = entry }
+                                    )
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.6f),
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(5.dp)
+                                            .size(26.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = strings.tapPhotoToEditHint,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(5.dp)
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onRemoveCoverPhoto(entry.id) }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = strings.deleteBtn,
+                                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilterChip(
+                                selected = settings.homeCoverMode == "AUTO_25S",
+                                onClick = { onSetCoverMode("AUTO_25S") },
+                                label = {
+                                    Text(
+                                        strings.coverModeAuto25s,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("cover_mode_auto_25s")
+                            )
+                            FilterChip(
+                                selected = settings.homeCoverMode == "SWIPE",
+                                onClick = { onSetCoverMode("SWIPE") },
+                                label = {
+                                    Text(
+                                        strings.coverModeSwipe,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("cover_mode_swipe")
+                            )
+                        }
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         (0..3).forEach { idx ->
                             OutlinedButton(
@@ -629,12 +825,16 @@ fun HomeScreen(
                             }
                         }
                     }
-                    TextButton(
+                    OutlinedButton(
                         onClick = {
                             onResetCover()
                             showDecorateDialog = false
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_reset_cover_button")
                     ) {
                         Icon(Icons.Default.RestartAlt, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -648,38 +848,23 @@ fun HomeScreen(
         )
     }
 
-    // In-app Photo Editor before applying picked cover photo
-    pendingCoverEditUri?.let { uri ->
-        PhotoEditorDialog(
-            imageUri = uri,
-            isArabic = isArabic,
-            saveText = strings.saveBtn,
-            cancelText = strings.cancelBtn,
-            onSavedEditedPath = { editedPath ->
-                onSetCoverEditedPath(editedPath)
-            },
-            onDismiss = {
-                pendingCoverEditUri = null
-            }
-        )
-    }
-
-    if (showLocationDialog) {
-        LocationPickerDialog(
-            settings = settings,
-            strings = strings,
-            isArabic = isArabic,
-            onGpsLocation = { lat, lon ->
-                onUpdateLocationGps(lat, lon)
-                showLocationDialog = false
-            },
-            onManualLocation = { gov, city ->
-                onUpdateLocationManual(gov, city)
-                showLocationDialog = false
-            },
-            onMessage = onLocationMessage,
-            onDismiss = { showLocationDialog = false }
-        )
+    // In-app Photo Editor when tapping any cover photo inside Decorate Home
+    editingCoverEntry?.let { entry ->
+        val file = File(entry.path)
+        if (file.exists()) {
+            PhotoEditorDialog(
+                imageUri = Uri.fromFile(file),
+                isArabic = isArabic,
+                saveText = strings.saveBtn,
+                cancelText = strings.cancelBtn,
+                onSavedEditedPath = { editedPath ->
+                    onSaveEditedCover(entry.id, editedPath)
+                },
+                onDismiss = {
+                    editingCoverEntry = null
+                }
+            )
+        }
     }
 
     if (showEditProfileDialog) {
@@ -702,8 +887,17 @@ fun HomeScreen(
                     Text(if (isArabic) "مفيش إشعارات جديدة حالياً" else "No notifications yet")
                 } else {
                     LazyColumn(modifier = Modifier.height(260.dp)) {
-                        items(notifications) { n ->
-                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                        items(notifications, key = { it.id }) { n ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showNotifDialog = false
+                                        onOpenNotification(n)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
                                 Text(
                                     if (isArabic) n.titleAr else n.titleEn,
                                     style = MaterialTheme.typography.titleMedium
@@ -762,7 +956,6 @@ private fun MiniProfilePopupDialog(
     isArabic: Boolean,
     strings: AppStrings,
     onTapPhotoZoom: () -> Unit,
-    onSetLocation: () -> Unit,
     onPrimaryAction: () -> Unit,
     showDisconnectAction: Boolean = false,
     onDisconnectPartner: () -> Unit = {},
@@ -776,7 +969,6 @@ private fun MiniProfilePopupDialog(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // Blurred-bokeh gradient header matching Between mini profile
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -814,15 +1006,16 @@ private fun MiniProfilePopupDialog(
                     }
                 }
 
-                // Overlapping Avatar (tap to zoom original quality!) + green/gray connection badge for partner
+                // Overlapping Avatar + unclipped green/gray connection badge for partner
                 Box(
                     modifier = Modifier
                         .offset(y = (-42).dp)
-                        .size(86.dp)
+                        .size(94.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .size(86.dp)
+                            .align(Alignment.Center)
                             .shadow(6.dp, CircleShape)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primaryContainer)
@@ -850,6 +1043,7 @@ private fun MiniProfilePopupDialog(
                             modifier = Modifier
                                 .size(18.dp)
                                 .align(Alignment.BottomEnd)
+                                .padding(1.dp)
                                 .clip(CircleShape)
                                 .background(if (isPartnerOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF))
                                 .border(2.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
@@ -899,19 +1093,6 @@ private fun MiniProfilePopupDialog(
                     }
 
                     Spacer(Modifier.height(6.dp))
-                    if (!isPartner) {
-                        OutlinedButton(
-                            onClick = onSetLocation,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("my_profile_set_location_button")
-                        ) {
-                            Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.setYourLocationBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = onPrimaryAction,
@@ -947,268 +1128,124 @@ private fun MiniProfilePopupDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LocationPickerDialog(
-    settings: AppSettings,
-    strings: AppStrings,
+private fun FloatingHeartLoveButton(
+    text: String,
     isArabic: Boolean,
-    onGpsLocation: (Double, Double) -> Unit,
-    onManualLocation: (String, String) -> Unit,
-    onMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    pulseScale: Float,
+    floatOffset: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    var showManualSection by remember { mutableStateOf(false) }
-    var isDetectingGps by remember { mutableStateOf(false) }
-
-    var selectedGov by remember {
-        mutableStateOf(
-            EgyptLocationsCatalog.governorates.firstOrNull {
-                it.nameAr == settings.myGovernorate || it.nameEn == settings.myGovernorate
-            } ?: EgyptLocationsCatalog.governorates.first()
-        )
-    }
-    var selectedCity by remember {
-        mutableStateOf(
-            selectedGov.cities.firstOrNull {
-                it.nameAr == settings.myCity || it.nameEn == settings.myCity
-            } ?: selectedGov.cities.first()
-        )
-    }
-    var govExpanded by remember { mutableStateOf(false) }
-    var cityExpanded by remember { mutableStateOf(false) }
-
-    val startGpsDetection: () -> Unit = {
-        isDetectingGps = true
-        fetchBestCurrentLocation(
-            context = context,
-            onResult = { loc ->
-                isDetectingGps = false
-                if (loc != null) {
-                    onGpsLocation(loc.latitude, loc.longitude)
-                } else {
-                    onMessage(strings.locationGpsUnavailableMsg)
-                    showManualSection = true
-                }
-            }
-        )
-    }
-
-    val locationPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (ok) {
-            startGpsDetection()
+    val displayLabel = remember(text, isArabic) {
+        if (!isArabic && text.equals("Love you lots!", ignoreCase = true)) {
+            "Love you\nlots!"
         } else {
-            onMessage(strings.locationPermissionDeniedMsg)
-            showManualSection = true
+            text
         }
     }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.setYourLocationBtn) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    enabled = !isDetectingGps,
-                    onClick = {
-                        val fineOk = ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.ACCESS_FINE_LOCATION
-                        ) == PackageManager.PERMISSION_GRANTED
-                        val coarseOk = ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.ACCESS_COARSE_LOCATION
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (fineOk || coarseOk) {
-                            startGpsDetection()
-                        } else {
-                            locationPermLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("location_gps_button")
-                ) {
-                    if (isDetectingGps) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.detectingLocationMsg)
-                    } else {
-                        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.gpsLocationOption)
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = { showManualSection = !showManualSection },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("location_manual_toggle_button")
-                ) {
-                    Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.manualLocationOption)
-                }
-
-                if (showManualSection) {
-                    ExposedDropdownMenuBox(
-                        expanded = govExpanded,
-                        onExpandedChange = { govExpanded = !govExpanded },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedTextField(
-                            value = if (isArabic) selectedGov.nameAr else selectedGov.nameEn,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(strings.governorateLabel) },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = govExpanded) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(expanded = govExpanded, onDismissRequest = { govExpanded = false }) {
-                            EgyptLocationsCatalog.governorates.forEach { gov ->
-                                DropdownMenuItem(
-                                    text = { Text(if (isArabic) gov.nameAr else gov.nameEn) },
-                                    onClick = {
-                                        selectedGov = gov
-                                        selectedCity = gov.cities.first()
-                                        govExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    ExposedDropdownMenuBox(
-                        expanded = cityExpanded,
-                        onExpandedChange = { cityExpanded = !cityExpanded },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedTextField(
-                            value = if (isArabic) selectedCity.nameAr else selectedCity.nameEn,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(strings.cityLabel) },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cityExpanded) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(expanded = cityExpanded, onDismissRequest = { cityExpanded = false }) {
-                            selectedGov.cities.forEach { city ->
-                                DropdownMenuItem(
-                                    text = { Text(if (isArabic) city.nameAr else city.nameEn) },
-                                    onClick = {
-                                        selectedCity = city
-                                        cityExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .offset(y = floatOffset.dp)
+            .size(width = 104.dp, height = 92.dp)
+            .scale(0.95f + (pulseScale - 0.92f) * 0.35f)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onClick
+            )
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val heartPath = Path().apply {
+                moveTo(0.50f * w, 0.25f * h)
+                cubicTo(0.36f * w, 0.03f * h, 0.02f * w, 0.13f * h, 0.05f * w, 0.43f * h)
+                cubicTo(0.08f * w, 0.67f * h, 0.34f * w, 0.84f * h, 0.50f * w, 0.95f * h)
+                cubicTo(0.66f * w, 0.84f * h, 0.92f * w, 0.67f * h, 0.95f * w, 0.43f * h)
+                cubicTo(0.98f * w, 0.13f * h, 0.64f * w, 0.03f * h, 0.50f * w, 0.25f * h)
+                close()
             }
-        },
-        confirmButton = {
-            if (showManualSection) {
-                Button(
-                    onClick = {
-                        val govStr = if (isArabic) selectedGov.nameAr else selectedGov.nameEn
-                        val cityStr = if (isArabic) selectedCity.nameAr else selectedCity.nameEn
-                        onManualLocation(govStr, cityStr)
-                    }
-                ) { Text(strings.saveBtn) }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
+            drawPath(
+                path = heartPath,
+                brush = Brush.verticalGradient(listOf(HeartGlow, primaryColor))
+            )
+            drawPath(
+                path = heartPath,
+                color = Color.White.copy(alpha = 0.85f),
+                style = Stroke(width = 2.dp.toPx())
+            )
         }
-    )
+        Text(
+            text = displayLabel,
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = if (isArabic) 13.sp else 12.sp,
+                lineHeight = 14.sp
+            ),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .padding(horizontal = 14.dp)
+                .offset(y = (-4).dp)
+        )
+    }
 }
 
-@SuppressLint("MissingPermission")
-private fun fetchBestCurrentLocation(
-    context: Context,
-    onResult: (Location?) -> Unit
-) {
-    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-    if (lm == null) {
-        onResult(null)
-        return
-    }
-    val providers = listOf(
-        LocationManager.GPS_PROVIDER,
-        LocationManager.NETWORK_PROVIDER,
-        LocationManager.PASSIVE_PROVIDER
-    ).filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+private data class ShowcaseHeartSpec(
+    val xFraction: Float,
+    val emoji: String,
+    val sizeSp: Float,
+    val speedMult: Float,
+    val phaseOffset: Float
+)
 
-    val cached = providers
-        .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
-        .maxByOrNull { it.time }
-
-    val activeProvider = when {
-        runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) ->
-            LocationManager.GPS_PROVIDER
-        runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) ->
-            LocationManager.NETWORK_PROVIDER
-        else -> null
-    }
-
-    if (activeProvider == null) {
-        onResult(cached)
-        return
-    }
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        runCatching {
-            val cancelSignal = CancellationSignal()
-            lm.getCurrentLocation(
-                activeProvider,
-                cancelSignal,
-                ContextCompat.getMainExecutor(context)
-            ) { loc ->
-                onResult(loc ?: cached)
-            }
-        }.onFailure {
-            onResult(cached)
+@Composable
+private fun ShowcaseHeartsOverlay() {
+    val infiniteTransition = rememberInfiniteTransition(label = "showcase_hearts")
+    val tick by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(5500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "showcase_tick"
+    )
+    val specs = remember {
+        val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷")
+        List(22) { idx ->
+            ShowcaseHeartSpec(
+                xFraction = 0.08f + ((idx * 41) % 84) / 100f,
+                emoji = emojis[idx % emojis.size],
+                sizeSp = 22f + ((idx * 11) % 18),
+                speedMult = 0.8f + (idx % 4) * 0.22f,
+                phaseOffset = (idx * 0.17f) % 1f
+            )
         }
-    } else {
-        var settled = false
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) {
-                if (!settled) {
-                    settled = true
-                    runCatching { lm.removeUpdates(this) }
-                    onResult(location)
-                }
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-            override fun onProviderEnabled(provider: String) {}
-            override fun onProviderDisabled(provider: String) {}
-        }
-        runCatching {
-            @Suppress("DEPRECATION")
-            lm.requestSingleUpdate(activeProvider, listener, Looper.getMainLooper())
-            android.os.Handler(Looper.getMainLooper()).postDelayed({
-                if (!settled) {
-                    settled = true
-                    runCatching { lm.removeUpdates(listener) }
-                    onResult(cached)
-                }
-            }, 6000L)
-        }.onFailure {
-            onResult(cached)
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        specs.forEachIndexed { idx, p ->
+            val t = (tick * p.speedMult + p.phaseOffset) % 1f
+            val yPx = hPx * (0.98f - t * 1.12f)
+            val xPx = wPx * p.xFraction + sin(t * 4f * PI.toFloat() + idx) * 22f
+            val alpha = when {
+                t < 0.14f -> t / 0.14f
+                t > 0.78f -> (1f - t) / 0.22f
+                else -> 0.92f
+            }.coerceIn(0f, 1f)
+            Text(
+                text = p.emoji,
+                fontSize = p.sizeSp.sp,
+                modifier = Modifier
+                    .offset { IntOffset(xPx.toInt(), yPx.toInt()) }
+                    .alpha(alpha)
+            )
         }
     }
 }
@@ -1220,11 +1257,12 @@ private fun CoupleCircleAvatar(
     isOnline: Boolean,
     showOnlineDot: Boolean
 ) {
-    Box(modifier = Modifier.size(46.dp)) {
+    Box(modifier = Modifier.size(52.dp)) {
         val avatarFile = avatarPath?.let { File(it) }?.takeIf { it.exists() }
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .size(44.dp)
+                .align(Alignment.Center)
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primaryContainer)
@@ -1249,8 +1287,9 @@ private fun CoupleCircleAvatar(
         if (showOnlineDot) {
             Box(
                 modifier = Modifier
-                    .size(13.dp)
+                    .size(14.dp)
                     .align(Alignment.BottomEnd)
+                    .padding(1.dp)
                     .clip(CircleShape)
                     .background(if (isOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF))
                     .border(2.dp, Color.White, CircleShape)

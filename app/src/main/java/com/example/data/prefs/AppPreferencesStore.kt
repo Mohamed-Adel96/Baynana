@@ -32,6 +32,12 @@ data class SocialLinkItem(
     val handleOrUrl: String
 )
 
+@JsonClass(generateAdapter = true)
+data class HomeCoverEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val path: String
+)
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.AUTO,
     val languageMode: LanguageMode = LanguageMode.AUTO,
@@ -70,6 +76,8 @@ data class AppSettings(
     val lastPairedAt: Long = 0L,
     val homeCoverUri: String? = null,
     val homeCoverPreset: Int = 0,
+    val homeCoverGallery: List<HomeCoverEntry> = emptyList(),
+    val homeCoverMode: String = "AUTO_25S",
     val walkieTalkieMode: Boolean = false,
     val stickerSuggestionsEnabled: Boolean = true,
     val pinLockEnabled: Boolean = false,
@@ -96,10 +104,17 @@ class AppPreferencesStore(private val context: Context) {
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val socialListType = Types.newParameterizedType(List::class.java, SocialLinkItem::class.java)
     private val socialAdapter = moshi.adapter<List<SocialLinkItem>>(socialListType)
+    private val coverGalleryType = Types.newParameterizedType(List::class.java, HomeCoverEntry::class.java)
+    private val coverGalleryAdapter = moshi.adapter<List<HomeCoverEntry>>(coverGalleryType)
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         val devId = prefs[KEY_DEVICE_ID] ?: UUID.randomUUID().toString().take(12)
         val packsRaw = prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian"
+        val legacyCover = prefs[KEY_HOME_COVER_URI]
+        val parsedGallery = parseHomeCoverGallery(prefs[KEY_HOME_COVER_GALLERY]).ifEmpty {
+            if (!legacyCover.isNullOrBlank()) listOf(HomeCoverEntry(id = "legacy_cover", path = legacyCover))
+            else emptyList()
+        }
         AppSettings(
             themeMode = runCatching { ThemeMode.valueOf(prefs[KEY_THEME_MODE] ?: ThemeMode.AUTO.name) }
                 .getOrDefault(ThemeMode.AUTO),
@@ -138,8 +153,10 @@ class AppPreferencesStore(private val context: Context) {
             lastPartnerBtAddress = prefs[KEY_LAST_PARTNER_BT] ?: "",
             isPaired = prefs[KEY_IS_PAIRED] ?: false,
             lastPairedAt = prefs[KEY_LAST_PAIRED_AT] ?: 0L,
-            homeCoverUri = prefs[KEY_HOME_COVER_URI],
+            homeCoverUri = legacyCover ?: parsedGallery.lastOrNull()?.path,
             homeCoverPreset = (prefs[KEY_HOME_PRESET] ?: 0L).toInt(),
+            homeCoverGallery = parsedGallery,
+            homeCoverMode = prefs[KEY_HOME_COVER_MODE] ?: "AUTO_25S",
             walkieTalkieMode = prefs[KEY_WALKIE_TALKIE] ?: false,
             stickerSuggestionsEnabled = prefs[KEY_STICKER_SUGGEST] ?: true,
             pinLockEnabled = prefs[KEY_PIN_LOCK] ?: false,
@@ -308,14 +325,73 @@ class AppPreferencesStore(private val context: Context) {
 
     suspend fun setHomeDecoration(coverUri: String?, preset: Int) {
         context.dataStore.edit {
-            if (coverUri == null) it.remove(KEY_HOME_COVER_URI) else it[KEY_HOME_COVER_URI] = coverUri
+            if (coverUri == null) {
+                it.remove(KEY_HOME_COVER_URI)
+            } else {
+                it[KEY_HOME_COVER_URI] = coverUri
+                val existing = parseHomeCoverGallery(it[KEY_HOME_COVER_GALLERY]).toMutableList()
+                if (existing.none { e -> e.path == coverUri }) {
+                    existing.add(HomeCoverEntry(id = UUID.randomUUID().toString(), path = coverUri))
+                    it[KEY_HOME_COVER_GALLERY] = coverGalleryAdapter.toJson(existing)
+                }
+            }
             it[KEY_HOME_PRESET] = preset.toLong()
+        }
+    }
+
+    suspend fun addHomeCoverEntry(entry: HomeCoverEntry) {
+        context.dataStore.edit {
+            val current = parseHomeCoverGallery(it[KEY_HOME_COVER_GALLERY]).toMutableList()
+            val idx = current.indexOfFirst { e -> e.id == entry.id }
+            if (idx >= 0) {
+                current[idx] = entry
+            } else {
+                current.add(entry)
+            }
+            it[KEY_HOME_COVER_GALLERY] = coverGalleryAdapter.toJson(current)
+            it[KEY_HOME_COVER_URI] = entry.path
+            it[KEY_HOME_PRESET] = 0L
+        }
+    }
+
+    suspend fun updateHomeCoverEntry(coverId: String, newPath: String) {
+        context.dataStore.edit {
+            val current = parseHomeCoverGallery(it[KEY_HOME_COVER_GALLERY]).toMutableList()
+            val idx = current.indexOfFirst { e -> e.id == coverId }
+            if (idx >= 0) {
+                current[idx] = current[idx].copy(path = newPath)
+            } else {
+                current.add(HomeCoverEntry(id = coverId, path = newPath))
+            }
+            it[KEY_HOME_COVER_GALLERY] = coverGalleryAdapter.toJson(current)
+            it[KEY_HOME_COVER_URI] = newPath
+            it[KEY_HOME_PRESET] = 0L
+        }
+    }
+
+    suspend fun removeHomeCoverEntry(coverId: String) {
+        context.dataStore.edit {
+            val current = parseHomeCoverGallery(it[KEY_HOME_COVER_GALLERY]).filterNot { e -> e.id == coverId }
+            it[KEY_HOME_COVER_GALLERY] = coverGalleryAdapter.toJson(current)
+            val fallback = current.lastOrNull()?.path
+            if (fallback != null) {
+                it[KEY_HOME_COVER_URI] = fallback
+            } else {
+                it.remove(KEY_HOME_COVER_URI)
+            }
+        }
+    }
+
+    suspend fun setHomeCoverMode(mode: String) {
+        context.dataStore.edit {
+            it[KEY_HOME_COVER_MODE] = if (mode == "SWIPE") "SWIPE" else "AUTO_25S"
         }
     }
 
     suspend fun resetHomeDecoration() {
         context.dataStore.edit {
             it.remove(KEY_HOME_COVER_URI)
+            it.remove(KEY_HOME_COVER_GALLERY)
             it[KEY_HOME_PRESET] = 0L
         }
     }
@@ -363,6 +439,11 @@ class AppPreferencesStore(private val context: Context) {
         return runCatching { socialAdapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
     }
 
+    private fun parseHomeCoverGallery(json: String?): List<HomeCoverEntry> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching { coverGalleryAdapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
     companion object {
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_LANG_MODE = stringPreferencesKey("lang_mode")
@@ -401,6 +482,8 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_LAST_PAIRED_AT = longPreferencesKey("last_paired_at")
         private val KEY_HOME_COVER_URI = stringPreferencesKey("home_cover_uri")
         private val KEY_HOME_PRESET = longPreferencesKey("home_preset")
+        private val KEY_HOME_COVER_GALLERY = stringPreferencesKey("home_cover_gallery")
+        private val KEY_HOME_COVER_MODE = stringPreferencesKey("home_cover_mode")
         private val KEY_WALKIE_TALKIE = booleanPreferencesKey("walkie_talkie")
         private val KEY_STICKER_SUGGEST = booleanPreferencesKey("sticker_suggest")
         private val KEY_PIN_LOCK = booleanPreferencesKey("pin_lock")
