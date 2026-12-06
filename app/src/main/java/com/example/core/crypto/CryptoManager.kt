@@ -192,7 +192,6 @@ class CryptoManager(private val context: Context) {
         return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
     }
 
-    @Synchronized
     fun savePinHash(pin: String) {
         val salt = ByteArray(16)
         random.nextBytes(salt)
@@ -200,19 +199,11 @@ class CryptoManager(private val context: Context) {
         prefs.edit()
             .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
             .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
-            .remove(KEY_PIN_FAILED_COUNT)
-            .remove(KEY_PIN_LOCKOUT_UNTIL)
             .apply()
     }
 
-    @Synchronized
     fun clearPinHash() {
-        prefs.edit()
-            .remove(KEY_PIN_SALT)
-            .remove(KEY_PIN_HASH)
-            .remove(KEY_PIN_FAILED_COUNT)
-            .remove(KEY_PIN_LOCKOUT_UNTIL)
-            .apply()
+        prefs.edit().remove(KEY_PIN_SALT).remove(KEY_PIN_HASH).apply()
     }
 
     @Synchronized
@@ -220,24 +211,7 @@ class CryptoManager(private val context: Context) {
         prefs.edit().clear().commit()
     }
 
-    @Synchronized
-    fun getPinLockoutRemainingMs(): Long {
-        val until = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL, 0L)
-        val remaining = until - System.currentTimeMillis()
-        return if (remaining > 0L) remaining else 0L
-    }
-
-    @Synchronized
-    fun resetPinLockout() {
-        prefs.edit()
-            .remove(KEY_PIN_FAILED_COUNT)
-            .remove(KEY_PIN_LOCKOUT_UNTIL)
-            .apply()
-    }
-
-    @Synchronized
     fun verifyPin(pin: String): Boolean {
-        if (getPinLockoutRemainingMs() > 0L) return false
         val saltStr = prefs.getString(KEY_PIN_SALT, null) ?: return false
         val hashStr = prefs.getString(KEY_PIN_HASH, null) ?: return false
         val salt = Base64.decode(saltStr, Base64.NO_WRAP)
@@ -245,20 +219,7 @@ class CryptoManager(private val context: Context) {
         val algo = if (expected.size == 64) "PBKDF2WithHmacSHA512" else "PBKDF2WithHmacSHA256"
         val iters = if (expected.size == 64) 60_000 else 20_000
         val actual = pbkdf2(algo, pin, salt, iters, expected.size)
-        val matched = MessageDigest.isEqual(expected, actual)
-        if (matched) {
-            resetPinLockout()
-            return true
-        }
-        val fails = prefs.getInt(KEY_PIN_FAILED_COUNT, 0) + 1
-        val editor = prefs.edit().putInt(KEY_PIN_FAILED_COUNT, fails)
-        if (fails >= 5) {
-            val batches = ((fails - 5) / 5).coerceAtMost(4)
-            val lockMs = (30_000L shl batches).coerceAtMost(300_000L)
-            editor.putLong(KEY_PIN_LOCKOUT_UNTIL, System.currentTimeMillis() + lockMs)
-        }
-        editor.apply()
-        return false
+        return MessageDigest.isEqual(expected, actual)
     }
 
     private fun deriveBackupKey2048(password: String, salt: ByteArray): ByteArray {
@@ -342,7 +303,5 @@ class CryptoManager(private val context: Context) {
         private const val KEY_PARTNER_PUBLIC = "partner_pub"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_HASH = "pin_hash"
-        private const val KEY_PIN_FAILED_COUNT = "pin_failed_count"
-        private const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until"
     }
 }

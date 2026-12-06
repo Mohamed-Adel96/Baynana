@@ -820,7 +820,6 @@ fun MemoriesAndNotesScreen(
             )
         }
         var caption by remember { mutableStateOf("") }
-        var showUploadDatePicker by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { pendingPickedMediaUri = null },
             title = { Text(if (pendingIsVideo) strings.addVideoBtn else strings.addPhotoBtn) },
@@ -838,16 +837,6 @@ fun MemoriesAndNotesScreen(
                                 else (if (isArabic) "تعديل ورسم على الصورة" else "Edit / Doodle Photo")
                             )
                         }
-                    }
-                    OutlinedButton(
-                        onClick = { showUploadDatePicker = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("upload_memory_date_button")
-                    ) {
-                        Icon(Icons.Default.Schedule, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("${strings.changeMemoryDateBtn}: ${EpochDayUtils.formatEpochDayUtc(targetStoryEpochDay)}")
                     }
                     OutlinedTextField(
                         value = albumName,
@@ -886,25 +875,6 @@ fun MemoriesAndNotesScreen(
                 }) { Text(strings.cancelBtn) }
             }
         )
-        if (showUploadDatePicker) {
-            val pickerState = rememberDatePickerState(
-                initialSelectedDateMillis = EpochDayUtils.epochDayToUtcMillis(targetStoryEpochDay)
-            )
-            DatePickerDialog(
-                onDismissRequest = { showUploadDatePicker = false },
-                confirmButton = {
-                    TextButton(onClick = {
-                        pickerState.selectedDateMillis?.let {
-                            targetStoryEpochDay = EpochDayUtils.datePickerMillisToEpochDay(it)
-                        }
-                        showUploadDatePicker = false
-                    }) { Text(strings.saveBtn) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showUploadDatePicker = false }) { Text(strings.cancelBtn) }
-                }
-            ) { DatePicker(state = pickerState) }
-        }
     }
 
     showPhotoEditorUri?.let { editUri ->

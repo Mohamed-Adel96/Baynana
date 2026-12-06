@@ -481,16 +481,9 @@ class P2pSessionManager(
         wifiTransport.connectToPeer(finalHost, finalPort)
     }
 
-    @Volatile
-    private var sasFailedAttempts: Int = 0
-
     fun verifyAndConfirmPartnerCode(enteredCode15: String): Boolean {
         val prompt = _state.value.sasPrompt ?: return false
         if (!crypto.verifyPartner15DigitCode(prompt.partnerPublicKeyBase64, enteredCode15)) {
-            sasFailedAttempts++
-            if (sasFailedAttempts >= 5) {
-                rejectSasVerification()
-            }
             return false
         }
         confirmVerifiedSession(prompt, sendAckToPartner = true)
@@ -511,7 +504,6 @@ class P2pSessionManager(
     }
 
     fun rejectSasVerification() {
-        sasFailedAttempts = 0
         pendingSessionKey = null
         sessionKey = null
         synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
@@ -520,7 +512,6 @@ class P2pSessionManager(
     }
 
     private fun confirmVerifiedSession(prompt: SasPromptState, sendAckToPartner: Boolean) {
-        sasFailedAttempts = 0
         crypto.savePartnerPublicKey(prompt.partnerPublicKeyBase64)
         val key = pendingSessionKey ?: crypto.deriveSharedSessionKey(prompt.partnerPublicKeyBase64)
         sessionKey = key
@@ -895,7 +886,6 @@ class P2pSessionManager(
                         flushPendingOutbox()
                     } else {
                         // Strict gate: do NOT assign sessionKey or trust profile data until 15-digit code is verified
-                        sasFailedAttempts = 0
                         sessionKey = null
                         pendingSessionKey = derivedKey
                         _state.value = _state.value.copy(

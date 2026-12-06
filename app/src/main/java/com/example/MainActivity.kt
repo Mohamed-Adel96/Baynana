@@ -200,15 +200,6 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val isMuted by vm.p2p.voiceCallEngine.isMuted.collectAsStateWithLifecycle()
     val isSpeakerOn by vm.p2p.voiceCallEngine.isSpeakerOn.collectAsStateWithLifecycle()
     val remoteVideoFrame by vm.remoteVideoFrame.collectAsStateWithLifecycle()
-    val webServerRunning by vm.webServerRunning.collectAsStateWithLifecycle()
-    val webServerPort by vm.webServerPort.collectAsStateWithLifecycle()
-    val pendingWebApproval by vm.pendingWebApproval.collectAsStateWithLifecycle()
-    val activeWebChallenge by vm.activeWebChallenge.collectAsStateWithLifecycle()
-    val webSessionCount by vm.webSessionCount.collectAsStateWithLifecycle()
-
-    val (webWifiUrl, webZeroTierUrl) = remember(webServerRunning, webServerPort, p2pState.localIp, p2pState.zeroTierIp) {
-        vm.getWebAccessUrls()
-    }
 
     val isArabic = when (settings.languageMode) {
         LanguageMode.AR_EG -> true
@@ -425,8 +416,8 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                         vm.restoreEncryptedBackup(
                                             uri = uri,
                                             password = pass,
-                                            donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
-                                            errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file",
+                                            donePrefix = if (isArabic) "تمت استعادة البيانات:" else "Restored items:",
+                                            errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file",
                                             markOnboarded = true,
                                             onResult = onResult
                                         )
@@ -461,7 +452,6 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             strings = strings,
                             pinEnabled = settings.pinLockEnabled,
                             biometricEnabled = settings.biometricLockEnabled,
-                            pinLockoutRemainingMsProvider = vm::getPinLockoutRemainingMs,
                             onVerifyPin = vm::unlockWithPin,
                             onBiometricSuccess = vm::unlockAppWithBiometric
                         )
@@ -806,16 +796,16 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     vm.exportEncryptedBackup(
                                                         uri = uri,
                                                         password = pass,
-                                                        doneMsg = if (isArabic) "اتحفظت النسخة المشفرة" else "Encrypted backup saved",
-                                                        errMsg = if (isArabic) "مقدرناش نحفظ النسخة" else "Backup export failed"
+                                                        doneMsg = if (isArabic) "تم حفظ النسخة المشفرة" else "Encrypted backup saved",
+                                                        errMsg = if (isArabic) "فشل التصدير" else "Backup export failed"
                                                     )
                                                 },
                                                 onRestoreEncryptedBackup = { uri, pass ->
                                                     vm.restoreEncryptedBackup(
                                                         uri = uri,
                                                         password = pass,
-                                                        donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
-                                                        errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file"
+                                                        donePrefix = if (isArabic) "تمت الاستعادة:" else "Restored items:",
+                                                        errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file"
                                                     )
                                                 },
                                                 onUnpairKeepLocalData = {
@@ -830,14 +820,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                         showPairingSuccessScreen = false
                                                     }
                                                 },
-                                                onOpenPairing = { showPairingSheet = true },
-                                                webServerRunning = webServerRunning,
-                                                webServerPort = webServerPort,
-                                                webSessionCount = webSessionCount,
-                                                webWifiUrl = webWifiUrl,
-                                                webZeroTierUrl = webZeroTierUrl,
-                                                onToggleWebAccess = vm::setWebAccessEnabled,
-                                                onRevokeWebSessions = vm::revokeWebSessions
+                                                onOpenPairing = { showPairingSheet = true }
                                             )
                                         }
 
@@ -988,96 +971,6 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         },
                         confirmButton = {}
                     )
-                }
-
-                if (!showSplash && settings.onboardingCompleted && !isLocked) {
-                    pendingWebApproval?.let { req ->
-                        AlertDialog(
-                            onDismissRequest = { vm.rejectWebRequest(req.requestId) },
-                            title = { Text(strings.webAccessApprovalTitle) },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(strings.webAccessApprovalBodyPrefix)
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(12.dp)) {
-                                            Text(
-                                                text = req.browserLabel,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                            )
-                                            Text(
-                                                text = req.clientIp,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = { vm.approveWebRequest(req.requestId) },
-                                    modifier = Modifier.testTag("web_approve_btn")
-                                ) {
-                                    Text(strings.webAccessApproveBtn)
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(
-                                    onClick = { vm.rejectWebRequest(req.requestId) },
-                                    modifier = Modifier.testTag("web_reject_btn")
-                                ) {
-                                    Text(strings.webAccessRejectBtn)
-                                }
-                            }
-                        )
-                    }
-
-                    activeWebChallenge?.let { challenge ->
-                        AlertDialog(
-                            onDismissRequest = { vm.dismissWebCodeDialog(challenge.requestId) },
-                            title = { Text(strings.webAccessCodeTitle) },
-                            text = {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(strings.webAccessCodeBody)
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = challenge.code5.toCharArray().joinToString(" "),
-                                                style = MaterialTheme.typography.headlineMedium.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    letterSpacing = 6.sp
-                                                ),
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = "${challenge.browserLabel} (${challenge.clientIp})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            },
-                            confirmButton = {
-                                Button(onClick = { vm.dismissWebCodeDialog(challenge.requestId) }) {
-                                    Text(strings.closeBtn)
-                                }
-                            }
-                        )
-                    }
                 }
             }
         }

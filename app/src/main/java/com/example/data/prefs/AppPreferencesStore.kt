@@ -93,7 +93,6 @@ data class AppSettings(
     val temperatureUnit: String = "C",
     val photoUploadQuality: String = "ORIGINAL",
     val previewDayCountInNotif: Boolean = true,
-    val webAccessEnabled: Boolean = false,
     val enabledStickerPacks: Set<String> = setOf("hearts", "bears", "bunnies", "cats", "egyptian")
 )
 
@@ -180,7 +179,6 @@ class AppPreferencesStore(private val context: Context) {
             temperatureUnit = prefs[KEY_TEMP_UNIT] ?: "C",
             photoUploadQuality = prefs[KEY_PHOTO_QUALITY] ?: "ORIGINAL",
             previewDayCountInNotif = prefs[KEY_PREVIEW_DAY_NOTIF] ?: true,
-            webAccessEnabled = prefs[KEY_WEB_ACCESS_ENABLED] ?: false,
             enabledStickerPacks = packsRaw.split(",").filter { it.isNotBlank() }.toSet()
         )
     }
@@ -453,12 +451,6 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun setWebAccessEnabled(enabled: Boolean) {
-        context.dataStore.edit {
-            it[KEY_WEB_ACCESS_ENABLED] = enabled
-        }
-    }
-
     suspend fun toggleStickerPack(packId: String) {
         context.dataStore.edit { prefs ->
             val current = (prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian")
@@ -540,7 +532,6 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_TEMP_UNIT = stringPreferencesKey("temp_unit")
         private val KEY_PHOTO_QUALITY = stringPreferencesKey("photo_quality")
         private val KEY_PREVIEW_DAY_NOTIF = booleanPreferencesKey("preview_day_notif")
-        private val KEY_WEB_ACCESS_ENABLED = booleanPreferencesKey("web_access_enabled")
         private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
     }
 }

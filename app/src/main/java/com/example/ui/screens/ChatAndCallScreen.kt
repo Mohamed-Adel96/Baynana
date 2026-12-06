@@ -2,9 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.MediaController
 import android.widget.VideoView
@@ -87,7 +85,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -849,7 +846,7 @@ fun ChatScreen(
                         if (favoriteMessages.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    if (isArabic) "دوس مطولاً على أي ملصق أو سيلفي عشان تضيفه للمفضلة"
+                                    if (isArabic) "اضغط مطولاً على أي ملصق أو سيلفي لإضافته للمفضلة"
                                     else "Long-press any sticker or selfie to save to Favorites",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
@@ -1162,14 +1159,6 @@ fun VideoPlayerDialog(
     closeText: String,
     onDismiss: () -> Unit
 ) {
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
-        }
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1183,9 +1172,6 @@ fun VideoPlayerDialog(
             AndroidView(
                 factory = { ctx ->
                     VideoView(ctx).apply {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
-                        }
                         val mc = MediaController(ctx)
                         mc.setAnchorView(this)
                         setMediaController(mc)
@@ -1194,11 +1180,6 @@ fun VideoPlayerDialog(
                             mp.isLooping = false
                             start()
                         }
-                        setOnErrorListener { _, _, _ ->
-                            onDismiss()
-                            true
-                        }
-                        videoViewRef = this
                     }
                 },
                 modifier = Modifier.fillMaxWidth()

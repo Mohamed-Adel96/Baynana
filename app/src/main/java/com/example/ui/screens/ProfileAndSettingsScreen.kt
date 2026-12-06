@@ -187,14 +187,7 @@ fun ProfileAndSettingsScreen(
     onRestoreEncryptedBackup: (Uri, String) -> Unit,
     onUnpairKeepLocalData: () -> Unit,
     onUnpairAndWipeAllData: () -> Unit,
-    onOpenPairing: () -> Unit,
-    webServerRunning: Boolean = false,
-    webServerPort: Int = 8787,
-    webSessionCount: Int = 0,
-    webWifiUrl: String? = null,
-    webZeroTierUrl: String? = null,
-    onToggleWebAccess: (Boolean) -> Unit = {},
-    onRevokeWebSessions: () -> Unit = {}
+    onOpenPairing: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -651,148 +644,6 @@ fun ProfileAndSettingsScreen(
                             Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(strings.deviceInfoBtn)
-                        }
-                    }
-                }
-            }
-
-            // Browser Access (Web & Desktop / Computer Mode)
-            item {
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.webAccessTitle, style = MaterialTheme.typography.titleMedium)
-                        }
-                        Text(
-                            text = strings.webAccessDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = strings.webAccessToggleLabel,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = settings.webAccessEnabled,
-                                onCheckedChange = onToggleWebAccess,
-                                modifier = Modifier.testTag("web_access_switch")
-                            )
-                        }
-                        if (settings.webAccessEnabled) {
-                            val activeWifiUrl = webWifiUrl ?: if (webServerRunning) "http://127.0.0.1:$webServerPort" else null
-                            activeWifiUrl?.let { url ->
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = strings.webAccessWifiUrlLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = url,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        IconButton(onClick = { copyToClipboard(context, url) }) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
-                                        }
-                                    }
-                                }
-                            }
-                            webZeroTierUrl?.let { ztUrl ->
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = strings.webAccessZeroTierUrlLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = ztUrl,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        IconButton(onClick = { copyToClipboard(context, ztUrl) }) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(ztUrl)).apply {
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
-                                        }
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${strings.webAccessActiveSessionsPrefix} $webSessionCount",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (webSessionCount > 0) {
-                                    TextButton(
-                                        onClick = onRevokeWebSessions,
-                                        modifier = Modifier.testTag("web_revoke_sessions_btn")
-                                    ) {
-                                        Text(strings.webAccessRevokeBtn, color = MaterialTheme.colorScheme.error)
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -1502,7 +1353,7 @@ fun EditProfileDialog(
                         }
                         if (draftSocialLinks.isEmpty()) {
                             Text(
-                                text = if (isArabic) "مفيش روابط متضافة لسه" else "No links added yet",
+                                text = if (isArabic) "لا توجد روابط مضافة بعد" else "No links added yet",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

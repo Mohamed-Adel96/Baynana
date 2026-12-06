@@ -8,16 +8,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Size
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,14 +62,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Cake
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fingerprint
@@ -81,14 +75,12 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -121,7 +113,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -177,10 +168,8 @@ import kotlin.math.sin
 
 @Composable
 fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
+    val context = LocalContext.current
     var finished by remember { mutableStateOf(false) }
-    var preparedDurationMs by remember { mutableIntStateOf(-1) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-
     val finishOnce: () -> Unit = remember(onFinished) {
         {
             if (!finished) {
@@ -190,24 +179,9 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
         }
     }
 
-    // Cold-start guard only if the video fails to prepare quickly
     LaunchedEffect(Unit) {
-        delay(12_000L)
-        if (preparedDurationMs <= 0) finishOnce()
-    }
-
-    // Precision guard matching prepared duration once video starts
-    LaunchedEffect(preparedDurationMs) {
-        if (preparedDurationMs > 0) {
-            delay(preparedDurationMs + 1_500L)
-            finishOnce()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
-        }
+        delay(7_500L)
+        finishOnce()
     }
 
     Box(
@@ -219,36 +193,18 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
     ) {
         AndroidView(
             factory = { ctx ->
-                FrameLayout(ctx).apply {
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    val vv = VideoView(ctx).apply {
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            Gravity.CENTER
-                        )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
-                        }
-                        setZOrderOnTop(false)
-                        val uri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.baynana_intro}")
-                        setVideoURI(uri)
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = false
-                            preparedDurationMs = mp.duration.coerceAtLeast(1_000)
-                            start()
-                        }
-                        setOnCompletionListener { finishOnce() }
-                        setOnErrorListener { _, _, _ ->
-                            finishOnce()
-                            true
-                        }
+                VideoView(ctx).apply {
+                    val uri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.baynana_intro}")
+                    setVideoURI(uri)
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = false
+                        start()
                     }
-                    videoViewRef = vv
-                    addView(vv)
+                    setOnCompletionListener { finishOnce() }
+                    setOnErrorListener { _, _, _ ->
+                        finishOnce()
+                        true
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -307,82 +263,13 @@ fun SplashLaunchScreen(strings: AppStrings) {
     }
 }
 
-private enum class WalkthroughArt {
-    CHAT_CALLS,
-    LETTERS_MEMORIES,
-    CALENDAR_NOTES,
-    SECURITY_WEB
-}
-
 private data class WalkthroughSlide(
-    val art: WalkthroughArt,
+    val emoji: String,
     val titleAr: String,
     val titleEn: String,
     val descAr: String,
     val descEn: String
 )
-
-@Composable
-private fun WalkthroughCircleIllustration(art: WalkthroughArt) {
-    val colors = MaterialTheme.colorScheme
-    val (mainIcon, badgeIcon) = when (art) {
-        WalkthroughArt.CHAT_CALLS -> Icons.AutoMirrored.Filled.Chat to Icons.Default.Wifi
-        WalkthroughArt.LETTERS_MEMORIES -> Icons.Default.PhotoLibrary to Icons.Default.Favorite
-        WalkthroughArt.CALENDAR_NOTES -> Icons.Default.CalendarMonth to Icons.Default.Cake
-        WalkthroughArt.SECURITY_WEB -> Icons.Default.Shield to Icons.Default.Computer
-    }
-
-    Box(
-        modifier = Modifier
-            .size(134.dp)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    listOf(
-                        colors.primary.copy(alpha = 0.20f),
-                        colors.primaryContainer
-                    )
-                )
-            )
-            .border(2.dp, colors.primary.copy(alpha = 0.42f), CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(92.dp)
-                .clip(CircleShape)
-                .background(colors.surface.copy(alpha = 0.85f))
-                .border(1.5.dp, colors.secondaryContainer, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = mainIcon,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(44.dp)
-            )
-        }
-        Surface(
-            shape = CircleShape,
-            color = colors.secondary,
-            shadowElevation = 4.dp,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(6.dp)
-                .size(38.dp)
-                .border(2.dp, colors.surface, CircleShape)
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = badgeIcon,
-                    contentDescription = null,
-                    tint = colors.onSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
 
 @Composable
 fun OnboardingWalkthroughScreen(
@@ -393,14 +280,14 @@ fun OnboardingWalkthroughScreen(
     val slides = remember {
         listOf(
             WalkthroughSlide(
-                art = WalkthroughArt.CHAT_CALLS,
+                emoji = "💬📞",
                 titleAr = "شات ومكالمات مجانية بدون نت",
                 titleEn = "Offline Chat & Voice Calls",
                 descAr = "اتكلموا سوا على نفس الواي فاي أو عن بُعد عبر ZeroTier، وابعتوا فويس نوت، صور، فيديوهات، وسيلفي متحرك GIF من غير أي اشتراكات.",
                 descEn = "Chat and talk over local Wi-Fi or ZeroTier with voice notes, photos, videos, and GIF selfies—zero fees."
             ),
             WalkthroughSlide(
-                art = WalkthroughArt.LETTERS_MEMORIES,
+                emoji = "💌📸",
                 titleAr = "ذكرياتكم وجوابات الحب",
                 titleEn = "Stories, Albums & Love Letters",
                 descAr = "احفظوا صوركم وفيديوهاتكم في القصة والألبومات، وابعتوا جوابات حب مع موسيقى هادية وميعاد فتح متأجل.",
@@ -408,11 +295,11 @@ fun OnboardingWalkthroughScreen(
             ),
             CalendarSlide(),
             WalkthroughSlide(
-                art = WalkthroughArt.SECURITY_WEB,
-                titleAr = "تشفير تام ومتصفح للكمبيوتر",
-                titleEn = "Paranoia C4 E2EE & Desktop Access",
-                descAr = "تشفير 2048-bit مع كود تحقق 15 رقم وقفل بالبصمة ونسخ احتياطي مشفر — وكمان فتح التطبيق من متصفح الكمبيوتر بكود 5 أرقام.",
-                descEn = "2048-bit end-to-end encryption, 15-digit verification, biometrics, encrypted backups, plus PIN-approved Computer Browser Mode."
+                emoji = "🛡️🔐",
+                titleAr = "تشفير تام من طرف لطرف",
+                titleEn = "Paranoia C4 2048-Bit E2EE",
+                descAr = "كل رسايلكم وبياناتكم متشفرة بأقوى خوارزمية (2048-bit) مع توثيق بكود من 15 رقم وقفل بصمة ونسخ احتياطي مشفر.",
+                descEn = "Everything is end-to-end encrypted with 2048-bit cascade security, 15-digit verification, biometrics, and encrypted backups."
             )
         )
     }
@@ -454,7 +341,15 @@ fun OnboardingWalkthroughScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                WalkthroughCircleIllustration(art = slide.art)
+                Box(
+                    modifier = Modifier
+                        .size(120.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(slide.emoji, fontSize = 44.sp)
+                }
                 Spacer(Modifier.height(28.dp))
                 Text(
                     text = if (isArabic) slide.titleAr else slide.titleEn,
@@ -518,7 +413,7 @@ fun OnboardingWalkthroughScreen(
 }
 
 private fun CalendarSlide() = WalkthroughSlide(
-    art = WalkthroughArt.CALENDAR_NOTES,
+    emoji = "📅✨",
     titleAr = "تقويمكم والأيام المميزة",
     titleEn = "Shared Calendar & Milestones",
     descAr = "احسبوا أيامكم سوا من أول يوم، والعد التنازلي للمناسبات وأعياد الميلاد مع ملاحظاتكم المشتركة.",
@@ -594,33 +489,12 @@ fun OnboardingChoiceScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(110.dp)
+                    .size(104.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
-                                MaterialTheme.colorScheme.primaryContainer
-                            )
-                        )
-                    )
-                    .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), CircleShape),
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
+                Text("💞", fontSize = 44.sp)
             }
 
             Text(
@@ -729,7 +603,7 @@ fun OnboardingChoiceScreen(
                                 onImportSuccessNavigateToPairing()
                             } else {
                                 errorMessage = if (isArabic) {
-                                    "كلمة السر أو ملف البيانات مش صح"
+                                    "كلمة السر أو ملف البيانات غير صحيح"
                                 } else {
                                     "Invalid password or .baynana backup file"
                                 }
@@ -779,6 +653,7 @@ fun ProfileSetupScreen(
     var cityExpanded by remember { mutableStateOf(false) }
 
     var avatarUri by remember { mutableStateOf<Uri?>(null) }
+    var showZoomViewer by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -808,7 +683,7 @@ fun ProfileSetupScreen(
                 color = MaterialTheme.colorScheme.primary
             )
 
-            // Only the large circle is clickable; small bottom-end '+' badge is strictly visual
+            // Circle-only profile photo picker (tap circle or camera badge to pick photo; optional zoom badge when set)
             Box(
                 modifier = Modifier.size(134.dp),
                 contentAlignment = Alignment.Center
@@ -836,10 +711,10 @@ fun ProfileSetupScreen(
                         )
                     } else {
                         Icon(
-                            Icons.Default.Person,
+                            Icons.Default.AddAPhoto,
                             contentDescription = strings.uploadPhotoOriginalBtn,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(46.dp)
+                            modifier = Modifier.size(38.dp)
                         )
                     }
                 }
@@ -851,16 +726,41 @@ fun ProfileSetupScreen(
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
                         .size(34.dp)
-                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
-                        .testTag("setup_avatar_plus_badge")
+                        .clip(CircleShape)
+                        .clickable {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
-                            Icons.Default.Add,
-                            contentDescription = null,
+                            if (avatarUri != null) Icons.Default.Edit else Icons.Default.AddAPhoto,
+                            contentDescription = strings.uploadPhotoOriginalBtn,
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+                if (avatarUri != null) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable { showZoomViewer = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                Icons.Default.ZoomIn,
+                                contentDescription = "Zoom",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1069,6 +969,22 @@ fun ProfileSetupScreen(
             }
         ) { DatePicker(state = dpState) }
     }
+
+    if (showZoomViewer && avatarUri != null) {
+        ZoomableImageDialog(
+            imageModel = avatarUri!!,
+            contentDescription = strings.uploadPhotoOriginalBtn,
+            closeText = strings.closeBtn,
+            saveText = strings.savePhotoBtn,
+            confirmSaveTitle = strings.savePhotoConfirmTitle,
+            confirmSaveBody = strings.savePhotoConfirmBody,
+            confirmSaveYesText = strings.saveBtn,
+            confirmSaveCancelText = strings.cancelBtn,
+            savedSuccessText = strings.photoSavedMsg,
+            saveFailedText = strings.photoSaveFailedMsg,
+            onDismiss = { showZoomViewer = false }
+        )
+    }
 }
 
 @Composable
@@ -1270,21 +1186,12 @@ fun AppLockScreen(
     strings: AppStrings,
     pinEnabled: Boolean,
     biometricEnabled: Boolean,
-    pinLockoutRemainingMsProvider: () -> Long = { 0L },
     onVerifyPin: (String) -> Boolean,
     onBiometricSuccess: () -> Unit
 ) {
     val context = LocalContext.current
     var pinInput by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
-    var lockoutSeconds by remember { mutableLongStateOf((pinLockoutRemainingMsProvider() + 999L) / 1000L) }
-
-    LaunchedEffect(lockoutSeconds) {
-        if (lockoutSeconds > 0L) {
-            delay(1_000L)
-            lockoutSeconds = (pinLockoutRemainingMsProvider() + 999L) / 1000L
-        }
-    }
 
     val triggerBiometric = remember(context) {
         {
@@ -1360,7 +1267,6 @@ fun AppLockScreen(
                                 showError = false
                             }
                         },
-                        enabled = lockoutSeconds <= 0L,
                         label = { Text(strings.enterPinHint) },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -1369,14 +1275,7 @@ fun AppLockScreen(
                             .fillMaxWidth()
                             .testTag("lock_pin_input")
                     )
-                    if (lockoutSeconds > 0L) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "${strings.wrongPinLockedPrefix} ${lockoutSeconds}s",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    } else if (showError) {
+                    if (showError) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             strings.wrongPinMsg,
@@ -1386,12 +1285,8 @@ fun AppLockScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Button(
-                        enabled = lockoutSeconds <= 0L && pinInput.isNotEmpty(),
                         onClick = {
-                            if (!onVerifyPin(pinInput)) {
-                                showError = true
-                                lockoutSeconds = (pinLockoutRemainingMsProvider() + 999L) / 1000L
-                            }
+                            if (!onVerifyPin(pinInput)) showError = true
                         },
                         modifier = Modifier
                             .fillMaxWidth()

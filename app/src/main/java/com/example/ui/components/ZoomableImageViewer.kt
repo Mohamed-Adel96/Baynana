@@ -93,11 +93,11 @@ fun ZoomableImageDialog(
     closeText: String,
     saveText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ الصورة" else "Save Photo",
     confirmSaveTitle: String = saveText,
-    confirmSaveBody: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تحب تحفظ الصورة دي في المعرض؟" else "Do you want to save this photo to your gallery?",
+    confirmSaveBody: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "هل تريد حفظ هذه الصورة في المعرض؟" else "Do you want to save this photo to your gallery?",
     confirmSaveYesText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ" else "Save",
     confirmSaveCancelText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "إلغاء" else "Cancel",
     savedSuccessText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تم حفظ الصورة في المعرض ✓" else "Photo saved to Gallery ✓",
-    saveFailedText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "مقدرناش نحفظ الصورة" else "Could not save photo",
+    saveFailedText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تعذر حفظ الصورة" else "Could not save photo",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current

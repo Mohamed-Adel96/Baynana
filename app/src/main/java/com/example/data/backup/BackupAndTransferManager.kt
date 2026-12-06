@@ -28,9 +28,7 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.first
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -272,11 +270,9 @@ class BackupAndTransferManager(
 
     suspend fun importEncryptedArchive(uri: Uri, password: String): Int {
         return runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use {
-                readBoundedBytes(it, MAX_ARCHIVE_IMPORT_BYTES)
-            } ?: return -1
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return 0
             val json = String(crypto.decryptBackupWithPassword(bytes, password), Charsets.UTF_8)
-            val bundle = bundleAdapter.fromJson(json) ?: return -1
+            val bundle = bundleAdapter.fromJson(json) ?: return 0
 
             bundle.profile?.let { p ->
                 val avatarPath = writeRestoredFile("avatar_${System.currentTimeMillis()}.jpg", p.myAvatarBase64)
@@ -405,7 +401,7 @@ class BackupAndTransferManager(
     }
 
     private fun writeRestoredFile(fileName: String, base64: String?): String? {
-        if (base64.isNullOrBlank() || base64.length > MAX_RESTORE_BASE64_LEN) return null
+        if (base64.isNullOrBlank()) return null
         return runCatching {
             val raw = Base64.decode(base64, Base64.NO_WRAP)
             val baseDir = File(context.filesDir, "restored_media").apply { mkdirs() }
@@ -415,20 +411,6 @@ class BackupAndTransferManager(
             out.writeBytes(raw)
             out.absolutePath
         }.getOrNull()
-    }
-
-    private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray? {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0
-        while (true) {
-            val read = input.read(buf)
-            if (read == -1) break
-            total += read
-            if (total > maxBytes) return null
-            out.write(buf, 0, read)
-        }
-        return out.toByteArray()
     }
 
     suspend fun exportChatHistoryTxt(uri: Uri, myName: String, partnerName: String): Boolean {
@@ -457,10 +439,7 @@ class BackupAndTransferManager(
 
     suspend fun importExternalChatTxt(uri: Uri, mySenderNameHint: String): Int {
         return runCatching {
-            val rawBytes = context.contentResolver.openInputStream(uri)?.use {
-                readBoundedBytes(it, MAX_CHAT_TXT_IMPORT_BYTES)
-            } ?: return 0
-            val content = String(rawBytes, Charsets.UTF_8)
+            val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: return 0
             val existingKeys = db.chatDao().getAllMessages()
                 .map { "${it.senderId}|${it.text}" }
                 .toHashSet()
@@ -566,11 +545,5 @@ class BackupAndTransferManager(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
-    }
-
-    companion object {
-        private const val MAX_ARCHIVE_IMPORT_BYTES = 128 * 1024 * 1024
-        private const val MAX_CHAT_TXT_IMPORT_BYTES = 16 * 1024 * 1024
-        private const val MAX_RESTORE_BASE64_LEN = 35_000_000
     }
 }
