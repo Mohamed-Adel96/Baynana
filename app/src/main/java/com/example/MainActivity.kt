@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -46,17 +47,22 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -101,6 +107,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.time.EpochDayUtils
 import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.formatNameWithNickname
@@ -109,6 +116,7 @@ import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.EgyptianArabicStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.screens.AppLockScreen
+import com.example.ui.screens.BaynanaIntroVideoSplash
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.HomeScreen
@@ -122,7 +130,6 @@ import com.example.ui.screens.PairingSuccessHeartsScreen
 import com.example.ui.screens.ProfileAndSettingsScreen
 import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.SasVerificationDialog
-import com.example.ui.screens.SplashLaunchScreen
 import com.example.ui.screens.VoiceCallOverlay
 import com.example.ui.theme.BaynanaTheme
 import com.example.ui.theme.HeartGlow
@@ -179,19 +186,29 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val favoriteMedia by vm.favoriteMediaMessages.collectAsStateWithLifecycle()
     val loveLetters by vm.loveLetters.collectAsStateWithLifecycle()
     val memories by vm.memories.collectAsStateWithLifecycle()
+    val albums by vm.albums.collectAsStateWithLifecycle()
     val notes by vm.notes.collectAsStateWithLifecycle()
     val calendarItems by vm.calendarItems.collectAsStateWithLifecycle()
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadChatCount by vm.unreadChatCount.collectAsStateWithLifecycle()
     val p2pState by vm.p2pState.collectAsStateWithLifecycle()
     val wifiPeers by vm.wifiPeers.collectAsStateWithLifecycle()
-    val btPeers by vm.btPeers.collectAsStateWithLifecycle()
+    val partnerDisconnectPrompt by vm.p2p.partnerDisconnectPrompt.collectAsStateWithLifecycle()
     val isLocked by vm.isLocked.collectAsStateWithLifecycle()
     val isRecordingAudio by vm.isRecordingAudio.collectAsStateWithLifecycle()
     val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
     val isMuted by vm.p2p.voiceCallEngine.isMuted.collectAsStateWithLifecycle()
     val isSpeakerOn by vm.p2p.voiceCallEngine.isSpeakerOn.collectAsStateWithLifecycle()
     val remoteVideoFrame by vm.remoteVideoFrame.collectAsStateWithLifecycle()
+    val webServerRunning by vm.webServerRunning.collectAsStateWithLifecycle()
+    val webServerPort by vm.webServerPort.collectAsStateWithLifecycle()
+    val pendingWebApproval by vm.pendingWebApproval.collectAsStateWithLifecycle()
+    val activeWebChallenge by vm.activeWebChallenge.collectAsStateWithLifecycle()
+    val webSessionCount by vm.webSessionCount.collectAsStateWithLifecycle()
+
+    val (webWifiUrl, webZeroTierUrl) = remember(webServerRunning, webServerPort, p2pState.localIp, p2pState.zeroTierIp) {
+        vm.getWebAccessUrls()
+    }
 
     val isArabic = when (settings.languageMode) {
         LanguageMode.AR_EG -> true
@@ -208,16 +225,12 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     var showInitialPairingFlow by remember { mutableStateOf(false) }
     var showPairingSuccessScreen by remember { mutableStateOf(false) }
     var showPairingSheet by remember { mutableStateOf(false) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
     var wasInPairingUi by remember { mutableStateOf(false) }
     var activeHeartBurstId by remember { mutableLongStateOf(0L) }
 
     val mustPairNow = showInitialPairingFlow ||
         (settings.onboardingCompleted && !settings.isPaired && !p2pState.isVerifiedSession && !showPairingSuccessScreen)
-
-    LaunchedEffect(Unit) {
-        delay(1100)
-        showSplash = false
-    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -391,7 +404,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     showSplash -> {
-                        SplashLaunchScreen(strings = strings)
+                        BaynanaIntroVideoSplash(onFinished = { showSplash = false })
                     }
                     !settings.onboardingCompleted -> {
                         when (onboardingStep) {
@@ -412,8 +425,8 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                         vm.restoreEncryptedBackup(
                                             uri = uri,
                                             password = pass,
-                                            donePrefix = if (isArabic) "تمت استعادة البيانات:" else "Restored items:",
-                                            errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file",
+                                            donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
+                                            errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file",
                                             markOnboarded = true,
                                             onResult = onResult
                                         )
@@ -448,6 +461,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             strings = strings,
                             pinEnabled = settings.pinLockEnabled,
                             biometricEnabled = settings.biometricLockEnabled,
+                            pinLockoutRemainingMsProvider = vm::getPinLockoutRemainingMs,
                             onVerifyPin = vm::unlockWithPin,
                             onBiometricSuccess = vm::unlockAppWithBiometric
                         )
@@ -470,14 +484,12 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             strings = strings,
                             p2pState = p2pState,
                             wifiPeers = wifiPeers,
-                            btPeers = btPeers,
                             isPaired = settings.isPaired,
                             myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
                             shareableCodeProvider = { vm.p2p.buildShareablePairingCode() },
                             onRefreshDiscovery = vm.p2p::refreshDiscovery,
                             onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
                             onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
-                            onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
                             onQrScanned = { raw -> vm.p2p.connectUsingPairingCode(raw) },
                             onConnectByCode = { code -> vm.p2p.connectUsingPairingCode(code) },
                             onDisconnect = vm.p2p::disconnectTransportOnly,
@@ -501,10 +513,6 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             vm.onChatScreenVisibleChanged(chatVisible)
                         }
 
-                        BackHandler(enabled = isHomeShowcaseMode && currentRoute == ROUTE_HOME) {
-                            isHomeShowcaseMode = false
-                        }
-
                         val tabs = remember(strings) {
                             listOf(
                                 NavTab(ROUTE_HOME, strings.navHome, Icons.Default.Home, "nav_home"),
@@ -523,6 +531,30 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                 launchSingleTop = true
                                 restoreState = true
                             }
+                        }
+
+                        BackHandler(enabled = isHomeShowcaseMode && currentRoute == ROUTE_HOME) {
+                            isHomeShowcaseMode = false
+                        }
+
+                        BackHandler(
+                            enabled = !isHomeShowcaseMode &&
+                                currentRoute != ROUTE_HOME &&
+                                currentRoute != ROUTE_LOVE_LETTERS &&
+                                !showPairingSheet &&
+                                !partnerDisconnectPrompt
+                        ) {
+                            navigateToTab(ROUTE_HOME)
+                        }
+
+                        BackHandler(
+                            enabled = !isHomeShowcaseMode &&
+                                currentRoute == ROUTE_HOME &&
+                                !showPairingSheet &&
+                                !showExitConfirmDialog &&
+                                !partnerDisconnectPrompt
+                        ) {
+                            showExitConfirmDialog = true
                         }
 
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -643,7 +675,6 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 onSaveEditedCover = vm::saveEditedHomeCover,
                                                 onRemoveCoverPhoto = vm::removeHomeCover,
                                                 onSetCoverMode = vm::setHomeCoverMode,
-                                                onSelectPreset = vm::setHomePreset,
                                                 onResetCover = vm::resetHomeCover,
                                                 onSaveProfile = vm::updateProfileAndSync,
                                                 onClearNotifications = vm::clearNotifications,
@@ -722,6 +753,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 strings = strings,
                                                 isArabic = isArabic,
                                                 memories = memories,
+                                                albums = albums,
                                                 notes = notes,
                                                 onAddMemoryMedia = vm::addMemoryMedia,
                                                 onToggleMemoryFavorite = vm::toggleMemoryFavorite,
@@ -733,7 +765,11 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     )
                                                 },
                                                 onSaveNote = vm::saveSharedNote,
-                                                onDeleteNote = vm::deleteNote
+                                                onToggleNoteFavorite = vm::toggleNoteFavorite,
+                                                onDeleteNote = vm::deleteNote,
+                                                onCreateAlbum = vm::createCustomAlbum,
+                                                onUpdateAlbum = vm::updateCustomAlbum,
+                                                onDeleteAlbum = vm::deleteCustomAlbum
                                             )
                                         }
 
@@ -763,20 +799,23 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 onSaveProfile = vm::updateProfileAndSync,
                                                 onUpdateSecurityLocks = vm::updateSecurityLocks,
                                                 onUpdateExtraSettings = vm::setExtraSettings,
+                                                onToggleStickerSuggestions = { enabled ->
+                                                    vm.setChatToggles(settings.walkieTalkieMode, enabled)
+                                                },
                                                 onExportEncryptedBackup = { uri, pass ->
                                                     vm.exportEncryptedBackup(
                                                         uri = uri,
                                                         password = pass,
-                                                        doneMsg = if (isArabic) "تم حفظ النسخة المشفرة" else "Encrypted backup saved",
-                                                        errMsg = if (isArabic) "فشل التصدير" else "Backup export failed"
+                                                        doneMsg = if (isArabic) "اتحفظت النسخة المشفرة" else "Encrypted backup saved",
+                                                        errMsg = if (isArabic) "مقدرناش نحفظ النسخة" else "Backup export failed"
                                                     )
                                                 },
                                                 onRestoreEncryptedBackup = { uri, pass ->
                                                     vm.restoreEncryptedBackup(
                                                         uri = uri,
                                                         password = pass,
-                                                        donePrefix = if (isArabic) "تمت الاستعادة:" else "Restored items:",
-                                                        errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file"
+                                                        donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
+                                                        errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file"
                                                     )
                                                 },
                                                 onUnpairKeepLocalData = {
@@ -791,7 +830,14 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                         showPairingSuccessScreen = false
                                                     }
                                                 },
-                                                onOpenPairing = { showPairingSheet = true }
+                                                onOpenPairing = { showPairingSheet = true },
+                                                webServerRunning = webServerRunning,
+                                                webServerPort = webServerPort,
+                                                webSessionCount = webSessionCount,
+                                                webWifiUrl = webWifiUrl,
+                                                webZeroTierUrl = webZeroTierUrl,
+                                                onToggleWebAccess = vm::setWebAccessEnabled,
+                                                onRevokeWebSessions = vm::revokeWebSessions
                                             )
                                         }
 
@@ -853,14 +899,12 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         strings = strings,
                         p2pState = p2pState,
                         wifiPeers = wifiPeers,
-                        btPeers = btPeers,
                         isPaired = settings.isPaired,
                         myQrPayloadProvider = { vm.p2p.buildMyQrPayloadJson() },
                         shareableCodeProvider = { vm.p2p.buildShareablePairingCode() },
                         onRefreshDiscovery = vm.p2p::refreshDiscovery,
                         onConnectWifiPeer = { peer -> vm.p2p.connectWifiPeer(peer) },
                         onConnectManualWifi = { host, port -> vm.p2p.connectWifiManual(host, port) },
-                        onConnectBtPeer = { peer -> vm.p2p.connectBluetoothPeer(peer) },
                         onQrScanned = { raw -> vm.p2p.connectUsingPairingCode(raw) },
                         onConnectByCode = { code -> vm.p2p.connectUsingPairingCode(code) },
                         onDisconnect = vm.p2p::disconnectTransportOnly,
@@ -877,6 +921,163 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         onVerifyPartnerCode = { enteredCode -> vm.p2p.verifyAndConfirmPartnerCode(enteredCode) },
                         onReject = { vm.p2p.rejectSasVerification() }
                     )
+                }
+
+                if (showExitConfirmDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showExitConfirmDialog = false },
+                        title = { Text(strings.exitAppTitle) },
+                        text = { Text(strings.exitAppBody) },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showExitConfirmDialog = false
+                                    (context as? android.app.Activity)?.finish()
+                                },
+                                modifier = Modifier.testTag("confirm_exit_app_btn")
+                            ) {
+                                Text(strings.exitAppConfirmBtn)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showExitConfirmDialog = false }) {
+                                Text(strings.cancelBtn)
+                            }
+                        }
+                    )
+                }
+
+                if (partnerDisconnectPrompt) {
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text(strings.partnerDisconnectedTitle) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(strings.partnerDisconnectedBody)
+                                OutlinedButton(
+                                    onClick = {
+                                        vm.p2p.confirmPartnerDisconnectKeepData()
+                                        showPairingSheet = false
+                                        showInitialPairingFlow = true
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_disconnect_keep_data_btn")
+                                ) {
+                                    Text(strings.keepDataSameFormatBtn)
+                                }
+                                Button(
+                                    onClick = {
+                                        vm.disconnectAndWipeAllData {
+                                            onboardingStep = OnboardingStep.WALKTHROUGH
+                                            showInitialPairingFlow = false
+                                            showPairingSheet = false
+                                            showPairingSuccessScreen = false
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_disconnect_wipe_btn")
+                                ) {
+                                    Text(strings.wipeAllDataNowBtn)
+                                }
+                            }
+                        },
+                        confirmButton = {}
+                    )
+                }
+
+                if (!showSplash && settings.onboardingCompleted && !isLocked) {
+                    pendingWebApproval?.let { req ->
+                        AlertDialog(
+                            onDismissRequest = { vm.rejectWebRequest(req.requestId) },
+                            title = { Text(strings.webAccessApprovalTitle) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(strings.webAccessApprovalBodyPrefix)
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = req.browserLabel,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = req.clientIp,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { vm.approveWebRequest(req.requestId) },
+                                    modifier = Modifier.testTag("web_approve_btn")
+                                ) {
+                                    Text(strings.webAccessApproveBtn)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { vm.rejectWebRequest(req.requestId) },
+                                    modifier = Modifier.testTag("web_reject_btn")
+                                ) {
+                                    Text(strings.webAccessRejectBtn)
+                                }
+                            }
+                        )
+                    }
+
+                    activeWebChallenge?.let { challenge ->
+                        AlertDialog(
+                            onDismissRequest = { vm.dismissWebCodeDialog(challenge.requestId) },
+                            title = { Text(strings.webAccessCodeTitle) },
+                            text = {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(strings.webAccessCodeBody)
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = challenge.code5.toCharArray().joinToString(" "),
+                                                style = MaterialTheme.typography.headlineMedium.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 6.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${challenge.browserLabel} (${challenge.clientIp})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = { vm.dismissWebCodeDialog(challenge.requestId) }) {
+                                    Text(strings.closeBtn)
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -983,7 +1184,7 @@ private fun HeartBurstOverlay(
 }
 
 private fun exportItemToSystemCalendar(context: android.content.Context, item: CalendarItemEntity) {
-    val startMillis = item.epochDay * 86_400_000L + item.timeMinutes * 60_000L
+    val startMillis = EpochDayUtils.epochDayToUtcMillis(item.epochDay) + item.timeMinutes * 60_000L
     val intent = Intent(Intent.ACTION_INSERT).apply {
         data = CalendarContract.Events.CONTENT_URI
         putExtra(CalendarContract.Events.TITLE, item.title)

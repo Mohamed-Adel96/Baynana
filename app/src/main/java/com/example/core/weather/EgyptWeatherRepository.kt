@@ -23,6 +23,8 @@ data class EgyptGovernorate(
 
 data class WeatherSnapshot(
     val tempCelsius: Double,
+    val tempMaxCelsius: Double? = null,
+    val tempMinCelsius: Double? = null,
     val emoji: String,
     val conditionAr: String,
     val conditionEn: String
@@ -450,7 +452,7 @@ object EgyptWeatherService {
 
     suspend fun fetchLiveWeatherByCoords(lat: Double, lon: Double): WeatherSnapshot? = withContext(Dispatchers.IO) {
         runCatching {
-            val endpoint = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day"
+            val endpoint = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
                 readTimeout = 5000
@@ -459,11 +461,15 @@ object EgyptWeatherService {
             try {
                 if (conn.responseCode !in 200..299) return@withContext null
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val current = JSONObject(body).getJSONObject("current")
+                val root = JSONObject(body)
+                val current = root.getJSONObject("current")
                 val temp = current.getDouble("temperature_2m")
                 val code = current.optInt("weather_code", 0)
                 val isDay = current.optInt("is_day", 1) == 1
-                mapWmoCode(code, isDay, temp)
+                val daily = root.optJSONObject("daily")
+                val maxTemp = daily?.optJSONArray("temperature_2m_max")?.optDouble(0)?.takeIf { !it.isNaN() }
+                val minTemp = daily?.optJSONArray("temperature_2m_min")?.optDouble(0)?.takeIf { !it.isNaN() }
+                mapWmoCode(code, isDay, temp, maxTemp, minTemp)
             } finally {
                 conn.disconnect()
             }
@@ -485,42 +491,60 @@ object EgyptWeatherService {
                 val cur = root.getJSONArray("current_condition").getJSONObject(0)
                 val temp = cur.getString("temp_C").toDouble()
                 val wCode = cur.optString("weatherCode", "113").toIntOrNull() ?: 113
-                mapWttrCode(wCode, temp)
+                val dayObj = root.optJSONArray("weather")?.optJSONObject(0)
+                val maxTemp = dayObj?.optString("maxtempC")?.toDoubleOrNull()
+                val minTemp = dayObj?.optString("mintempC")?.toDoubleOrNull()
+                mapWttrCode(wCode, temp, maxTemp, minTemp)
             } finally {
                 conn.disconnect()
             }
         }.getOrNull()
     }
 
-    private fun mapWttrCode(code: Int, temp: Double): WeatherSnapshot = when (code) {
-        113 -> WeatherSnapshot(temp, "☀️", "صافي", "Clear")
-        116 -> WeatherSnapshot(temp, "🌤️", "غائم جزئياً", "Partly Cloudy")
-        119, 122 -> WeatherSnapshot(temp, "☁️", "غائم", "Cloudy")
-        143, 248, 260 -> WeatherSnapshot(temp, "🌫️", "شبورة", "Foggy")
-        in 200..230, in 386..395 -> WeatherSnapshot(temp, "⛈️", "عاصفة رعدية", "Thunderstorm")
-        in 263..359 -> WeatherSnapshot(temp, "🌧️", "مطر", "Rainy")
-        else -> WeatherSnapshot(temp, "☀️", "معتدل", "Fair")
+    private fun mapWttrCode(
+        code: Int,
+        temp: Double,
+        maxTemp: Double? = null,
+        minTemp: Double? = null
+    ): WeatherSnapshot = when (code) {
+        113 -> WeatherSnapshot(temp, maxTemp, minTemp, "☀️", "صافي", "Clear")
+        116 -> WeatherSnapshot(temp, maxTemp, minTemp, "🌤️", "غائم جزئياً", "Partly Cloudy")
+        119, 122 -> WeatherSnapshot(temp, maxTemp, minTemp, "☁️", "غائم", "Cloudy")
+        143, 248, 260 -> WeatherSnapshot(temp, maxTemp, minTemp, "🌫️", "شبورة", "Foggy")
+        in 200..230, in 386..395 -> WeatherSnapshot(temp, maxTemp, minTemp, "⛈️", "عاصفة رعدية", "Thunderstorm")
+        in 263..359 -> WeatherSnapshot(temp, maxTemp, minTemp, "🌧️", "مطر", "Rainy")
+        else -> WeatherSnapshot(temp, maxTemp, minTemp, "☀️", "معتدل", "Fair")
     }
 
-    private fun mapWmoCode(code: Int, isDay: Boolean, temp: Double): WeatherSnapshot {
+    private fun mapWmoCode(
+        code: Int,
+        isDay: Boolean,
+        temp: Double,
+        maxTemp: Double? = null,
+        minTemp: Double? = null
+    ): WeatherSnapshot {
         return when (code) {
             0 -> WeatherSnapshot(
                 temp,
+                maxTemp,
+                minTemp,
                 if (isDay) "☀️" else "🌙",
                 if (isDay) "صافي" else "سماء صافية",
                 if (isDay) "Clear" else "Clear Night"
             )
             1, 2 -> WeatherSnapshot(
                 temp,
+                maxTemp,
+                minTemp,
                 if (isDay) "🌤️" else "🌙",
                 "غائم جزئياً",
                 "Partly Cloudy"
             )
-            3 -> WeatherSnapshot(temp, "☁️", "غائم", "Cloudy")
-            45, 48 -> WeatherSnapshot(temp, "🌫️", "شبورة", "Foggy")
-            51, 53, 55, 61, 63, 65, 80, 81, 82 -> WeatherSnapshot(temp, "🌧️", "مطر", "Rainy")
-            95, 96, 99 -> WeatherSnapshot(temp, "⛈️", "عاصفة رعدية", "Thunderstorm")
-            else -> WeatherSnapshot(temp, if (isDay) "☀️" else "🌙", "معتدل", "Fair")
+            3 -> WeatherSnapshot(temp, maxTemp, minTemp, "☁️", "غائم", "Cloudy")
+            45, 48 -> WeatherSnapshot(temp, maxTemp, minTemp, "🌫️", "شبورة", "Foggy")
+            51, 53, 55, 61, 63, 65, 80, 81, 82 -> WeatherSnapshot(temp, maxTemp, minTemp, "🌧️", "مطر", "Rainy")
+            95, 96, 99 -> WeatherSnapshot(temp, maxTemp, minTemp, "⛈️", "عاصفة رعدية", "Thunderstorm")
+            else -> WeatherSnapshot(temp, maxTemp, minTemp, if (isDay) "☀️" else "🌙", "معتدل", "Fair")
         }
     }
 }

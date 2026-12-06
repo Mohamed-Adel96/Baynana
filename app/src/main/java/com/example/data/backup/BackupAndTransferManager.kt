@@ -10,7 +10,9 @@ import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.util.Base64
 import com.example.core.crypto.CryptoManager
+import com.example.core.time.EpochDayUtils
 import com.example.data.db.ActivityNotificationEntity
+import com.example.data.db.AlbumEntity
 import com.example.data.db.BaynanaDatabase
 import com.example.data.db.CalendarItemEntity
 import com.example.data.db.ChatMessageEntity
@@ -26,7 +28,9 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.first
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -43,6 +47,8 @@ data class ProfileBackup(
     val myMood: String = "🥰",
     val myWeather: String = "☀️",
     val myLocationLabel: String = "",
+    val myStatusMessage: String = "",
+    val myGender: String = "",
     val mySocialLinks: List<SocialLinkItem> = emptyList(),
     val myAvatarBase64: String? = null,
     val homeCoverBase64: String? = null,
@@ -55,11 +61,12 @@ data class ProfileBackup(
 
 @JsonClass(generateAdapter = true)
 data class EncryptedArchiveBundle(
-    val version: Int = 2,
+    val version: Int = 3,
     val exportedAt: Long = System.currentTimeMillis(),
     val profile: ProfileBackup? = null,
     val messages: List<ChatMessageBackup> = emptyList(),
     val memories: List<MemoryPhotoBackup> = emptyList(),
+    val albums: List<AlbumBackup> = emptyList(),
     val letters: List<LoveLetterBackup> = emptyList(),
     val notes: List<SharedNoteBackup> = emptyList(),
     val calendarItems: List<CalendarBackup> = emptyList(),
@@ -110,6 +117,15 @@ data class LoveLetterBackup(
 )
 
 @JsonClass(generateAdapter = true)
+data class AlbumBackup(
+    val id: String,
+    val name: String,
+    val coverBase64: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@JsonClass(generateAdapter = true)
 data class SharedNoteBackup(
     val id: String,
     val title: String,
@@ -118,6 +134,7 @@ data class SharedNoteBackup(
     val authorId: String,
     val displayEpochDay: Long,
     val isDraft: Boolean = false,
+    val isFavorite: Boolean = false,
     val updatedAt: Long
 )
 
@@ -129,6 +146,7 @@ data class CalendarBackup(
     val notes: String,
     val epochDay: Long,
     val timeMinutes: Int,
+    val alertMinutes: Int = -1,
     val countFromDayOne: Boolean,
     val repeatAnnually: Boolean,
     val showOnHome: Boolean,
@@ -170,6 +188,8 @@ class BackupAndTransferManager(
                 myMood = s.myMood,
                 myWeather = s.myWeather,
                 myLocationLabel = s.myLocationLabel,
+                myStatusMessage = s.myStatusMessage,
+                myGender = s.myGender,
                 mySocialLinks = s.mySocialLinks,
                 myAvatarBase64 = encodeFileSafe(s.myAvatarPath, maxBytes = 12 * 1024 * 1024),
                 homeCoverBase64 = encodeFileSafe(s.homeCoverUri, maxBytes = 12 * 1024 * 1024),
@@ -181,7 +201,7 @@ class BackupAndTransferManager(
             )
 
             val bundle = EncryptedArchiveBundle(
-                version = 2,
+                version = 3,
                 profile = profile,
                 messages = db.chatDao().getAllMessages().map {
                     ChatMessageBackup(
@@ -212,6 +232,15 @@ class BackupAndTransferManager(
                         updatedAt = it.updatedAt
                     )
                 },
+                albums = db.albumDao().getAllAlbums().map {
+                    AlbumBackup(
+                        id = it.id,
+                        name = it.name,
+                        coverBase64 = encodeFileSafe(it.coverPath, maxBytes = 10 * 1024 * 1024),
+                        createdAt = it.updatedAt,
+                        updatedAt = it.updatedAt
+                    )
+                },
                 letters = db.loveLetterDao().getAllLetters().map {
                     LoveLetterBackup(
                         it.id, it.senderId, it.senderName, it.title, it.body,
@@ -221,13 +250,14 @@ class BackupAndTransferManager(
                 notes = db.sharedNoteDao().getAllNotes().map {
                     SharedNoteBackup(
                         it.id, it.title, it.content, it.mode, it.authorId,
-                        it.displayEpochDay, it.isDraft, it.updatedAt
+                        it.displayEpochDay, it.isDraft, it.isFavorite, it.updatedAt
                     )
                 },
                 calendarItems = db.calendarDao().getAllItems().map {
                     CalendarBackup(
                         it.id, it.kind, it.title, it.notes, it.epochDay, it.timeMinutes,
-                        it.countFromDayOne, it.repeatAnnually, it.showOnHome, it.colorTag, it.updatedAt
+                        it.alertMinutes, it.countFromDayOne, it.repeatAnnually,
+                        it.showOnHome, it.colorTag, it.updatedAt
                     )
                 }
             )
@@ -242,9 +272,11 @@ class BackupAndTransferManager(
 
     suspend fun importEncryptedArchive(uri: Uri, password: String): Int {
         return runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return 0
+            val bytes = context.contentResolver.openInputStream(uri)?.use {
+                readBoundedBytes(it, MAX_ARCHIVE_IMPORT_BYTES)
+            } ?: return -1
             val json = String(crypto.decryptBackupWithPassword(bytes, password), Charsets.UTF_8)
-            val bundle = bundleAdapter.fromJson(json) ?: return 0
+            val bundle = bundleAdapter.fromJson(json) ?: return -1
 
             bundle.profile?.let { p ->
                 val avatarPath = writeRestoredFile("avatar_${System.currentTimeMillis()}.jpg", p.myAvatarBase64)
@@ -258,6 +290,8 @@ class BackupAndTransferManager(
                     mood = p.myMood,
                     weather = p.myWeather,
                     locationLabel = p.myLocationLabel,
+                    statusMessage = p.myStatusMessage,
+                    gender = p.myGender,
                     birthdayEpochDay = p.myBirthdayEpochDay,
                     socialLinks = p.mySocialLinks,
                     avatarPath = avatarPath
@@ -311,6 +345,17 @@ class BackupAndTransferManager(
                 }
             }
 
+            bundle.albums.forEach { a ->
+                val albumCoverPath = writeRestoredFile("album_${a.id}.jpg", a.coverBase64)
+                db.albumDao().upsert(
+                    AlbumEntity(
+                        id = a.id,
+                        name = a.name,
+                        coverPath = albumCoverPath,
+                        updatedAt = a.updatedAt
+                    )
+                )
+            }
             bundle.letters.forEach {
                 db.loveLetterDao().upsert(
                     LoveLetterEntity(
@@ -323,20 +368,29 @@ class BackupAndTransferManager(
                 db.sharedNoteDao().upsert(
                     SharedNoteEntity(
                         it.id, it.title, it.content, it.mode, it.authorId,
-                        it.displayEpochDay, it.isDraft, it.updatedAt
+                        it.displayEpochDay, it.isDraft, it.isFavorite, it.updatedAt
                     )
                 )
             }
             bundle.calendarItems.forEach {
                 db.calendarDao().upsert(
                     CalendarItemEntity(
-                        it.id, it.kind, it.title, it.notes, it.epochDay,
-                        it.timeMinutes, it.countFromDayOne, it.repeatAnnually,
-                        it.showOnHome, it.colorTag, it.updatedAt
+                        id = it.id,
+                        kind = it.kind,
+                        title = it.title,
+                        notes = it.notes,
+                        epochDay = it.epochDay,
+                        timeMinutes = it.timeMinutes,
+                        countFromDayOne = it.countFromDayOne,
+                        repeatAnnually = it.repeatAnnually,
+                        showOnHome = it.showOnHome,
+                        colorTag = it.colorTag,
+                        alertMinutes = it.alertMinutes,
+                        updatedAt = it.updatedAt
                     )
                 )
             }
-            msgs.size + bundle.memories.size + bundle.letters.size + bundle.notes.size + bundle.calendarItems.size
+            msgs.size + bundle.memories.size + bundle.albums.size + bundle.letters.size + bundle.notes.size + bundle.calendarItems.size
         }.getOrDefault(-1)
     }
 
@@ -351,7 +405,7 @@ class BackupAndTransferManager(
     }
 
     private fun writeRestoredFile(fileName: String, base64: String?): String? {
-        if (base64.isNullOrBlank()) return null
+        if (base64.isNullOrBlank() || base64.length > MAX_RESTORE_BASE64_LEN) return null
         return runCatching {
             val raw = Base64.decode(base64, Base64.NO_WRAP)
             val baseDir = File(context.filesDir, "restored_media").apply { mkdirs() }
@@ -361,6 +415,20 @@ class BackupAndTransferManager(
             out.writeBytes(raw)
             out.absolutePath
         }.getOrNull()
+    }
+
+    private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
     }
 
     suspend fun exportChatHistoryTxt(uri: Uri, myName: String, partnerName: String): Boolean {
@@ -389,7 +457,10 @@ class BackupAndTransferManager(
 
     suspend fun importExternalChatTxt(uri: Uri, mySenderNameHint: String): Int {
         return runCatching {
-            val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: return 0
+            val rawBytes = context.contentResolver.openInputStream(uri)?.use {
+                readBoundedBytes(it, MAX_CHAT_TXT_IMPORT_BYTES)
+            } ?: return 0
+            val content = String(rawBytes, Charsets.UTF_8)
             val existingKeys = db.chatDao().getAllMessages()
                 .map { "${it.senderId}|${it.text}" }
                 .toHashSet()
@@ -427,7 +498,7 @@ class BackupAndTransferManager(
                             msgType = "TEXT",
                             text = body,
                             status = "READ",
-                            epochDay = ts / 86_400_000L,
+                            epochDay = EpochDayUtils.millisToLocalEpochDay(ts),
                             createdAt = ts
                         )
                     )
@@ -485,7 +556,7 @@ class BackupAndTransferManager(
     }
 
     fun exportEventToSystemCalendar(item: CalendarItemEntity) {
-        val startMillis = item.epochDay * 86_400_000L + item.timeMinutes * 60_000L
+        val startMillis = EpochDayUtils.epochDayToUtcMillis(item.epochDay) + item.timeMinutes * 60_000L
         val intent = Intent(Intent.ACTION_INSERT).apply {
             data = CalendarContract.Events.CONTENT_URI
             putExtra(CalendarContract.Events.TITLE, item.title)
@@ -495,5 +566,11 @@ class BackupAndTransferManager(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    companion object {
+        private const val MAX_ARCHIVE_IMPORT_BYTES = 128 * 1024 * 1024
+        private const val MAX_CHAT_TXT_IMPORT_BYTES = 16 * 1024 * 1024
+        private const val MAX_RESTORE_BASE64_LEN = 35_000_000
     }
 }

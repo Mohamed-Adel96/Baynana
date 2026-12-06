@@ -80,7 +80,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFE56B82,
             secondaryHex = 0xFFFFD6DE,
             animStyle = StickerAnimStyle.PULSE,
-            keywords = listOf("بحبك", "love", "heart", "قلب", "حبيبي", "حبيبتي")
+            keywords = listOf("بحبك", "بعشقك", "love", "heart", "قلب", "قلبي", "حبيبي", "حبيبتي", "💖", "💗", "❤️", "❤", "♥", "💕", "🩷")
         ),
         RomanticSticker(
             id = "stk_miss_you",
@@ -91,7 +91,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFC9788B,
             secondaryHex = 0xFFFCE4DF,
             animStyle = StickerAnimStyle.FLOAT_BOUNCE,
-            keywords = listOf("وحشتني", "وحشتيني", "miss", "مفتقدك", "فينك")
+            keywords = listOf("وحشتني", "وحشتيني", "اشتقتلك", "miss", "مفتقدك", "فينك", "🥺")
         ),
         RomanticSticker(
             id = "stk_kiss",
@@ -102,7 +102,18 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFDF687F,
             secondaryHex = 0xFFFFE0E6,
             animStyle = StickerAnimStyle.PULSE,
-            keywords = listOf("بوسة", "kiss", "muah", "مواه", "أمواه")
+            keywords = listOf("بوسة", "kiss", "muah", "مواه", "أمواه", "😘", "💋")
+        ),
+        RomanticSticker(
+            id = "stk_thank_you",
+            packId = "hearts",
+            emoji = "💐💝",
+            labelAr = "تسلملي يا غالي",
+            labelEn = "Thank You Love",
+            primaryHex = 0xFFD96F8B,
+            secondaryHex = 0xFFFFEBF0,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("شكرا", "شكراً", "تسلم", "تسلمي", "thanks", "thank", "مرسي", "🙏", "💐")
         ),
         // Bears pack
         RomanticSticker(
@@ -114,7 +125,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFD08C72,
             secondaryHex = 0xFFFFE7DD,
             animStyle = StickerAnimStyle.WIGGLE,
-            keywords = listOf("حضن", "hug", "دفا", "cuddle", "تعبان")
+            keywords = listOf("حضن", "احضنك", "hug", "دفا", "cuddle", "تعبان", "تعبانة", "برد", "🫂", "🧸")
         ),
         RomanticSticker(
             id = "stk_bear_sorry",
@@ -125,7 +136,18 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFAE8376,
             secondaryHex = 0xFFF6E8E2,
             animStyle = StickerAnimStyle.WIGGLE,
-            keywords = listOf("اسف", "آسف", "حقك", "sorry", "زعلان", "زعلانة")
+            keywords = listOf("اسف", "آسف", "اسفة", "آسفة", "حقك", "sorry", "زعلان", "زعلانة", "سامحني", "🌷")
+        ),
+        RomanticSticker(
+            id = "stk_bear_ok",
+            packId = "bears",
+            emoji = "🐻👌",
+            labelAr = "حاضر يا روحي",
+            labelEn = "Okay Sweetie",
+            primaryHex = 0xFFB87F66,
+            secondaryHex = 0xFFFFEFE6,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("حاضر", "تمام", "ماشي", "اوك", "ok", "okay", "sure", "👍", "👌")
         ),
         // Bunnies pack
         RomanticSticker(
@@ -137,7 +159,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFE28E9D,
             secondaryHex = 0xFFFFF0EB,
             animStyle = StickerAnimStyle.ORBIT_SPARKLE,
-            keywords = listOf("صباح", "morning", "قهوة", "coffee", "شاي", "صاحي")
+            keywords = listOf("صباح", "صباحو", "morning", "صاحي", "نورت", "ورد", "🌸", "🌹", "☀️")
         ),
         RomanticSticker(
             id = "stk_bunny_cheers",
@@ -148,7 +170,18 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFD49B54,
             secondaryHex = 0xFFFFF1DB,
             animStyle = StickerAnimStyle.ORBIT_SPARKLE,
-            keywords = listOf("مبروك", "عيد", "سنة", "anniversary", "happy", "فرح")
+            keywords = listOf("مبروك", "عيد", "سنة", "ميلاد", "anniversary", "birthday", "happy", "فرح", "خطوبة", "🎂", "🎉", "💍")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_laugh",
+            packId = "bunnies",
+            emoji = "🐰😂",
+            labelAr = "عسل قوي",
+            labelEn = "So Funny!",
+            primaryHex = 0xFFE58697,
+            secondaryHex = 0xFFFFEEF2,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("هههه", "ضحك", "مضحك", "haha", "lol", "عسل", "دمك", "😂", "🤣")
         ),
         // Cats pack
         RomanticSticker(
@@ -160,7 +193,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFF7B678A,
             secondaryHex = 0xFFEBE2F5,
             animStyle = StickerAnimStyle.FLOAT_BOUNCE,
-            keywords = listOf("تصبح", "night", "نوم", "sleep", "قمر", "مساء")
+            keywords = listOf("تصبح", "تصبحي", "night", "نوم", "sleep", "نعسان", "نعسانة", "مساء", "🌙", "😴")
         ),
         RomanticSticker(
             id = "stk_cat_coffee",
@@ -171,7 +204,18 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFB87968,
             secondaryHex = 0xFFFFF0E8,
             animStyle = StickerAnimStyle.PULSE,
-            keywords = listOf("قهوة", "coffee", "شاي", "فطار")
+            keywords = listOf("قهوة", "نسكافيه", "coffee", "شاي", "فطار", "عشا", "غدا", "جعان", "أكل", "☕")
+        ),
+        RomanticSticker(
+            id = "stk_cat_get_well",
+            packId = "cats",
+            emoji = "🐱🍵",
+            labelAr = "ألف سلامة عليك",
+            labelEn = "Get Well Soon",
+            primaryHex = 0xFF6B9C88,
+            secondaryHex = 0xFFE6F7EF,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("سلامتك", "سلامة", "مريض", "صداع", "بردان", "sick", "well", "🍵")
         ),
         // Egyptian Vibes animated emojis
         RomanticSticker(
@@ -183,7 +227,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFE56B82,
             secondaryHex = 0xFFFFE5EA,
             animStyle = StickerAnimStyle.PULSE,
-            keywords = listOf("❤️", "قلب", "love"),
+            keywords = listOf("❤️", "❤", "♡", "قلب", "حب", "love"),
             isAnimatedEmojiOnly = true
         ),
         RomanticSticker(
@@ -195,7 +239,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFE6917C,
             secondaryHex = 0xFFFFECE6,
             animStyle = StickerAnimStyle.FLOAT_BOUNCE,
-            keywords = listOf("فرحان", "سعيد", "happy", "cute", "قمر", "روحي"),
+            keywords = listOf("🥰", "😍", "فرحان", "سعيد", "مبسوط", "happy", "cute", "روحي", "عيوني"),
             isAnimatedEmojiOnly = true
         ),
         RomanticSticker(
@@ -207,7 +251,7 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFD88494,
             secondaryHex = 0xFFFFEAF0,
             animStyle = StickerAnimStyle.WIGGLE,
-            keywords = listOf("مكسوف", "shy", "blush", "حلو", "جميل"),
+            keywords = listOf("☺️", "😊", "مكسوف", "مكسوفة", "shy", "blush", "حلو", "جميل", "جميلة"),
             isAnimatedEmojiOnly = true
         ),
         RomanticSticker(
@@ -219,7 +263,19 @@ object RomanticStickerCatalog {
             primaryHex = 0xFFD7A05A,
             secondaryHex = 0xFFFFF4E0,
             animStyle = StickerAnimStyle.ORBIT_SPARKLE,
-            keywords = listOf("تحفة", "قمر", "wow", "amazing", "شياكة"),
+            keywords = listOf("🤩", "✨", "تحفة", "قمر", "منور", "wow", "amazing", "شياكة"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_cry_miss",
+            packId = "egyptian",
+            emoji = "🥹",
+            labelAr = "دموع الفرح",
+            labelEn = "Touched",
+            primaryHex = 0xFF7D92C4,
+            secondaryHex = 0xFFEBF1FF,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("🥹", "😢", "😭", "دموع", "زعل", "cry"),
             isAnimatedEmojiOnly = true
         )
     )
@@ -229,12 +285,21 @@ object RomanticStickerCatalog {
     fun stickersForEnabledPacks(enabledPacks: Set<String>): List<RomanticSticker> =
         allStickers.filter { enabledPacks.isEmpty() || it.packId in enabledPacks }
 
-    fun suggestForInput(text: String): List<RomanticSticker> {
+    fun suggestForInput(text: String, enabledPacks: Set<String> = emptySet()): List<RomanticSticker> {
         val clean = text.trim().lowercase()
-        if (clean.length < 2) return emptyList()
-        return allStickers.filter { sticker ->
-            sticker.keywords.any { kw -> clean.contains(kw.lowercase()) }
-        }.take(5)
+        if (clean.isEmpty()) return emptyList()
+        val pool = stickersForEnabledPacks(enabledPacks)
+        return pool.filter { sticker ->
+            sticker.keywords.any { kw ->
+                val lowerKw = kw.lowercase()
+                val isEmojiOrSymbol = lowerKw.any { !it.isLetterOrDigit() }
+                if (isEmojiOrSymbol) {
+                    clean.contains(lowerKw)
+                } else {
+                    clean.length >= 2 && clean.contains(lowerKw)
+                }
+            }
+        }.take(6)
     }
 }
 

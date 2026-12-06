@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,7 +61,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LoveLettersScreen(
     strings: AppStrings,
@@ -234,8 +236,18 @@ fun LoveLettersScreen(
                         }
                     }
                     Text(strings.scheduleDeliveryLabel, style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to strings.deliverNow, 1 to strings.deliverLater1Hr, 12 to strings.deliverTomorrow).forEach { (hrs, lbl) ->
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            0 to strings.deliverNow,
+                            1 to strings.deliverLater1Hr,
+                            24 to strings.deliverTomorrow,
+                            72 to strings.deliverIn3Days,
+                            168 to strings.deliverIn7Days,
+                            240 to strings.deliverIn10Days
+                        ).forEach { (hrs, lbl) ->
                             FilterChip(
                                 selected = delayHours == hrs,
                                 onClick = { delayHours = hrs },

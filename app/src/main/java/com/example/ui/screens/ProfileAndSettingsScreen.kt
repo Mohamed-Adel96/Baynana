@@ -117,6 +117,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.p2p.P2pUiState
+import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.LanguageMode
@@ -128,10 +129,7 @@ import com.example.ui.theme.HeartGlow
 import com.example.ui.theme.ThemeMode
 import java.io.File
 import java.security.MessageDigest
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 
 private data class SocialPlatformSpec(
@@ -176,24 +174,29 @@ fun ProfileAndSettingsScreen(
         mood: String,
         weather: String,
         locationLabel: String,
+        statusMessage: String,
+        gender: String,
         birthdayEpochDay: Long?,
         socialLinks: List<SocialLinkItem>,
         avatarUri: Uri?
     ) -> Unit,
     onUpdateSecurityLocks: (pin: String?, pinEnabled: Boolean, biometricEnabled: Boolean) -> Unit,
     onUpdateExtraSettings: (tempUnit: String, photoQuality: String, previewDayCount: Boolean) -> Unit,
+    onToggleStickerSuggestions: (Boolean) -> Unit = {},
     onExportEncryptedBackup: (Uri, String) -> Unit,
     onRestoreEncryptedBackup: (Uri, String) -> Unit,
     onUnpairKeepLocalData: () -> Unit,
     onUnpairAndWipeAllData: () -> Unit,
-    onOpenPairing: () -> Unit
+    onOpenPairing: () -> Unit,
+    webServerRunning: Boolean = false,
+    webServerPort: Int = 8787,
+    webSessionCount: Int = 0,
+    webWifiUrl: String? = null,
+    webZeroTierUrl: String? = null,
+    onToggleWebAccess: (Boolean) -> Unit = {},
+    onRevokeWebSessions: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val sdf = remember {
-        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-    }
 
     var showMyFullDetailsDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
@@ -344,7 +347,13 @@ fun ProfileAndSettingsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                val genderTag = when (settings.myGender.uppercase(Locale.US)) {
+                                    "MALE" -> "♂ ${strings.genderMale}"
+                                    "FEMALE" -> "♀ ${strings.genderFemale}"
+                                    else -> null
+                                }
                                 val metaParts = buildList {
+                                    genderTag?.let { add(it) }
                                     settings.myAge?.let { add(if (isArabic) "$it سنة" else "Age $it") }
                                     if (settings.myCity.isNotBlank()) add("${settings.myCity}، ${settings.myGovernorate}")
                                 }
@@ -353,6 +362,15 @@ fun ProfileAndSettingsScreen(
                                         text = metaParts.joinToString(" • "),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (settings.myStatusMessage.isNotBlank()) {
+                                    Text(
+                                        text = "💬 ${settings.myStatusMessage}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 settings.myBirthdayEpochDay?.let { epoch ->
@@ -366,7 +384,7 @@ fun ProfileAndSettingsScreen(
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(
-                                            sdf.format(Date(epoch * 86_400_000L)),
+                                            EpochDayUtils.formatEpochDayUtc(epoch),
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
@@ -545,6 +563,26 @@ fun ProfileAndSettingsScreen(
                                 }
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(strings.stickerSuggestionsLabel)
+                                Text(
+                                    text = strings.stickerSuggestionsDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = settings.stickerSuggestionsEnabled,
+                                onCheckedChange = onToggleStickerSuggestions,
+                                modifier = Modifier.testTag("settings_sticker_suggest_switch")
+                            )
+                        }
                     }
                 }
             }
@@ -613,6 +651,148 @@ fun ProfileAndSettingsScreen(
                             Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(strings.deviceInfoBtn)
+                        }
+                    }
+                }
+            }
+
+            // Browser Access (Web & Desktop / Computer Mode)
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.webAccessTitle, style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = strings.webAccessDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.webAccessToggleLabel,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = settings.webAccessEnabled,
+                                onCheckedChange = onToggleWebAccess,
+                                modifier = Modifier.testTag("web_access_switch")
+                            )
+                        }
+                        if (settings.webAccessEnabled) {
+                            val activeWifiUrl = webWifiUrl ?: if (webServerRunning) "http://127.0.0.1:$webServerPort" else null
+                            activeWifiUrl?.let { url ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = strings.webAccessWifiUrlLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = url,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(onClick = { copyToClipboard(context, url) }) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
+                                        }
+                                    }
+                                }
+                            }
+                            webZeroTierUrl?.let { ztUrl ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = strings.webAccessZeroTierUrlLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = ztUrl,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(onClick = { copyToClipboard(context, ztUrl) }) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(ztUrl)).apply {
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${strings.webAccessActiveSessionsPrefix} $webSessionCount",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (webSessionCount > 0) {
+                                    TextButton(
+                                        onClick = onRevokeWebSessions,
+                                        modifier = Modifier.testTag("web_revoke_sessions_btn")
+                                    ) {
+                                        Text(strings.webAccessRevokeBtn, color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -720,6 +900,17 @@ fun ProfileAndSettingsScreen(
                         }
                     }
 
+                    when (settings.myGender.uppercase(Locale.US)) {
+                        "MALE" -> Text("${strings.genderLabel}: ♂ ${strings.genderMale}", style = MaterialTheme.typography.bodyLarge)
+                        "FEMALE" -> Text("${strings.genderLabel}: ♀ ${strings.genderFemale}", style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (settings.myStatusMessage.isNotBlank()) {
+                        Text(
+                            text = "${strings.statusMessageLabel}: ${settings.myStatusMessage}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     settings.myAge?.let {
                         Text(
                             text = "${strings.ageLabel}: $it",
@@ -728,7 +919,7 @@ fun ProfileAndSettingsScreen(
                     }
                     settings.myBirthdayEpochDay?.let { epoch ->
                         Text(
-                            text = "${strings.birthdayLabel}: ${sdf.format(Date(epoch * 86_400_000L))}",
+                            text = "${strings.birthdayLabel}: ${EpochDayUtils.formatEpochDayUtc(epoch)}",
                             style = MaterialTheme.typography.bodyLarge
                         )
                     }
@@ -985,6 +1176,8 @@ fun EditProfileDialog(
         mood: String,
         weather: String,
         locationLabel: String,
+        statusMessage: String,
+        gender: String,
         birthdayEpochDay: Long?,
         socialLinks: List<SocialLinkItem>,
         avatarUri: Uri?
@@ -992,17 +1185,14 @@ fun EditProfileDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val sdf = remember {
-        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-    }
 
     var name by remember { mutableStateOf(settings.myDisplayName) }
     var myNick by remember { mutableStateOf(settings.myNickname) }
+    var statusMsg by remember { mutableStateOf(settings.myStatusMessage) }
+    var gender by remember { mutableStateOf(settings.myGender) }
     var bdayEpoch by remember { mutableStateOf(settings.myBirthdayEpochDay) }
     val calculatedAge = remember(bdayEpoch, settings.myAge) {
-        calculateAgeFromEpochDay(bdayEpoch) ?: settings.myAge
+        EpochDayUtils.calculateAgeFromEpochDay(bdayEpoch) ?: settings.myAge
     }
     var selectedGov by remember {
         mutableStateOf(
@@ -1123,6 +1313,38 @@ fun EditProfileDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = statusMsg,
+                    onValueChange = { statusMsg = it },
+                    label = { Text(strings.statusMessageLabel) },
+                    placeholder = { Text(strings.statusMessageHint) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_profile_status_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.genderLabel,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FilterChip(
+                        selected = gender == "MALE",
+                        onClick = { gender = if (gender == "MALE") "" else "MALE" },
+                        label = { Text(strings.genderMale) },
+                        modifier = Modifier.testTag("edit_profile_gender_male")
+                    )
+                    FilterChip(
+                        selected = gender == "FEMALE",
+                        onClick = { gender = if (gender == "FEMALE") "" else "FEMALE" },
+                        label = { Text(strings.genderFemale) },
+                        modifier = Modifier.testTag("edit_profile_gender_female")
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1130,7 +1352,7 @@ fun EditProfileDialog(
                 ) {
                     Box(modifier = Modifier.weight(1.45f)) {
                         OutlinedTextField(
-                            value = bdayEpoch?.let { sdf.format(Date(it * 86_400_000L)) } ?: "",
+                            value = bdayEpoch?.let { EpochDayUtils.formatEpochDayUtc(it) } ?: "",
                             onValueChange = {},
                             readOnly = true,
                             label = {
@@ -1280,7 +1502,7 @@ fun EditProfileDialog(
                         }
                         if (draftSocialLinks.isEmpty()) {
                             Text(
-                                text = if (isArabic) "لا توجد روابط مضافة بعد" else "No links added yet",
+                                text = if (isArabic) "مفيش روابط متضافة لسه" else "No links added yet",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1315,6 +1537,8 @@ fun EditProfileDialog(
                         settings.myMood,
                         settings.myWeather,
                         "$cityStr، $govStr",
+                        statusMsg.trim(),
+                        gender,
                         bdayEpoch,
                         draftSocialLinks,
                         pickedAvatarUri
@@ -1330,8 +1554,9 @@ fun EditProfileDialog(
 
     if (showBdayPicker) {
         val nowMillis = remember { System.currentTimeMillis() }
+        val defaultBdayEpoch = remember { EpochDayUtils.ymdToEpochDay(2000, 0, 1) }
         val dpState = rememberDatePickerState(
-            initialSelectedDateMillis = (bdayEpoch ?: (946684800L / 86400L)) * 86_400_000L,
+            initialSelectedDateMillis = EpochDayUtils.epochDayToUtcMillis(bdayEpoch ?: defaultBdayEpoch),
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= nowMillis
             }
@@ -1341,7 +1566,7 @@ fun EditProfileDialog(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        dpState.selectedDateMillis?.let { bdayEpoch = it / 86_400_000L }
+                        dpState.selectedDateMillis?.let { bdayEpoch = EpochDayUtils.datePickerMillisToEpochDay(it) }
                         showBdayPicker = false
                     }
                 ) { Text(strings.saveBtn) }

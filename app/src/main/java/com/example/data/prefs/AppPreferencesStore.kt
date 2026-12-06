@@ -50,8 +50,12 @@ data class AppSettings(
     val myLat: Double? = null,
     val myLon: Double? = null,
     val myMood: String = "🥰",
+    val myStatusMessage: String = "",
+    val myGender: String = "",
     val myWeather: String = "☀️",
     val myWeatherTempC: Double? = null,
+    val myWeatherMaxC: Double? = null,
+    val myWeatherMinC: Double? = null,
     val myWeatherCondition: String = "",
     val myLocationLabel: String = "",
     val myBirthdayEpochDay: Long? = null,
@@ -61,8 +65,12 @@ data class AppSettings(
     val partnerNickname: String = "",
     val partnerDeviceModel: String = "",
     val partnerMood: String = "🥰",
+    val partnerStatusMessage: String = "",
+    val partnerGender: String = "",
     val partnerWeather: String = "🌤️",
     val partnerWeatherTempC: Double? = null,
+    val partnerWeatherMaxC: Double? = null,
+    val partnerWeatherMinC: Double? = null,
     val partnerWeatherCondition: String = "",
     val partnerAge: Int? = null,
     val partnerBirthdayEpochDay: Long? = null,
@@ -71,7 +79,6 @@ data class AppSettings(
     val partnerSocialLinks: List<SocialLinkItem> = emptyList(),
     val lastPartnerHost: String = "",
     val lastPartnerPort: Int = 0,
-    val lastPartnerBtAddress: String = "",
     val isPaired: Boolean = false,
     val lastPairedAt: Long = 0L,
     val homeCoverUri: String? = null,
@@ -86,6 +93,7 @@ data class AppSettings(
     val temperatureUnit: String = "C",
     val photoUploadQuality: String = "ORIGINAL",
     val previewDayCountInNotif: Boolean = true,
+    val webAccessEnabled: Boolean = false,
     val enabledStickerPacks: Set<String> = setOf("hearts", "bears", "bunnies", "cats", "egyptian")
 )
 
@@ -129,8 +137,12 @@ class AppPreferencesStore(private val context: Context) {
             myLat = prefs[KEY_MY_LAT],
             myLon = prefs[KEY_MY_LON],
             myMood = prefs[KEY_MY_MOOD] ?: "🥰",
+            myStatusMessage = prefs[KEY_MY_STATUS_MSG] ?: "",
+            myGender = prefs[KEY_MY_GENDER] ?: "",
             myWeather = prefs[KEY_MY_WEATHER] ?: "☀️",
             myWeatherTempC = prefs[KEY_MY_WEATHER_TEMP],
+            myWeatherMaxC = prefs[KEY_MY_WEATHER_MAX],
+            myWeatherMinC = prefs[KEY_MY_WEATHER_MIN],
             myWeatherCondition = prefs[KEY_MY_WEATHER_COND] ?: "",
             myLocationLabel = prefs[KEY_MY_LOC] ?: "",
             myBirthdayEpochDay = prefs[KEY_MY_BDAY],
@@ -140,8 +152,12 @@ class AppPreferencesStore(private val context: Context) {
             partnerNickname = prefs[KEY_PARTNER_NICKNAME] ?: "",
             partnerDeviceModel = prefs[KEY_PARTNER_DEVICE] ?: "",
             partnerMood = prefs[KEY_PARTNER_MOOD] ?: "🥰",
+            partnerStatusMessage = prefs[KEY_PARTNER_STATUS_MSG] ?: "",
+            partnerGender = prefs[KEY_PARTNER_GENDER] ?: "",
             partnerWeather = prefs[KEY_PARTNER_WEATHER] ?: "🌤️",
             partnerWeatherTempC = prefs[KEY_PARTNER_WEATHER_TEMP],
+            partnerWeatherMaxC = prefs[KEY_PARTNER_WEATHER_MAX],
+            partnerWeatherMinC = prefs[KEY_PARTNER_WEATHER_MIN],
             partnerWeatherCondition = prefs[KEY_PARTNER_WEATHER_COND] ?: "",
             partnerAge = prefs[KEY_PARTNER_AGE],
             partnerBirthdayEpochDay = prefs[KEY_PARTNER_BDAY],
@@ -150,7 +166,6 @@ class AppPreferencesStore(private val context: Context) {
             partnerSocialLinks = parseSocialLinks(prefs[KEY_PARTNER_SOCIAL]),
             lastPartnerHost = prefs[KEY_LAST_PARTNER_HOST] ?: "",
             lastPartnerPort = prefs[KEY_LAST_PARTNER_PORT] ?: 0,
-            lastPartnerBtAddress = prefs[KEY_LAST_PARTNER_BT] ?: "",
             isPaired = prefs[KEY_IS_PAIRED] ?: false,
             lastPairedAt = prefs[KEY_LAST_PAIRED_AT] ?: 0L,
             homeCoverUri = legacyCover ?: parsedGallery.lastOrNull()?.path,
@@ -165,6 +180,7 @@ class AppPreferencesStore(private val context: Context) {
             temperatureUnit = prefs[KEY_TEMP_UNIT] ?: "C",
             photoUploadQuality = prefs[KEY_PHOTO_QUALITY] ?: "ORIGINAL",
             previewDayCountInNotif = prefs[KEY_PREVIEW_DAY_NOTIF] ?: true,
+            webAccessEnabled = prefs[KEY_WEB_ACCESS_ENABLED] ?: false,
             enabledStickerPacks = packsRaw.split(",").filter { it.isNotBlank() }.toSet()
         )
     }
@@ -215,10 +231,18 @@ class AppPreferencesStore(private val context: Context) {
         context.dataStore.edit { it[KEY_ONBOARDED] = completed }
     }
 
-    suspend fun updateLiveWeather(emoji: String, tempC: Double, condition: String) {
+    suspend fun updateLiveWeather(
+        emoji: String,
+        tempC: Double,
+        tempMaxC: Double? = null,
+        tempMinC: Double? = null,
+        condition: String
+    ) {
         context.dataStore.edit {
             it[KEY_MY_WEATHER] = emoji
             it[KEY_MY_WEATHER_TEMP] = tempC
+            if (tempMaxC != null) it[KEY_MY_WEATHER_MAX] = tempMaxC else it.remove(KEY_MY_WEATHER_MAX)
+            if (tempMinC != null) it[KEY_MY_WEATHER_MIN] = tempMinC else it.remove(KEY_MY_WEATHER_MIN)
             it[KEY_MY_WEATHER_COND] = condition
         }
     }
@@ -248,6 +272,8 @@ class AppPreferencesStore(private val context: Context) {
         governorate: String? = null,
         city: String? = null,
         mood: String,
+        statusMessage: String = "",
+        gender: String = "",
         weather: String,
         locationLabel: String,
         birthdayEpochDay: Long?,
@@ -265,6 +291,8 @@ class AppPreferencesStore(private val context: Context) {
             }
             if (!city.isNullOrBlank()) it[KEY_MY_CITY] = city
             it[KEY_MY_MOOD] = mood
+            it[KEY_MY_STATUS_MSG] = statusMessage.trim()
+            it[KEY_MY_GENDER] = gender.trim()
             it[KEY_MY_WEATHER] = weather
             it[KEY_MY_LOC] = locationLabel.trim()
             if (birthdayEpochDay != null) it[KEY_MY_BDAY] = birthdayEpochDay else it.remove(KEY_MY_BDAY)
@@ -278,12 +306,16 @@ class AppPreferencesStore(private val context: Context) {
         partnerNickname: String = "",
         deviceModel: String,
         mood: String,
+        statusMessage: String = "",
+        gender: String = "",
         weather: String,
         locationLabel: String,
         socialLinksJson: String,
         age: Int? = null,
         birthdayEpochDay: Long? = null,
         weatherTempC: Double? = null,
+        weatherTempMaxC: Double? = null,
+        weatherTempMinC: Double? = null,
         weatherCondition: String = "",
         avatarPath: String? = null
     ) {
@@ -292,8 +324,12 @@ class AppPreferencesStore(private val context: Context) {
             it[KEY_PARTNER_NICKNAME] = partnerNickname.trim()
             if (deviceModel.isNotBlank()) it[KEY_PARTNER_DEVICE] = deviceModel
             it[KEY_PARTNER_MOOD] = mood
+            it[KEY_PARTNER_STATUS_MSG] = statusMessage.trim()
+            it[KEY_PARTNER_GENDER] = gender.trim()
             it[KEY_PARTNER_WEATHER] = weather
             if (weatherTempC != null) it[KEY_PARTNER_WEATHER_TEMP] = weatherTempC
+            if (weatherTempMaxC != null) it[KEY_PARTNER_WEATHER_MAX] = weatherTempMaxC
+            if (weatherTempMinC != null) it[KEY_PARTNER_WEATHER_MIN] = weatherTempMinC
             if (weatherCondition.isNotBlank()) it[KEY_PARTNER_WEATHER_COND] = weatherCondition
             if (age != null) it[KEY_PARTNER_AGE] = age
             if (birthdayEpochDay != null) it[KEY_PARTNER_BDAY] = birthdayEpochDay
@@ -305,11 +341,10 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun saveLastPartnerEndpoint(host: String?, port: Int, btAddress: String?) {
+    suspend fun saveLastPartnerEndpoint(host: String?, port: Int) {
         context.dataStore.edit {
-            if (!host.isNullOrBlank()) it[KEY_LAST_PARTNER_HOST] = host.trim()
-            if (port in 1..65535) it[KEY_LAST_PARTNER_PORT] = port
-            if (!btAddress.isNullOrBlank()) it[KEY_LAST_PARTNER_BT] = btAddress.trim()
+            if (!host.isNullOrBlank()) it[KEY_LAST_PARTNER_HOST] = host.trim() else if (host != null && host.isEmpty()) it[KEY_LAST_PARTNER_HOST] = ""
+            if (port in 1..65535) it[KEY_LAST_PARTNER_PORT] = port else if (port == 0) it[KEY_LAST_PARTNER_PORT] = 0
         }
     }
 
@@ -418,6 +453,12 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setWebAccessEnabled(enabled: Boolean) {
+        context.dataStore.edit {
+            it[KEY_WEB_ACCESS_ENABLED] = enabled
+        }
+    }
+
     suspend fun toggleStickerPack(packId: String) {
         context.dataStore.edit { prefs ->
             val current = (prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian")
@@ -456,8 +497,12 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_MY_LAT = doublePreferencesKey("my_lat")
         private val KEY_MY_LON = doublePreferencesKey("my_lon")
         private val KEY_MY_MOOD = stringPreferencesKey("my_mood")
+        private val KEY_MY_STATUS_MSG = stringPreferencesKey("my_status_msg")
+        private val KEY_MY_GENDER = stringPreferencesKey("my_gender")
         private val KEY_MY_WEATHER = stringPreferencesKey("my_weather")
         private val KEY_MY_WEATHER_TEMP = doublePreferencesKey("my_weather_temp")
+        private val KEY_MY_WEATHER_MAX = doublePreferencesKey("my_weather_max")
+        private val KEY_MY_WEATHER_MIN = doublePreferencesKey("my_weather_min")
         private val KEY_MY_WEATHER_COND = stringPreferencesKey("my_weather_cond")
         private val KEY_MY_LOC = stringPreferencesKey("my_loc")
         private val KEY_MY_BDAY = longPreferencesKey("my_bday")
@@ -467,8 +512,12 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_PARTNER_NICKNAME = stringPreferencesKey("partner_nickname")
         private val KEY_PARTNER_DEVICE = stringPreferencesKey("partner_device")
         private val KEY_PARTNER_MOOD = stringPreferencesKey("partner_mood")
+        private val KEY_PARTNER_STATUS_MSG = stringPreferencesKey("partner_status_msg")
+        private val KEY_PARTNER_GENDER = stringPreferencesKey("partner_gender")
         private val KEY_PARTNER_WEATHER = stringPreferencesKey("partner_weather")
         private val KEY_PARTNER_WEATHER_TEMP = doublePreferencesKey("partner_weather_temp")
+        private val KEY_PARTNER_WEATHER_MAX = doublePreferencesKey("partner_weather_max")
+        private val KEY_PARTNER_WEATHER_MIN = doublePreferencesKey("partner_weather_min")
         private val KEY_PARTNER_WEATHER_COND = stringPreferencesKey("partner_weather_cond")
         private val KEY_PARTNER_AGE = intPreferencesKey("partner_age")
         private val KEY_PARTNER_BDAY = longPreferencesKey("partner_bday")
@@ -477,7 +526,6 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_PARTNER_SOCIAL = stringPreferencesKey("partner_social")
         private val KEY_LAST_PARTNER_HOST = stringPreferencesKey("last_partner_host")
         private val KEY_LAST_PARTNER_PORT = intPreferencesKey("last_partner_port")
-        private val KEY_LAST_PARTNER_BT = stringPreferencesKey("last_partner_bt")
         private val KEY_IS_PAIRED = booleanPreferencesKey("is_paired")
         private val KEY_LAST_PAIRED_AT = longPreferencesKey("last_paired_at")
         private val KEY_HOME_COVER_URI = stringPreferencesKey("home_cover_uri")
@@ -492,6 +540,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_TEMP_UNIT = stringPreferencesKey("temp_unit")
         private val KEY_PHOTO_QUALITY = stringPreferencesKey("photo_quality")
         private val KEY_PREVIEW_DAY_NOTIF = booleanPreferencesKey("preview_day_notif")
+        private val KEY_WEB_ACCESS_ENABLED = booleanPreferencesKey("web_access_enabled")
         private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
     }
 }

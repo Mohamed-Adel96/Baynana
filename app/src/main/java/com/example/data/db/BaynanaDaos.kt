@@ -92,13 +92,40 @@ interface MemoryPhotoDao {
     @Query("UPDATE memory_photos SET isFavorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)
 
+    @Query("UPDATE memory_photos SET albumName = :newName, updatedAt = :updatedAt WHERE albumName = :oldName")
+    suspend fun updateAlbumNameForMemories(oldName: String, newName: String, updatedAt: Long)
+
+    @Query("UPDATE memory_photos SET albumName = :albumName, updatedAt = :updatedAt WHERE id IN (:ids)")
+    suspend fun assignMemoriesToAlbum(ids: List<String>, albumName: String, updatedAt: Long)
+
+    @Query("UPDATE memory_photos SET albumName = :fallbackAlbum, updatedAt = :updatedAt WHERE albumName = :oldAlbum")
+    suspend fun moveAlbumMemoriesToFallback(oldAlbum: String, fallbackAlbum: String, updatedAt: Long)
+
     @Query("DELETE FROM memory_photos WHERE id = :id")
     suspend fun deleteById(id: String)
 }
 
 @Dao
+interface AlbumDao {
+    @Query("SELECT * FROM custom_albums ORDER BY updatedAt DESC")
+    fun observeAlbums(): Flow<List<AlbumEntity>>
+
+    @Query("SELECT * FROM custom_albums ORDER BY updatedAt DESC")
+    suspend fun getAllAlbums(): List<AlbumEntity>
+
+    @Query("SELECT * FROM custom_albums WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): AlbumEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(album: AlbumEntity)
+
+    @Query("DELETE FROM custom_albums WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
 interface SharedNoteDao {
-    @Query("SELECT * FROM shared_notes ORDER BY isDraft DESC, updatedAt DESC")
+    @Query("SELECT * FROM shared_notes ORDER BY isDraft DESC, isFavorite DESC, updatedAt DESC")
     fun observeNotes(): Flow<List<SharedNoteEntity>>
 
     @Query("SELECT * FROM shared_notes ORDER BY updatedAt DESC")
@@ -106,6 +133,9 @@ interface SharedNoteDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(note: SharedNoteEntity)
+
+    @Query("UPDATE shared_notes SET isFavorite = :fav WHERE id = :id")
+    suspend fun setFavorite(id: String, fav: Boolean)
 
     @Query("DELETE FROM shared_notes WHERE id = :id")
     suspend fun deleteById(id: String)

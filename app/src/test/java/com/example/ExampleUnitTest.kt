@@ -1,16 +1,138 @@
 package com.example
 
-import org.junit.Assert.*
+import com.example.core.time.EpochDayUtils
+import com.example.ui.components.SafeEmojiCatalog
+import com.example.ui.stickers.RomanticStickerCatalog
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
-  @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
-  }
+    @Test
+    fun epochDayCounter_doesNotJumpOneDayAheadAcrossLocalMidnightAndOffsets() {
+        val zones = listOf("Africa/Cairo", "UTC", "America/Los_Angeles", "Asia/Tokyo")
+        for (zoneId in zones) {
+            val tz = TimeZone.getTimeZone(zoneId)
+            val calStart = Calendar.getInstance(tz).apply {
+                set(2026, Calendar.DECEMBER, 5, 0, 5, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val calLate = Calendar.getInstance(tz).apply {
+                set(2026, Calendar.DECEMBER, 5, 23, 55, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val dayStart = EpochDayUtils.millisToLocalEpochDay(calStart.timeInMillis, tz)
+            val dayLate = EpochDayUtils.millisToLocalEpochDay(calLate.timeInMillis, tz)
+            assertEquals("Same local calendar day at 00:05 and 23:55 in $zoneId", dayStart, dayLate)
+            assertEquals(
+                "Count from Day 1 must stay 1 all day on $zoneId",
+                1L,
+                EpochDayUtils.computeElapsedDays(dayStart, countFromDayOne = true, todayEpochDay = dayLate)
+            )
+            assertEquals(
+                "Count from Day 0 must stay 0 all day on $zoneId",
+                0L,
+                EpochDayUtils.computeElapsedDays(dayStart, countFromDayOne = false, todayEpochDay = dayLate)
+            )
+        }
+    }
+
+    @Test
+    fun specialDayCounter_handlesFutureCountdownPastCountUpAndAnnualRepeat() {
+        val today = EpochDayUtils.ymdToEpochDay(2026, Calendar.DECEMBER, 6)
+
+        // Future non-repeating special day counts down instead of clamping to 1
+        val futureState = EpochDayUtils.computeSpecialDayCounter(
+            epochDay = today + 30L,
+            countFromDayOne = true,
+            repeatAnnually = false,
+            todayEpochDay = today
+        )
+        assertTrue(futureState.isCountdown)
+        assertFalse(futureState.isToday)
+        assertEquals(30L, futureState.days)
+
+        // Past special day respects countFromDayOne = true vs false
+        val pastDayOne = EpochDayUtils.computeSpecialDayCounter(
+            epochDay = today - 9L,
+            countFromDayOne = true,
+            repeatAnnually = false,
+            todayEpochDay = today
+        )
+        assertFalse(pastDayOne.isCountdown)
+        assertEquals(10L, pastDayOne.days)
+
+        val pastDayZero = EpochDayUtils.computeSpecialDayCounter(
+            epochDay = today - 9L,
+            countFromDayOne = false,
+            repeatAnnually = false,
+            todayEpochDay = today
+        )
+        assertFalse(pastDayZero.isCountdown)
+        assertEquals(9L, pastDayZero.days)
+
+        // Annual repeat on exact anniversary month/day shows today
+        val anniversaryToday = EpochDayUtils.ymdToEpochDay(2022, Calendar.DECEMBER, 6)
+        val annualToday = EpochDayUtils.computeSpecialDayCounter(
+            epochDay = anniversaryToday,
+            countFromDayOne = false,
+            repeatAnnually = true,
+            todayEpochDay = today
+        )
+        assertTrue(annualToday.isCountdown)
+        assertTrue(annualToday.isToday)
+        assertEquals(0L, annualToday.days)
+
+        // Annual repeat 10 days ahead counts down 10 days
+        val anniversaryFuture = EpochDayUtils.ymdToEpochDay(2022, Calendar.DECEMBER, 16)
+        val annualTenDays = EpochDayUtils.computeSpecialDayCounter(
+            epochDay = anniversaryFuture,
+            countFromDayOne = false,
+            repeatAnnually = true,
+            todayEpochDay = today
+        )
+        assertTrue(annualTenDays.isCountdown)
+        assertFalse(annualTenDays.isToday)
+        assertEquals(10L, annualTenDays.days)
+    }
+
+    @Test
+    fun stickerSuggestions_matchArabicEnglishEmojiAndRespectEnabledPacks() {
+        assertTrue(RomanticStickerCatalog.suggestForInput("بحبك").any { it.id == "stk_love_you" })
+        assertTrue(RomanticStickerCatalog.suggestForInput("good morning").any { it.id == "stk_morning_rose" })
+        assertTrue(RomanticStickerCatalog.suggestForInput("❤").isNotEmpty())
+        assertTrue(RomanticStickerCatalog.suggestForInput("😘").any { it.id == "stk_kiss" })
+        assertTrue(RomanticStickerCatalog.suggestForInput("سلامتك").any { it.id == "stk_cat_get_well" })
+
+        val bearsOnly = RomanticStickerCatalog.suggestForInput("اسف", enabledPacks = setOf("bears"))
+        assertTrue(bearsOnly.all { it.packId == "bears" })
+        assertTrue(bearsOnly.any { it.id == "stk_bear_sorry" })
+
+        assertTrue(RomanticStickerCatalog.suggestForInput("a").isEmpty())
+    }
+
+    @Test
+    fun weatherDayNightSwitch_matchesExpectedHours() {
+        val tz = TimeZone.getTimeZone("Africa/Cairo")
+        val noon = Calendar.getInstance(tz).apply {
+            set(2026, Calendar.DECEMBER, 6, 13, 0, 0)
+        }.timeInMillis
+        val night = Calendar.getInstance(tz).apply {
+            set(2026, Calendar.DECEMBER, 6, 21, 0, 0)
+        }.timeInMillis
+        assertTrue(EpochDayUtils.isDaytimeLocalHour(tz, noon))
+        assertFalse(EpochDayUtils.isDaytimeLocalHour(tz, night))
+    }
+
+    @Test
+    fun safeEmojiCatalog_excludesForbiddenFlags() {
+        val allEmojis = SafeEmojiCatalog.categories.flatMap { it.emojis }.toSet()
+        assertTrue("Catalog should have categorized emojis", allEmojis.size > 150)
+        SafeEmojiCatalog.FORBIDDEN_EMOJIS.forEach { forbidden ->
+            assertFalse("Forbidden emoji must not appear: $forbidden", forbidden in allEmojis)
+        }
+    }
 }

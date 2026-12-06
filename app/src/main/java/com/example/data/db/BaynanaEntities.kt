@@ -56,6 +56,15 @@ data class SharedNoteEntity(
     val authorId: String,
     val displayEpochDay: Long,
     val isDraft: Boolean = false,
+    val isFavorite: Boolean = false,
+    val updatedAt: Long
+)
+
+@Entity(tableName = "custom_albums")
+data class AlbumEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val coverPath: String? = null,
     val updatedAt: Long
 )
 
@@ -71,6 +80,7 @@ data class CalendarItemEntity(
     val repeatAnnually: Boolean = false,
     val showOnHome: Boolean = false,
     val colorTag: String = "rose",
+    val alertMinutes: Int = -1,
     val updatedAt: Long
 )
 

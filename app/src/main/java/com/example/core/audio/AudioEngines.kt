@@ -60,7 +60,7 @@ class VoiceCallEngine(
         ).coerceAtLeast(FRAME_BYTES * 2)
 
         runCatching {
-            audioTrack = AudioTrack.Builder()
+            val builtTrack = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -77,7 +77,12 @@ class VoiceCallEngine(
                 .setBufferSizeInBytes(minPlayBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-            audioTrack?.play()
+            if (builtTrack.state == AudioTrack.STATE_INITIALIZED) {
+                audioTrack = builtTrack
+                builtTrack.play()
+            } else {
+                runCatching { builtTrack.release() }
+            }
         }
 
         val hasMicPerm = ContextCompat.checkSelfPermission(
@@ -87,14 +92,19 @@ class VoiceCallEngine(
 
         if (hasMicPerm) {
             runCatching {
-                audioRecord = AudioRecord(
+                val builtRec = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                     minRecBuf
                 )
-                audioRecord?.startRecording()
+                if (builtRec.state == AudioRecord.STATE_INITIALIZED) {
+                    audioRecord = builtRec
+                    builtRec.startRecording()
+                } else {
+                    runCatching { builtRec.release() }
+                }
             }
         }
 
@@ -102,7 +112,12 @@ class VoiceCallEngine(
             val buffer = ByteArray(FRAME_BYTES)
             var seq = 0L
             while (isActive) {
-                val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
+                val rec = audioRecord
+                val read = if (rec != null && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    runCatching { rec.read(buffer, 0, buffer.size) }.getOrDefault(-1)
+                } else {
+                    -1
+                }
                 if (read > 0 && !_isMuted.value) {
                     val encoded = Base64.encodeToString(buffer.copyOf(read), Base64.NO_WRAP)
                     onOutgoingAudioFrame(encoded, seq++)
@@ -230,40 +245,46 @@ class AmbientMusicPlayer(private val scope: CoroutineScope) {
         }
 
         playJob = scope.launch(Dispatchers.IO) {
-            val sr = 22_050
-            val noteSamples = (sr * 0.65).toInt()
-            val pcm = ShortArray(noteSamples)
-            val audioTrack = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sr)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(noteSamples * 2)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-            track = audioTrack
-            audioTrack.play()
-
-            var idx = 0
-            while (isActive) {
-                val freq = notesHz[idx % notesHz.size]
-                for (i in 0 until noteSamples) {
-                    val t = i.toDouble() / sr
-                    val envelope = exp(-2.6 * t) * (1.0 - exp(-40.0 * t))
-                    val wave = sin(2.0 * PI * freq * t) + 0.3 * sin(4.0 * PI * freq * t)
-                    pcm[i] = (wave * envelope * 4200.0).toInt().coerceIn(-32767, 32767).toShort()
+            runCatching {
+                val sr = 22_050
+                val noteSamples = (sr * 0.65).toInt()
+                val pcm = ShortArray(noteSamples)
+                val audioTrack = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(noteSamples * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+                    runCatching { audioTrack.release() }
+                    return@runCatching
                 }
-                audioTrack.write(pcm, 0, pcm.size)
-                idx++
+                track = audioTrack
+                audioTrack.play()
+
+                var idx = 0
+                while (isActive) {
+                    val freq = notesHz[idx % notesHz.size]
+                    for (i in 0 until noteSamples) {
+                        val t = i.toDouble() / sr
+                        val envelope = exp(-2.6 * t) * (1.0 - exp(-40.0 * t))
+                        val wave = sin(2.0 * PI * freq * t) + 0.3 * sin(4.0 * PI * freq * t)
+                        pcm[i] = (wave * envelope * 4200.0).toInt().coerceIn(-32767, 32767).toShort()
+                    }
+                    audioTrack.write(pcm, 0, pcm.size)
+                    idx++
+                }
             }
         }
     }

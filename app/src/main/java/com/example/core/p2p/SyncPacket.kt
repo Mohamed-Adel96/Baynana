@@ -10,8 +10,7 @@ data class PairingQrPayload(
     val publicKeyBase64: String,
     val host: String? = null,
     val zeroTierHost: String? = null,
-    val port: Int = 0,
-    val bluetoothAddress: String? = null
+    val port: Int = 0
 )
 
 @JsonClass(generateAdapter = true)
@@ -33,16 +32,19 @@ data class HandshakePayload(
     val publicKeyBase64: String,
     val deviceModel: String,
     val mood: String,
+    val statusMessage: String = "",
+    val gender: String = "",
     val weather: String,
     val locationLabel: String,
     val socialLinksJson: String,
     val age: Int? = null,
     val birthdayEpochDay: Long? = null,
     val weatherTempC: Double? = null,
+    val weatherTempMaxC: Double? = null,
+    val weatherTempMinC: Double? = null,
     val weatherCondition: String = "",
     val avatarBase64: String? = null,
-    val listeningPort: Int = 0,
-    val bluetoothAddress: String? = null
+    val listeningPort: Int = 0
 )
 
 @JsonClass(generateAdapter = true)
@@ -106,6 +108,17 @@ data class MemoryMetaSyncPayload(
 )
 
 @JsonClass(generateAdapter = true)
+data class AlbumSyncPayload(
+    val id: String,
+    val name: String,
+    val oldName: String? = null,
+    val coverBase64: String? = null,
+    val assignedMemoryIds: List<String> = emptyList(),
+    val removedMemoryIds: List<String> = emptyList(),
+    val updatedAt: Long
+)
+
+@JsonClass(generateAdapter = true)
 data class NoteSyncPayload(
     val id: String,
     val title: String,
@@ -113,6 +126,7 @@ data class NoteSyncPayload(
     val mode: String,
     val authorId: String,
     val displayEpochDay: Long,
+    val isFavorite: Boolean = false,
     val updatedAt: Long
 )
 
@@ -128,6 +142,7 @@ data class CalendarSyncPayload(
     val repeatAnnually: Boolean,
     val showOnHome: Boolean,
     val colorTag: String,
+    val alertMinutes: Int = -1,
     val updatedAt: Long
 )
 
@@ -137,12 +152,16 @@ data class ProfileSyncPayload(
     val partnerNickname: String,
     val myNickname: String = "",
     val mood: String,
+    val statusMessage: String = "",
+    val gender: String = "",
     val weather: String,
     val locationLabel: String,
     val birthdayEpochDay: Long?,
     val age: Int? = null,
     val socialLinksJson: String,
     val weatherTempC: Double? = null,
+    val weatherTempMaxC: Double? = null,
+    val weatherTempMinC: Double? = null,
     val weatherCondition: String = "",
     val avatarBase64: String? = null
 )

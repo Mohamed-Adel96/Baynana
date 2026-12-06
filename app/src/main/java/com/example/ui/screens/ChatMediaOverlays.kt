@@ -504,7 +504,7 @@ fun GifSelfieCaptureDialog(
                             val previewView = PreviewView(ctx)
                             val future = ProcessCameraProvider.getInstance(ctx)
                             future.addListener({
-                                val provider = future.get()
+                                val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = previewView.surfaceProvider
                                 }
@@ -566,20 +566,27 @@ fun GifSelfieCaptureDialog(
                             val tempFile = File(context.cacheDir, "gif_burst_$idx.jpg")
                             val opts = ImageCapture.OutputFileOptions.Builder(tempFile).build()
                             var done = false
-                            cap.takePicture(
-                                opts,
-                                captureExecutor,
-                                object : ImageCapture.OnImageSavedCallback {
-                                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                        if (tempFile.exists()) frames.add(tempFile.readBytes())
-                                        done = true
+                            val started = runCatching {
+                                cap.takePicture(
+                                    opts,
+                                    captureExecutor,
+                                    object : ImageCapture.OnImageSavedCallback {
+                                        override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                            runCatching {
+                                                if (tempFile.exists()) frames.add(tempFile.readBytes())
+                                            }
+                                            done = true
+                                        }
+                                        override fun onError(exception: ImageCaptureException) {
+                                            done = true
+                                        }
                                     }
-                                    override fun onError(exception: ImageCaptureException) {
-                                        done = true
-                                    }
-                                }
-                            )
-                            while (!done) delay(40)
+                                )
+                                true
+                            }.getOrDefault(false)
+                            if (started) {
+                                while (!done) delay(40)
+                            }
                             delay(160)
                         }
                         onCapturedBurst(frames, localizedFilterLabel)

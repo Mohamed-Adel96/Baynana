@@ -195,8 +195,8 @@ class WifiP2pTransport(
                 registerNsdService(deviceLabel, localPort)
                 onServerListening(getLocalIpv4Address(), localPort)
                 while (isActive && !ss.isClosed) {
-                    val client = ss.accept()
-                    attachSocket(client)
+                    val client = runCatching { ss.accept() }.getOrNull() ?: break
+                    runCatching { attachSocket(client) }
                 }
             }.onFailure { err ->
                 onConnectionError(err.localizedMessage ?: "Server socket error")
@@ -385,6 +385,15 @@ class WifiP2pTransport(
 
     private fun attachSocket(socket: Socket) {
         val remoteLabel: String?
+        val openedOut = runCatching { DataOutputStream(socket.getOutputStream()) }.getOrNull() ?: run {
+            runCatching { socket.close() }
+            return
+        }
+        val openedIn = runCatching { DataInputStream(socket.getInputStream()) }.getOrNull() ?: run {
+            runCatching { openedOut.close() }
+            runCatching { socket.close() }
+            return
+        }
         synchronized(socketLock) {
             closeActiveSocketInternal(notifyDisconnected = false)
             runCatching {
@@ -392,19 +401,18 @@ class WifiP2pTransport(
                 socket.keepAlive = true
             }
             activeSocket = socket
-            outputStream = DataOutputStream(socket.getOutputStream())
+            outputStream = openedOut
             remoteLabel = socket.inetAddress?.hostAddress
         }
         onConnectionStateChanged(true, remoteLabel)
 
         readerJob = scope.launch(Dispatchers.IO) {
-            val input = DataInputStream(socket.getInputStream())
             runCatching {
                 while (isActive && !socket.isClosed) {
-                    val length = input.readInt()
+                    val length = openedIn.readInt()
                     if (length <= 0 || length > MAX_PACKET_BYTES) break
                     val buf = ByteArray(length)
-                    input.readFully(buf)
+                    openedIn.readFully(buf)
                     onPacketReceived(String(buf, Charsets.UTF_8))
                 }
             }

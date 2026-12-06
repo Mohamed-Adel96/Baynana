@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,8 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -28,8 +32,10 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,11 +52,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,15 +74,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.core.time.EpochDayUtils
 import com.example.data.db.CalendarItemEntity
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(
     strings: AppStrings,
@@ -86,6 +95,7 @@ fun CalendarScreen(
         notes: String,
         epochDay: Long,
         timeMinutes: Int,
+        alertMinutes: Int,
         countFromDayOne: Boolean,
         repeatAnnually: Boolean,
         showOnHome: Boolean,
@@ -98,8 +108,7 @@ fun CalendarScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<CalendarItemEntity?>(null) }
 
-    val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
-    val todayEpoch = System.currentTimeMillis() / 86_400_000L
+    val todayEpoch = EpochDayUtils.localTodayEpochDay()
 
     var displayedYear by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
     var displayedMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH)) }
@@ -224,11 +233,23 @@ fun CalendarScreen(
                                         Column {
                                             Text(item.title, style = MaterialTheme.typography.titleMedium)
                                             Text(
-                                                sdf.format(Date(item.epochDay * 86_400_000L)),
+                                                text = if (item.kind == "EVENT") {
+                                                    "${EpochDayUtils.formatEpochDayUtc(item.epochDay)} • ${EpochDayUtils.formatTimeMinutes(item.timeMinutes)}"
+                                                } else {
+                                                    EpochDayUtils.formatEpochDayUtc(item.epochDay)
+                                                },
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                    }
+                                    if (item.alertMinutes >= 0) {
+                                        Icon(
+                                            Icons.Default.NotificationsActive,
+                                            contentDescription = strings.alertLabel,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp).padding(end = 4.dp)
+                                        )
                                     }
                                     if (item.showOnHome) {
                                         Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = MaterialTheme.colorScheme.primary)
@@ -237,28 +258,46 @@ fun CalendarScreen(
 
                                 if (item.kind == "SPECIAL_DAY") {
                                     Spacer(Modifier.height(8.dp))
-                                    val days = if (item.repeatAnnually) {
-                                        val delta = ((item.epochDay - todayEpoch) % 365 + 365) % 365
-                                        "${strings.daysLeftPrefix} $delta ${strings.dayLabel}"
-                                    } else {
-                                        val diff = (todayEpoch - item.epochDay) + if (item.countFromDayOne) 1 else 0
-                                        "${strings.togetherForDays} ${diff.coerceAtLeast(1)} ${strings.dayLabel}"
+                                    val counterState = EpochDayUtils.computeSpecialDayCounter(
+                                        epochDay = item.epochDay,
+                                        countFromDayOne = item.countFromDayOne,
+                                        repeatAnnually = item.repeatAnnually,
+                                        todayEpochDay = todayEpoch
+                                    )
+                                    val daysLabel = when {
+                                        counterState.isCountdown && counterState.isToday -> strings.todayCountdownLabel
+                                        counterState.isCountdown -> "${strings.daysLeftPrefix} ${counterState.days} ${strings.dayLabel}"
+                                        else -> "${strings.togetherForDays} ${counterState.days} ${strings.dayLabel}"
                                     }
                                     Text(
-                                        days,
+                                        daysLabel,
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    val elapsed = (todayEpoch - item.epochDay) + if (item.countFromDayOne) 1 else 0
-                                    if (!item.repeatAnnually && elapsed > 0) {
-                                        val next100 = ((elapsed / 100) + 1) * 100
-                                        val daysTo100 = next100 - elapsed
+                                    if (!counterState.isCountdown && counterState.days > 0) {
+                                        val next100 = ((counterState.days / 100) + 1) * 100
+                                        val daysTo100 = next100 - counterState.days
                                         Text(
                                             "${strings.milestone100Days}: ${next100} (${strings.daysLeftPrefix} $daysTo100 ${strings.dayLabel})",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                }
+
+                                if (item.alertMinutes >= 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    val alertText = when (item.alertMinutes) {
+                                        0 -> strings.alertAtTime
+                                        60 -> strings.alert1Hour
+                                        1440 -> strings.alert1Day
+                                        else -> strings.alertAtTime
+                                    }
+                                    Text(
+                                        "🔔 ${strings.alertLabel}: $alertText",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
 
                                 if (item.notes.isNotBlank()) {
@@ -294,16 +333,22 @@ fun CalendarScreen(
         var title by remember(ex) { mutableStateOf(ex?.title ?: "") }
         var notes by remember(ex) { mutableStateOf(ex?.notes ?: "") }
         var epochDay by remember(ex) { mutableLongStateOf(ex?.epochDay ?: (selectedEpochFilter ?: todayEpoch)) }
+        var timeMinutes by remember(ex) { mutableIntStateOf(ex?.timeMinutes ?: 540) }
+        var alertMinutes by remember(ex) { mutableIntStateOf(ex?.alertMinutes ?: -1) }
         var countDayOne by remember(ex) { mutableStateOf(ex?.countFromDayOne ?: true) }
         var repeatAnnual by remember(ex) { mutableStateOf(ex?.repeatAnnually ?: false) }
         var showOnHome by remember(ex) { mutableStateOf(ex?.showOnHome ?: false) }
         var showDatePicker by remember { mutableStateOf(false) }
+        var showTimePicker by remember { mutableStateOf(false) }
 
         AlertDialog(
             onDismissRequest = { showEditor = false },
             title = { Text(strings.addCalendarItem) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = kind == "EVENT",
@@ -336,9 +381,65 @@ fun CalendarScreen(
                     ) {
                         Icon(Icons.Default.CalendarMonth, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(sdf.format(Date(epochDay * 86_400_000L)))
+                        Text(EpochDayUtils.formatEpochDayUtc(epochDay))
+                    }
+                    if (kind == "EVENT") {
+                        OutlinedButton(
+                            onClick = { showTimePicker = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("calendar_event_time_btn")
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("${strings.eventTimeLabel}: ${EpochDayUtils.formatTimeMinutes(timeMinutes)}")
+                        }
+                    }
+                    Text(strings.alertLabel, style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            -1 to strings.alertNone,
+                            0 to strings.alertAtTime,
+                            60 to strings.alert1Hour,
+                            1440 to strings.alert1Day
+                        ).forEach { (mins, label) ->
+                            FilterChip(
+                                selected = alertMinutes == mins,
+                                onClick = { alertMinutes = mins },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
                     }
                     if (kind == "SPECIAL_DAY") {
+                        val previewState = EpochDayUtils.computeSpecialDayCounter(
+                            epochDay = epochDay,
+                            countFromDayOne = countDayOne,
+                            repeatAnnually = repeatAnnual,
+                            todayEpochDay = todayEpoch
+                        )
+                        val previewText = when {
+                            previewState.isCountdown && previewState.isToday -> strings.todayCountdownLabel
+                            previewState.isCountdown -> "${strings.daysLeftPrefix} ${previewState.days} ${strings.dayLabel}"
+                            else -> "${strings.togetherForDays} ${previewState.days} ${strings.dayLabel}"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "💞 $previewText",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp, horizontal = 12.dp)
+                            )
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(strings.countFromDayOneLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             Switch(
@@ -372,7 +473,7 @@ fun CalendarScreen(
                     onClick = {
                         onSaveItem(
                             ex?.id, kind, title, notes, epochDay,
-                            540, countDayOne, repeatAnnual, showOnHome, "rose"
+                            timeMinutes, alertMinutes, countDayOne, repeatAnnual, showOnHome, "rose"
                         )
                         showEditor = false
                     }
@@ -384,12 +485,12 @@ fun CalendarScreen(
         )
 
         if (showDatePicker) {
-            val state = rememberDatePickerState(initialSelectedDateMillis = epochDay * 86_400_000L)
+            val state = rememberDatePickerState(initialSelectedDateMillis = EpochDayUtils.epochDayToUtcMillis(epochDay))
             DatePickerDialog(
                 onDismissRequest = { showDatePicker = false },
                 confirmButton = {
                     TextButton(onClick = {
-                        state.selectedDateMillis?.let { epochDay = it / 86_400_000L }
+                        state.selectedDateMillis?.let { epochDay = EpochDayUtils.datePickerMillisToEpochDay(it) }
                         showDatePicker = false
                     }) { Text(strings.saveBtn) }
                 },
@@ -397,6 +498,28 @@ fun CalendarScreen(
                     TextButton(onClick = { showDatePicker = false }) { Text(strings.cancelBtn) }
                 }
             ) { DatePicker(state = state) }
+        }
+
+        if (showTimePicker) {
+            val timeState = rememberTimePickerState(
+                initialHour = (timeMinutes / 60).coerceIn(0, 23),
+                initialMinute = (timeMinutes % 60).coerceIn(0, 59),
+                is24Hour = false
+            )
+            AlertDialog(
+                onDismissRequest = { showTimePicker = false },
+                title = { Text(strings.eventTimeLabel) },
+                text = { TimePicker(state = timeState) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        timeMinutes = timeState.hour * 60 + timeState.minute
+                        showTimePicker = false
+                    }) { Text(strings.saveBtn) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTimePicker = false }) { Text(strings.cancelBtn) }
+                }
+            )
         }
     }
 }
@@ -414,23 +537,21 @@ private fun MonthlyCalendarGridCard(
     onSelectDay: (Long) -> Unit
 ) {
     val cal = remember(year, month) {
-        Calendar.getInstance().apply {
-            set(Calendar.YEAR, year)
-            set(Calendar.MONTH, month)
-            set(Calendar.DAY_OF_MONTH, 1)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
+        Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(year, month, 1, 0, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }
     }
     val monthTitle = remember(year, month, isArabic) {
         val locale = if (isArabic) Locale("ar", "EG") else Locale.ENGLISH
-        SimpleDateFormat("MMMM yyyy", locale).format(cal.time)
+        SimpleDateFormat("MMMM yyyy", locale).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(cal.time)
     }
     val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
     val firstDayOffset = cal.get(Calendar.DAY_OF_WEEK) - 1 // Sunday = 0
-    val startEpoch = cal.timeInMillis / 86_400_000L
+    val startEpoch = EpochDayUtils.ymdToEpochDay(year, month, 1)
 
     val weekDays = if (isArabic) listOf("ح", "ن", "ث", "ر", "خ", "ج", "س") else listOf("S", "M", "T", "W", "T", "F", "S")
 

@@ -2,10 +2,13 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.MediaController
 import android.widget.VideoView
+import com.example.core.time.EpochDayUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -84,6 +87,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -166,6 +170,7 @@ fun ChatScreen(
     var showGifSelfieModal by remember { mutableStateOf(false) }
     var replyingTo by remember { mutableStateOf<ChatMessageEntity?>(null) }
     var selectedMessageForMenu by remember { mutableStateOf<ChatMessageEntity?>(null) }
+    var dismissedSuggestionForText by remember { mutableStateOf<String?>(null) }
     var revealedDateMsgIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var playingMsgId by remember { mutableStateOf<String?>(null) }
     var zoomImagePath by remember { mutableStateOf<String?>(null) }
@@ -223,9 +228,12 @@ fun ChatScreen(
         }
     }
 
-    val suggestedStickers = remember(inputText, settings.stickerSuggestionsEnabled) {
-        if (settings.stickerSuggestionsEnabled) RomanticStickerCatalog.suggestForInput(inputText)
-        else emptyList()
+    val suggestedStickers = remember(inputText, settings.stickerSuggestionsEnabled, settings.enabledStickerPacks, dismissedSuggestionForText) {
+        if (settings.stickerSuggestionsEnabled && dismissedSuggestionForText != inputText) {
+            RomanticStickerCatalog.suggestForInput(inputText, settings.enabledStickerPacks)
+        } else {
+            emptyList()
+        }
     }
 
     LaunchedEffect(filteredMessages.size) {
@@ -383,6 +391,24 @@ fun ChatScreen(
                                 importTxtLauncher.launch(arrayOf("text/plain", "*/*"))
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text(strings.stickerSuggestionsLabel) },
+                            leadingIcon = { Icon(Icons.Default.EmojiEmotions, contentDescription = null) },
+                            trailingIcon = {
+                                Switch(
+                                    checked = settings.stickerSuggestionsEnabled,
+                                    onCheckedChange = null,
+                                    modifier = Modifier.testTag("chat_menu_sticker_suggest_switch")
+                                )
+                            },
+                            onClick = {
+                                onUpdateChatToggles(
+                                    settings.walkieTalkieMode,
+                                    !settings.stickerSuggestionsEnabled
+                                )
+                            },
+                            modifier = Modifier.testTag("chat_menu_sticker_suggest_item")
+                        )
                     }
                 }
             }
@@ -486,24 +512,64 @@ fun ChatScreen(
 
         // Sticker Suggestion Bar
         AnimatedVisibility(visible = suggestedStickers.isNotEmpty()) {
-            LazyRow(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                    .padding(vertical = 6.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f))
+                    .padding(top = 4.dp, bottom = 6.dp)
+                    .testTag("sticker_suggestion_bar")
             ) {
-                items(suggestedStickers, key = { it.id }) { sticker ->
-                    Box(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.EmojiEmotions,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = strings.stickerSuggestionsLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = { dismissedSuggestionForText = inputText },
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                onSendSticker(sticker)
-                                inputText = ""
-                            }
+                            .size(28.dp)
+                            .testTag("dismiss_sticker_suggestions_btn")
                     ) {
-                        AnimatedRomanticStickerView(sticker = sticker, isArabic = isArabic, size = 64.dp)
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = strings.closeBtn,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(suggestedStickers, key = { it.id }) { sticker ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onSendSticker(sticker)
+                                    inputText = ""
+                                    dismissedSuggestionForText = null
+                                }
+                                .testTag("suggested_sticker_${sticker.id}")
+                        ) {
+                            AnimatedRomanticStickerView(sticker = sticker, isArabic = isArabic, size = 64.dp)
+                        }
                     }
                 }
             }
@@ -783,7 +849,7 @@ fun ChatScreen(
                         if (favoriteMessages.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    if (isArabic) "اضغط مطولاً على أي ملصق أو سيلفي لإضافته للمفضلة"
+                                    if (isArabic) "دوس مطولاً على أي ملصق أو سيلفي عشان تضيفه للمفضلة"
                                     else "Long-press any sticker or selfie to save to Favorites",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
@@ -977,7 +1043,7 @@ fun ChatScreen(
             confirmButton = {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { millis ->
-                        filterEpochDay = millis / 86_400_000L
+                        filterEpochDay = EpochDayUtils.datePickerMillisToEpochDay(millis)
                     }
                     showDatePicker = false
                 }) { Text(strings.saveBtn) }
@@ -1096,6 +1162,14 @@ fun VideoPlayerDialog(
     closeText: String,
     onDismiss: () -> Unit
 ) {
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1109,6 +1183,9 @@ fun VideoPlayerDialog(
             AndroidView(
                 factory = { ctx ->
                     VideoView(ctx).apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
+                        }
                         val mc = MediaController(ctx)
                         mc.setAnchorView(this)
                         setMediaController(mc)
@@ -1117,6 +1194,11 @@ fun VideoPlayerDialog(
                             mp.isLooping = false
                             start()
                         }
+                        setOnErrorListener { _, _, _ ->
+                            onDismiss()
+                            true
+                        }
+                        videoViewRef = this
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
