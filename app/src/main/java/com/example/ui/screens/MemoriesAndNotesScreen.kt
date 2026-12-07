@@ -435,11 +435,15 @@ fun MemoriesAndNotesScreen(
                                         val albumPhotos = memories.filter {
                                             it.albumName.ifBlank { "Photos" }.equals(album.name, ignoreCase = true)
                                         }
-                                        val coverPath = album.coverPath?.takeIf { File(it).exists() }
+                                        val explicitCover = album.coverPath?.takeIf { File(it).exists() }
+                                        val coverPath = explicitCover
                                             ?: albumPhotos.firstOrNull { !it.localImagePath.endsWith(".mp4", true) }?.localImagePath
+                                            ?: albumPhotos.firstOrNull()?.localImagePath
+                                        val coverIsVideo = coverPath?.endsWith(".mp4", ignoreCase = true) == true
                                         Card(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .height(172.dp)
                                                 .combinedClickable(
                                                     onClick = { selectedAlbumFilter = album.name },
                                                     onLongClick = { albumMenuTarget = album }
@@ -447,22 +451,43 @@ fun MemoriesAndNotesScreen(
                                                 .testTag("album_card_${album.name}"),
                                             shape = RoundedCornerShape(20.dp)
                                         ) {
-                                            Column(modifier = Modifier.padding(12.dp)) {
-                                                if (coverPath != null && File(coverPath).exists()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(12.dp),
+                                                verticalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                if (coverPath != null && File(coverPath).exists() && !coverIsVideo) {
                                                     AsyncImage(
                                                         model = File(coverPath),
                                                         contentDescription = album.name,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .height(100.dp)
+                                                            .height(96.dp)
                                                             .clip(RoundedCornerShape(14.dp))
                                                     )
+                                                } else if (coverIsVideo) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(96.dp)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(Color(0xFF231B1F)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.PlayCircle,
+                                                            contentDescription = album.name,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(38.dp)
+                                                        )
+                                                    }
                                                 } else {
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .height(100.dp)
+                                                            .height(96.dp)
                                                             .clip(RoundedCornerShape(14.dp))
                                                             .background(MaterialTheme.colorScheme.surfaceVariant),
                                                         contentAlignment = Alignment.Center
@@ -471,18 +496,19 @@ fun MemoriesAndNotesScreen(
                                                             Icons.Default.Folder,
                                                             contentDescription = null,
                                                             tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(44.dp)
+                                                            modifier = Modifier.size(40.dp)
                                                         )
                                                     }
                                                 }
-                                                Spacer(Modifier.height(8.dp))
-                                                Text(
-                                                    album.name,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text("${albumPhotos.size}", style = MaterialTheme.typography.bodyMedium)
+                                                Column {
+                                                    Text(
+                                                        album.name,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text("${albumPhotos.size}", style = MaterialTheme.typography.bodyMedium)
+                                                }
                                             }
                                         }
                                     }
@@ -820,6 +846,7 @@ fun MemoriesAndNotesScreen(
             )
         }
         var caption by remember { mutableStateOf("") }
+        var showUploadDatePicker by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { pendingPickedMediaUri = null },
             title = { Text(if (pendingIsVideo) strings.addVideoBtn else strings.addPhotoBtn) },
@@ -837,6 +864,16 @@ fun MemoriesAndNotesScreen(
                                 else (if (isArabic) "تعديل ورسم على الصورة" else "Edit / Doodle Photo")
                             )
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { showUploadDatePicker = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("upload_memory_date_button")
+                    ) {
+                        Icon(Icons.Default.Schedule, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("${strings.changeMemoryDateBtn}: ${EpochDayUtils.formatEpochDayUtc(targetStoryEpochDay)}")
                     }
                     OutlinedTextField(
                         value = albumName,
@@ -875,6 +912,25 @@ fun MemoriesAndNotesScreen(
                 }) { Text(strings.cancelBtn) }
             }
         )
+        if (showUploadDatePicker) {
+            val pickerState = rememberDatePickerState(
+                initialSelectedDateMillis = EpochDayUtils.epochDayToUtcMillis(targetStoryEpochDay)
+            )
+            DatePickerDialog(
+                onDismissRequest = { showUploadDatePicker = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pickerState.selectedDateMillis?.let {
+                            targetStoryEpochDay = EpochDayUtils.datePickerMillisToEpochDay(it)
+                        }
+                        showUploadDatePicker = false
+                    }) { Text(strings.saveBtn) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showUploadDatePicker = false }) { Text(strings.cancelBtn) }
+                }
+            ) { DatePicker(state = pickerState) }
+        }
     }
 
     showPhotoEditorUri?.let { editUri ->
@@ -1436,6 +1492,7 @@ private fun CreateAlbumDialog(
                     ) {
                         memories.forEach { mem ->
                             val checked = mem.id in selectedIds
+                            val isVid = mem.localImagePath.endsWith(".mp4", ignoreCase = true)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -1449,7 +1506,23 @@ private fun CreateAlbumDialog(
                                 Checkbox(checked = checked, onCheckedChange = {
                                     selectedIds = if (checked) selectedIds - mem.id else selectedIds + mem.id
                                 })
-                                if (File(mem.localImagePath).exists() && !mem.localImagePath.endsWith(".mp4", true)) {
+                                if (isVid) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF231B1F)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.PlayCircle,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                } else if (File(mem.localImagePath).exists()) {
                                     AsyncImage(
                                         model = File(mem.localImagePath),
                                         contentDescription = null,
@@ -1459,7 +1532,7 @@ private fun CreateAlbumDialog(
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Text(
-                                    mem.caption.ifBlank { mem.albumName },
+                                    text = mem.caption.ifBlank { if (isVid) "🎬 ${strings.smartVideosAlbum}" else mem.albumName },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodyMedium
@@ -1530,7 +1603,7 @@ private fun EditAlbumDialog(
                     Text(if (newCoverUri != null) "${strings.albumCoverLabel} ✓" else strings.albumCoverLabel)
                 }
                 OutlinedButton(
-                    onClick = { multiAddPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onClick = { multiAddPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
@@ -1550,6 +1623,7 @@ private fun EditAlbumDialog(
                     ) {
                         memories.forEach { mem ->
                             val isChecked = mem.id in selectedExistingIds
+                            val isVid = mem.localImagePath.endsWith(".mp4", ignoreCase = true)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -1566,7 +1640,23 @@ private fun EditAlbumDialog(
                                         selectedExistingIds = if (isChecked) selectedExistingIds - mem.id else selectedExistingIds + mem.id
                                     }
                                 )
-                                if (File(mem.localImagePath).exists() && !mem.localImagePath.endsWith(".mp4", true)) {
+                                if (isVid) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF231B1F)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.PlayCircle,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                } else if (File(mem.localImagePath).exists()) {
                                     AsyncImage(
                                         model = File(mem.localImagePath),
                                         contentDescription = null,
@@ -1576,7 +1666,7 @@ private fun EditAlbumDialog(
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Text(
-                                    text = mem.caption.ifBlank { mem.albumName },
+                                    text = mem.caption.ifBlank { if (isVid) "🎬 ${strings.smartVideosAlbum}" else mem.albumName },
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1645,15 +1735,37 @@ private fun SmartFolderCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .height(172.dp)
+            .clickable(onClick = onClick)
+            .testTag("smart_folder_card_$title"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(emoji, style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(10.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text("$count", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(96.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(emoji, style = MaterialTheme.typography.displaySmall)
+            }
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text("$count", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }

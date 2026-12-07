@@ -26,6 +26,9 @@ import com.example.core.p2p.P2pUiState
 import com.example.core.p2p.ProfileSyncPayload
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptWeatherService
+import com.example.core.web.LocalWebPortalServer
+import com.example.core.web.WebApprovalRequest
+import com.example.core.web.WebPinChallenge
 import com.example.data.backup.BackupAndTransferManager
 import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.AlbumEntity
@@ -49,12 +52,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 class BaynanaViewModel(application: Application) : AndroidViewModel(application) {
@@ -126,9 +133,237 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val recordingLock = Any()
+    private val firedSessionAlerts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var lockCheckedOnce = false
 
+    val webPortal = LocalWebPortalServer(
+        context = appContext,
+        scope = viewModelScope,
+        db = db,
+        prefs = prefsStore,
+        isAppLockedProvider = { _isLocked.value },
+        isPartnerOnlineProvider = { p2pState.value.isConnected },
+        isArabicProvider = {
+            when (settings.value.languageMode) {
+                LanguageMode.AR_EG -> true
+                LanguageMode.EN -> false
+                LanguageMode.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
+            }
+        },
+        onSendChatText = { text ->
+            sendChatMessage(msgType = "TEXT", text = text)
+        },
+        onSendHeartPulse = {
+            sendHeartPulse()
+        },
+        onSaveNote = { title, content, mode ->
+            saveSharedNote(
+                id = null,
+                title = title,
+                content = content,
+                mode = mode,
+                displayEpochDay = EpochDayUtils.localTodayEpochDay(),
+                isDraft = false
+            )
+        },
+        onSaveCalendarEvent = { title, notes, epochDay ->
+            saveCalendarItem(
+                id = null,
+                kind = "EVENT",
+                title = title,
+                notes = notes,
+                epochDay = epochDay,
+                timeMinutes = 18 * 60,
+                alertMinutes = -1,
+                countFromDayOne = false,
+                repeatAnnually = false,
+                showOnHome = false,
+                colorTag = "rose"
+            )
+        },
+        onSendChatMessageFull = { msgType, text, stickerId, replyToId ->
+            sendChatMessage(
+                msgType = msgType,
+                text = text,
+                stickerId = stickerId,
+                replyToId = replyToId
+            )
+        },
+        onSendChatMediaFile = { msgType, filePath, mediaName ->
+            val finalPath = if (msgType == "IMAGE") {
+                applyPhotoUploadQuality(filePath, settings.value.photoUploadQuality)
+            } else {
+                filePath
+            }
+            sendChatMessage(
+                msgType = msgType,
+                localFilePath = finalPath,
+                mediaName = mediaName
+            )
+        },
+        onRecallChatMessage = { id -> recallMessageForBoth(id) },
+        onToggleChatFavorite = { id ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val msg = db.chatDao().getAllMessages().firstOrNull { it.id == id } ?: return@launch
+                toggleMessageFavorite(msg)
+            }
+        },
+        onDeleteChatLocal = { id -> deleteMessageLocally(id) },
+        onAddMemoryFromFile = { filePath, isVideo, albumName, caption ->
+            val finalPath = if (!isVideo) {
+                applyPhotoUploadQuality(filePath, settings.value.photoUploadQuality)
+            } else {
+                filePath
+            }
+            addMemoryMedia(
+                uri = null,
+                editedPath = finalPath,
+                isVideo = isVideo,
+                albumName = albumName,
+                caption = caption,
+                storyEpochDay = EpochDayUtils.localTodayEpochDay()
+            )
+        },
+        onToggleMemoryFavorite = { id ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val mem = db.memoryPhotoDao().getAllMemories().firstOrNull { it.id == id } ?: return@launch
+                toggleMemoryFavorite(mem)
+            }
+        },
+        onDeleteMemory = { id -> deleteMemory(id) },
+        onCreateAlbumSimple = { name, coverMemoryId ->
+            createCustomAlbum(
+                name = name,
+                coverUri = null,
+                selectedMemoryIds = listOfNotNull(coverMemoryId)
+            )
+        },
+        onDeleteAlbumById = { id ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val album = db.albumDao().getAllAlbums().firstOrNull { it.id == id } ?: return@launch
+                deleteCustomAlbum(album)
+            }
+        },
+        onSaveNoteFull = { id, title, content, mode, isDraft ->
+            saveSharedNote(
+                id = id,
+                title = title,
+                content = content,
+                mode = mode,
+                displayEpochDay = EpochDayUtils.localTodayEpochDay(),
+                isDraft = isDraft
+            )
+        },
+        onToggleNoteFavorite = { id ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val note = db.sharedNoteDao().getAllNotes().firstOrNull { it.id == id } ?: return@launch
+                toggleNoteFavorite(note)
+            }
+        },
+        onDeleteNote = { id -> deleteNote(id) },
+        onSaveCalendarItemFull = { kind, title, notes, epochDay, timeMinutes, countFromDayOne, repeatAnnually, showOnHome ->
+            saveCalendarItem(
+                id = null,
+                kind = kind,
+                title = title,
+                notes = notes,
+                epochDay = epochDay,
+                timeMinutes = timeMinutes,
+                alertMinutes = -1,
+                countFromDayOne = countFromDayOne,
+                repeatAnnually = repeatAnnually,
+                showOnHome = showOnHome,
+                colorTag = "rose"
+            )
+        },
+        onDeleteCalendarItem = { id -> deleteCalendarItem(id) },
+        onSendLoveLetter = { title, body, stationeryId, delayHours ->
+            sendLoveLetter(
+                title = title,
+                body = body,
+                stationeryId = stationeryId,
+                musicTrackId = "none",
+                delayHours = delayHours
+            )
+        },
+        onMarkLetterOpened = { id -> markLetterOpened(id) },
+        onUpdateQuickProfile = { displayName, nickname, mood, statusMessage, weather, governorate, city, themeMode, languageMode ->
+            viewModelScope.launch(Dispatchers.IO) {
+                themeMode?.let { raw ->
+                    runCatching { ThemeMode.valueOf(raw) }.getOrNull()?.let { prefsStore.setThemeMode(it) }
+                }
+                languageMode?.let { raw ->
+                    runCatching { LanguageMode.valueOf(raw) }.getOrNull()?.let { prefsStore.setLanguageMode(it) }
+                }
+                val cur = prefsStore.settingsFlow.first()
+                val nextGov = governorate?.takeIf { it.isNotBlank() } ?: cur.myGovernorate
+                val nextCity = city?.takeIf { it.isNotBlank() } ?: cur.myCity
+                val nextLocLabel = listOf(nextCity, nextGov).filter { it.isNotBlank() }.joinToString("، ")
+                    .ifBlank { cur.myLocationLabel }
+                val profileChanged = displayName != null || nickname != null || mood != null ||
+                    statusMessage != null || weather != null || governorate != null || city != null
+                if (profileChanged) {
+                    prefsStore.updateMyProfile(
+                        displayName = displayName?.takeIf { it.isNotBlank() } ?: cur.myDisplayName,
+                        myNickname = nickname ?: cur.myNickname,
+                        age = cur.myAge,
+                        governorate = nextGov,
+                        city = nextCity,
+                        mood = mood?.takeIf { it.isNotBlank() } ?: cur.myMood,
+                        weather = weather?.takeIf { it.isNotBlank() } ?: cur.myWeather,
+                        locationLabel = nextLocLabel,
+                        statusMessage = statusMessage ?: cur.myStatusMessage,
+                        gender = cur.myGender,
+                        birthdayEpochDay = cur.myBirthdayEpochDay,
+                        socialLinks = cur.mySocialLinks,
+                        avatarPath = null
+                    )
+                    if (governorate != null || city != null) {
+                        val snap = EgyptWeatherService.fetchLiveWeather(nextGov, nextCity)
+                        if (snap != null) {
+                            prefsStore.updateLiveWeather(
+                                emoji = snap.emoji,
+                                tempC = snap.tempCelsius,
+                                tempMaxC = snap.tempMaxCelsius,
+                                tempMinC = snap.tempMinCelsius,
+                                condition = snap.conditionAr
+                            )
+                        }
+                    }
+                    val latest = prefsStore.settingsFlow.first()
+                    p2p.updateAdvertisedDeviceName(latest.myDisplayName)
+                    if (latest.isPaired || p2pState.value.isVerifiedSession) {
+                        pushProfilePacket(latest)
+                    }
+                }
+            }
+        },
+        onClearNotifications = { clearNotifications() },
+        onMarkNotificationsRead = { markNotificationsRead() }
+    )
+
+    val webServerRunning: StateFlow<Boolean> = webPortal.isRunning
+    val webServerPort: StateFlow<Int> = webPortal.serverPort
+    val pendingWebApproval: StateFlow<WebApprovalRequest?> = webPortal.pendingApproval
+    val activeWebChallenge: StateFlow<WebPinChallenge?> = webPortal.activeChallenge
+    val webSessionCount: StateFlow<Int> = webPortal.activeSessionCount
+
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(
+                prefsStore.settingsFlow.map { it.webAccessEnabled && it.onboardingCompleted }.distinctUntilChanged(),
+                _isLocked
+            ) { enabled, locked -> enabled && !locked }
+                .distinctUntilChanged()
+                .collect { shouldRun ->
+                    if (shouldRun) {
+                        webPortal.start()
+                    } else {
+                        webPortal.stop()
+                    }
+                }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             prefsStore.ensureDeviceId()
             seedInitialSpecialDayIfEmpty()
@@ -164,11 +399,83 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                             pushProfilePacket(latest)
                         }
                     }
+                    checkDueRemindersAndScheduledLetters()
                 }
                 delay(60_000L)
             }
         }
         p2p.startLocalServices()
+    }
+
+    private suspend fun checkDueRemindersAndScheduledLetters() {
+        val now = System.currentTimeMillis()
+        val todayEpoch = EpochDayUtils.localTodayEpochDay(nowMillis = now)
+
+        val calItems = db.calendarDao().getAllItems()
+        for (item in calItems) {
+            if (item.alertMinutes < 0) continue
+            val daysUntilTarget = if (item.repeatAnnually) {
+                EpochDayUtils.computeDaysUntilAnnual(item.epochDay, todayEpoch)
+            } else {
+                item.epochDay - todayEpoch
+            }
+            if (daysUntilTarget !in 0L..1L) continue
+
+            val eventDayEpoch = todayEpoch + daysUntilTarget
+            val eventUtcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                timeInMillis = EpochDayUtils.epochDayToUtcMillis(eventDayEpoch)
+            }
+            val eventLocalCal = java.util.Calendar.getInstance().apply {
+                clear()
+                set(
+                    eventUtcCal.get(java.util.Calendar.YEAR),
+                    eventUtcCal.get(java.util.Calendar.MONTH),
+                    eventUtcCal.get(java.util.Calendar.DAY_OF_MONTH),
+                    (item.timeMinutes / 60).coerceIn(0, 23),
+                    (item.timeMinutes % 60).coerceIn(0, 59),
+                    0
+                )
+            }
+            val triggerMillis = eventLocalCal.timeInMillis - item.alertMinutes * 60_000L
+            val alertKey = "cal_${item.id}_${eventDayEpoch}_${item.alertMinutes}"
+            if (now in triggerMillis..(triggerMillis + 15 * 60_000L) && firedSessionAlerts.add(alertKey)) {
+                db.notificationDao().insert(
+                    ActivityNotificationEntity(
+                        id = UUID.randomUUID().toString(),
+                        kind = "calendar",
+                        titleAr = "🔔 تذكير: ${item.title}",
+                        titleEn = "🔔 Reminder: ${item.title}",
+                        bodyAr = "معادكم قرب (${EpochDayUtils.formatTimeMinutes(item.timeMinutes)})",
+                        bodyEn = "Upcoming schedule (${EpochDayUtils.formatTimeMinutes(item.timeMinutes)})",
+                        createdAt = now
+                    )
+                )
+            }
+        }
+
+        val letters = db.loveLetterDao().getAllLetters()
+        for (letter in letters) {
+            if (letter.senderId == "PARTNER" && !letter.isOpened &&
+                letter.deliverAt > letter.createdAt + 60_000L &&
+                letter.deliverAt <= now &&
+                now - letter.deliverAt <= 24 * 3_600_000L
+            ) {
+                val unlockKey = "letter_unlock_${letter.id}"
+                if (firedSessionAlerts.add(unlockKey)) {
+                    db.notificationDao().insert(
+                        ActivityNotificationEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = "letter",
+                            titleAr = "💌 جواب حب اتفتح دلوقتي",
+                            titleEn = "💌 Scheduled Love Letter unlocked",
+                            bodyAr = letter.title,
+                            bodyEn = letter.title,
+                            createdAt = now
+                        )
+                    )
+                }
+            }
+        }
     }
 
     private suspend fun seedInitialSpecialDayIfEmpty() {
@@ -252,8 +559,11 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun unlockAppWithBiometric() {
+        crypto.resetPinLockout()
         _isLocked.value = false
     }
+
+    fun getPinLockoutRemainingMs(): Long = crypto.getPinLockoutRemainingMs()
 
     fun unlockWithPin(pin: String): Boolean {
         val ok = crypto.verifyPin(pin)
@@ -284,6 +594,39 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefsStore.setExtraSettings(tempUnit, photoQuality, previewDayCount)
         }
+    }
+
+    fun setWebAccessEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setWebAccessEnabled(enabled)
+            if (!enabled) webPortal.stop()
+        }
+    }
+
+    fun approveWebRequest(requestId: String) {
+        webPortal.approvePendingRequest(requestId)
+    }
+
+    fun rejectWebRequest(requestId: String) {
+        webPortal.rejectPendingRequest(requestId)
+    }
+
+    fun dismissWebCodeDialog(requestId: String) {
+        webPortal.dismissActiveChallenge(requestId)
+    }
+
+    fun revokeWebSessions() {
+        webPortal.revokeAllSessionsAndPending()
+    }
+
+    fun getWebAccessUrls(): Pair<String?, String?> {
+        val port = webPortal.serverPort.value
+        val wifiIp = p2p.wifiTransport.getLocalIpv4Address()
+        val ztIp = p2p.wifiTransport.getZeroTierIpv4Address()
+        return Pair(
+            wifiIp?.let { "http://$it:$port" },
+            ztIp?.let { "http://$it:$port" }
+        )
     }
 
     fun toggleStickerPack(packId: String) {
@@ -500,19 +843,25 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleVoiceRecording() {
-        if (_isRecordingAudio.value) {
-            val file = voiceNoteRecorder.stopRecording()
-            _isRecordingAudio.value = false
-            if (file != null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val recordedFile = synchronized(recordingLock) {
+                if (_isRecordingAudio.value) {
+                    val file = voiceNoteRecorder.stopRecording()
+                    _isRecordingAudio.value = false
+                    file
+                } else {
+                    val started = voiceNoteRecorder.startRecording()
+                    _isRecordingAudio.value = started != null
+                    null
+                }
+            }
+            if (recordedFile != null) {
                 sendChatMessage(
                     msgType = "AUDIO",
-                    localFilePath = file.absolutePath,
-                    mediaName = file.name
+                    localFilePath = recordedFile.absolutePath,
+                    mediaName = recordedFile.name
                 )
             }
-        } else {
-            val started = voiceNoteRecorder.startRecording()
-            _isRecordingAudio.value = started != null
         }
     }
 
@@ -655,30 +1004,49 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 updatedAt = now
             )
             db.memoryPhotoDao().upsert(entity)
-            val bytes = File(path).readBytes()
-            if (bytes.size <= 20 * 1024 * 1024) {
-                val payload = MemorySyncPayload(
-                    id = id,
-                    storyDateEpochDay = storyEpochDay,
-                    albumName = entity.albumName,
-                    caption = entity.caption,
-                    imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
-                    createdAt = now,
-                    updatedAt = now,
-                    mediaName = File(path).name
-                )
-                p2p.sendEncryptedAction(
-                    P2pSessionManager.ACTION_MEMORY,
-                    id,
-                    memoryPayloadAdapter.toJson(payload)
-                )
+            val memFile = File(path)
+            if (memFile.exists() && memFile.length() in 1L..(20L * 1024 * 1024)) {
+                val bytes = runCatching { memFile.readBytes() }.getOrNull()
+                if (bytes != null && bytes.size <= 20 * 1024 * 1024) {
+                    val payload = MemorySyncPayload(
+                        id = id,
+                        storyDateEpochDay = storyEpochDay,
+                        albumName = entity.albumName,
+                        caption = entity.caption,
+                        imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                        createdAt = now,
+                        updatedAt = now,
+                        mediaName = memFile.name
+                    )
+                    p2p.sendEncryptedAction(
+                        P2pSessionManager.ACTION_MEMORY,
+                        id,
+                        memoryPayloadAdapter.toJson(payload)
+                    )
+                }
             }
         }
     }
 
     fun toggleMemoryFavorite(memory: MemoryPhotoEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            db.memoryPhotoDao().setFavorite(memory.id, !memory.isFavorite)
+            val nextFav = !memory.isFavorite
+            val now = System.currentTimeMillis()
+            db.memoryPhotoDao().setFavorite(memory.id, nextFav)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_MEMORY_UPDATE,
+                memory.id,
+                memoryMetaPayloadAdapter.toJson(
+                    MemoryMetaSyncPayload(
+                        id = memory.id,
+                        caption = memory.caption,
+                        albumName = memory.albumName,
+                        storyDateEpochDay = memory.storyDateEpochDay,
+                        isFavorite = nextFav,
+                        updatedAt = now
+                    )
+                )
+            )
         }
     }
 
@@ -689,7 +1057,15 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             p2p.sendEncryptedAction(
                 P2pSessionManager.ACTION_MEMORY_UPDATE,
                 id,
-                memoryMetaPayloadAdapter.toJson(MemoryMetaSyncPayload(id, caption, albumName, epochDay, now))
+                memoryMetaPayloadAdapter.toJson(
+                    MemoryMetaSyncPayload(
+                        id = id,
+                        caption = caption,
+                        albumName = albumName,
+                        storyDateEpochDay = epochDay,
+                        updatedAt = now
+                    )
+                )
             )
         }
     }
@@ -739,7 +1115,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                         P2pSessionManager.ACTION_MEMORY_UPDATE,
                         mem.id,
                         memoryMetaPayloadAdapter.toJson(
-                            MemoryMetaSyncPayload(mem.id, mem.caption, cleanName, mem.storyDateEpochDay, now)
+                            MemoryMetaSyncPayload(
+                                id = mem.id,
+                                caption = mem.caption,
+                                albumName = cleanName,
+                                storyDateEpochDay = mem.storyDateEpochDay,
+                                isFavorite = mem.isFavorite,
+                                updatedAt = now
+                            )
                         )
                     )
                 }
@@ -783,7 +1166,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                         P2pSessionManager.ACTION_MEMORY_UPDATE,
                         mem.id,
                         memoryMetaPayloadAdapter.toJson(
-                            MemoryMetaSyncPayload(mem.id, mem.caption, cleanName, mem.storyDateEpochDay, now)
+                            MemoryMetaSyncPayload(
+                                id = mem.id,
+                                caption = mem.caption,
+                                albumName = cleanName,
+                                storyDateEpochDay = mem.storyDateEpochDay,
+                                isFavorite = mem.isFavorite,
+                                updatedAt = now
+                            )
                         )
                     )
                 }
@@ -796,7 +1186,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                         P2pSessionManager.ACTION_MEMORY_UPDATE,
                         mem.id,
                         memoryMetaPayloadAdapter.toJson(
-                            MemoryMetaSyncPayload(mem.id, mem.caption, cleanName, mem.storyDateEpochDay, now)
+                            MemoryMetaSyncPayload(
+                                id = mem.id,
+                                caption = mem.caption,
+                                albumName = cleanName,
+                                storyDateEpochDay = mem.storyDateEpochDay,
+                                isFavorite = mem.isFavorite,
+                                updatedAt = now
+                            )
                         )
                     )
                 }
@@ -809,7 +1206,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                         P2pSessionManager.ACTION_MEMORY_UPDATE,
                         mem.id,
                         memoryMetaPayloadAdapter.toJson(
-                            MemoryMetaSyncPayload(mem.id, mem.caption, "Photos", mem.storyDateEpochDay, now)
+                            MemoryMetaSyncPayload(
+                                id = mem.id,
+                                caption = mem.caption,
+                                albumName = "Photos",
+                                storyDateEpochDay = mem.storyDateEpochDay,
+                                isFavorite = mem.isFavorite,
+                                updatedAt = now
+                            )
                         )
                     )
                 }
@@ -817,7 +1221,15 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             val todayEpoch = EpochDayUtils.localTodayEpochDay()
             addNewPhotoUris.forEach { uri ->
                 val memId = UUID.randomUUID().toString()
-                val savedPath = copyUriToInternalFile(uri, "memory_${memId}.jpg") ?: return@forEach
+                val mime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull().orEmpty()
+                val isVid = mime.startsWith("video/", ignoreCase = true) ||
+                    uri.toString().endsWith(".mp4", ignoreCase = true) ||
+                    uri.toString().endsWith(".mov", ignoreCase = true) ||
+                    uri.toString().endsWith(".mkv", ignoreCase = true) ||
+                    uri.toString().endsWith(".webm", ignoreCase = true)
+                val ext = if (isVid) "mp4" else "jpg"
+                val rawSaved = copyUriToInternalFile(uri, "memory_${memId}.$ext") ?: return@forEach
+                val savedPath = if (isVid) rawSaved else applyPhotoUploadQuality(rawSaved, settings.value.photoUploadQuality)
                 val entity = MemoryPhotoEntity(
                     id = memId,
                     storyDateEpochDay = todayEpoch,
@@ -828,24 +1240,27 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                     updatedAt = now
                 )
                 db.memoryPhotoDao().upsert(entity)
-                val bytes = runCatching { File(savedPath).readBytes() }.getOrNull()
-                if (bytes != null && bytes.size <= 20 * 1024 * 1024) {
-                    p2p.sendEncryptedAction(
-                        P2pSessionManager.ACTION_MEMORY,
-                        memId,
-                        memoryPayloadAdapter.toJson(
-                            MemorySyncPayload(
-                                id = memId,
-                                storyDateEpochDay = todayEpoch,
-                                albumName = cleanName,
-                                caption = "",
-                                imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
-                                createdAt = now,
-                                updatedAt = now,
-                                mediaName = File(savedPath).name
+                val memFile = File(savedPath)
+                if (memFile.exists() && memFile.length() in 1L..(20L * 1024 * 1024)) {
+                    val bytes = runCatching { memFile.readBytes() }.getOrNull()
+                    if (bytes != null && bytes.size <= 20 * 1024 * 1024) {
+                        p2p.sendEncryptedAction(
+                            P2pSessionManager.ACTION_MEMORY,
+                            memId,
+                            memoryPayloadAdapter.toJson(
+                                MemorySyncPayload(
+                                    id = memId,
+                                    storyDateEpochDay = todayEpoch,
+                                    albumName = cleanName,
+                                    caption = "",
+                                    imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                                    createdAt = now,
+                                    updatedAt = now,
+                                    mediaName = memFile.name
+                                )
                             )
                         )
-                    )
+                    }
                 }
             }
 
@@ -1083,6 +1498,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             displayName = s.myDisplayName,
             partnerNickname = s.myNickname,
             myNickname = s.myNickname,
+            deviceModel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
             mood = s.myMood,
             weather = s.myWeather,
             locationLabel = s.myLocationLabel,
@@ -1106,6 +1522,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun disconnectAndWipeAllData(onComplete: () -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
+            webPortal.stop()
             p2p.clearPartnerDisconnectPrompt()
             ambientMusicPlayer.stop()
             voiceNoteRecorder.stopPlayback()
@@ -1205,8 +1622,25 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             val safeName = targetName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
             val outFile = File(baseDir, safeName)
             if (!outFile.canonicalPath.startsWith(baseDir.canonicalPath + File.separator)) return null
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                outFile.outputStream().use { output -> input.copyTo(output) }
+            val ok = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read == -1) break
+                        total += read
+                        if (total > MAX_INTERNAL_COPY_BYTES) {
+                            error("Selected file exceeds 64MB limit")
+                        }
+                        output.write(buf, 0, read)
+                    }
+                    total > 0L
+                }
+            } ?: false
+            if (!ok) {
+                runCatching { outFile.delete() }
+                return null
             }
             outFile.absolutePath
         }.getOrNull()
@@ -1249,10 +1683,15 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        webPortal.stop()
         ambientMusicPlayer.stop()
         voiceNoteRecorder.stopPlayback()
         voiceNoteRecorder.stopRecording()
         p2p.voiceCallEngine.stopAudioStream()
         p2p.wifiTransport.stopServerAndAdvertise()
+    }
+
+    companion object {
+        private const val MAX_INTERNAL_COPY_BYTES = 64L * 1024 * 1024
     }
 }

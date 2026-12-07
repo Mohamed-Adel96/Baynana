@@ -27,14 +27,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -178,6 +182,7 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val context = LocalContext.current
@@ -200,6 +205,15 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val isMuted by vm.p2p.voiceCallEngine.isMuted.collectAsStateWithLifecycle()
     val isSpeakerOn by vm.p2p.voiceCallEngine.isSpeakerOn.collectAsStateWithLifecycle()
     val remoteVideoFrame by vm.remoteVideoFrame.collectAsStateWithLifecycle()
+    val webServerRunning by vm.webServerRunning.collectAsStateWithLifecycle()
+    val webServerPort by vm.webServerPort.collectAsStateWithLifecycle()
+    val pendingWebApproval by vm.pendingWebApproval.collectAsStateWithLifecycle()
+    val activeWebChallenge by vm.activeWebChallenge.collectAsStateWithLifecycle()
+    val webSessionCount by vm.webSessionCount.collectAsStateWithLifecycle()
+
+    val (webWifiUrl, webZeroTierUrl) = remember(webServerRunning, webServerPort, p2pState.localIp, p2pState.zeroTierIp) {
+        vm.getWebAccessUrls()
+    }
 
     val isArabic = when (settings.languageMode) {
         LanguageMode.AR_EG -> true
@@ -231,6 +245,11 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isPairingUiVisible = !showSplash && settings.onboardingCompleted && !isLocked && (mustPairNow || showPairingSheet)
+    LaunchedEffect(isPairingUiVisible) {
+        vm.p2p.setPairingUiActive(isPairingUiVisible)
     }
 
     LaunchedEffect(mustPairNow, showPairingSheet) {
@@ -416,8 +435,8 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                         vm.restoreEncryptedBackup(
                                             uri = uri,
                                             password = pass,
-                                            donePrefix = if (isArabic) "تمت استعادة البيانات:" else "Restored items:",
-                                            errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file",
+                                            donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
+                                            errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file",
                                             markOnboarded = true,
                                             onResult = onResult
                                         )
@@ -452,6 +471,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             strings = strings,
                             pinEnabled = settings.pinLockEnabled,
                             biometricEnabled = settings.biometricLockEnabled,
+                            pinLockoutRemainingMsProvider = vm::getPinLockoutRemainingMs,
                             onVerifyPin = vm::unlockWithPin,
                             onBiometricSuccess = vm::unlockAppWithBiometric
                         )
@@ -549,6 +569,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
 
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val useRail = maxWidth >= 600.dp
+                            val imeVisible = WindowInsets.isImeVisible
                             val showNavChrome = currentRoute != ROUTE_LOVE_LETTERS &&
                                 !(isHomeShowcaseMode && currentRoute == ROUTE_HOME)
 
@@ -556,7 +577,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                 contentWindowInsets = WindowInsets.safeDrawing,
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 bottomBar = {
-                                    if (!useRail && showNavChrome) {
+                                    if (!useRail && showNavChrome && !(currentRoute == ROUTE_CHAT && imeVisible)) {
                                         NavigationBar {
                                             tabs.forEach { tab ->
                                                 if (tab.route == ROUTE_CHAT) {
@@ -595,6 +616,13 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 end = innerPadding.calculateEndPadding(layoutDirection),
                                                 bottom = innerPadding.calculateBottomPadding()
                                             )
+                                    }
+                                    currentRoute == ROUTE_CHAT -> {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(innerPadding)
+                                            .consumeWindowInsets(innerPadding)
+                                            .imePadding()
                                     }
                                     else -> {
                                         Modifier
@@ -679,9 +707,17 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                         else -> navigateToTab(ROUTE_CHAT)
                                                     }
                                                 },
-                                                onDisconnectPartner = {
+                                                onUnpairKeepLocalData = {
                                                     vm.p2p.unpairKeepLocalData()
                                                     showInitialPairingFlow = true
+                                                },
+                                                onUnpairAndWipeAllData = {
+                                                    vm.disconnectAndWipeAllData {
+                                                        onboardingStep = OnboardingStep.WALKTHROUGH
+                                                        showInitialPairingFlow = false
+                                                        showPairingSheet = false
+                                                        showPairingSuccessScreen = false
+                                                    }
                                                 }
                                             )
                                         }
@@ -796,16 +832,16 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                     vm.exportEncryptedBackup(
                                                         uri = uri,
                                                         password = pass,
-                                                        doneMsg = if (isArabic) "تم حفظ النسخة المشفرة" else "Encrypted backup saved",
-                                                        errMsg = if (isArabic) "فشل التصدير" else "Backup export failed"
+                                                        doneMsg = if (isArabic) "اتحفظت النسخة المشفرة" else "Encrypted backup saved",
+                                                        errMsg = if (isArabic) "مقدرناش نحفظ النسخة" else "Backup export failed"
                                                     )
                                                 },
                                                 onRestoreEncryptedBackup = { uri, pass ->
                                                     vm.restoreEncryptedBackup(
                                                         uri = uri,
                                                         password = pass,
-                                                        donePrefix = if (isArabic) "تمت الاستعادة:" else "Restored items:",
-                                                        errMsg = if (isArabic) "كلمة السر أو الملف غير صحيح" else "Invalid password or backup file"
+                                                        donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
+                                                        errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file"
                                                     )
                                                 },
                                                 onUnpairKeepLocalData = {
@@ -820,7 +856,14 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                         showPairingSuccessScreen = false
                                                     }
                                                 },
-                                                onOpenPairing = { showPairingSheet = true }
+                                                onOpenPairing = { showPairingSheet = true },
+                                                webServerRunning = webServerRunning,
+                                                webServerPort = webServerPort,
+                                                webSessionCount = webSessionCount,
+                                                webWifiUrl = webWifiUrl,
+                                                webZeroTierUrl = webZeroTierUrl,
+                                                onToggleWebAccess = vm::setWebAccessEnabled,
+                                                onRevokeWebSessions = vm::revokeWebSessions
                                             )
                                         }
 
@@ -877,7 +920,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                 )
 
                 // Pairing Bottom Sheet (from My Account -> Pair Partner)
-                if (showPairingSheet) {
+                if (!showSplash && settings.onboardingCompleted && !isLocked && showPairingSheet) {
                     PairingBottomSheet(
                         strings = strings,
                         p2pState = p2pState,
@@ -896,14 +939,16 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                     )
                 }
 
-                // 15-Digit E2EE Verification Dialog
-                p2pState.sasPrompt?.let { prompt ->
-                    SasVerificationDialog(
-                        strings = strings,
-                        prompt = prompt,
-                        onVerifyPartnerCode = { enteredCode -> vm.p2p.verifyAndConfirmPartnerCode(enteredCode) },
-                        onReject = { vm.p2p.rejectSasVerification() }
-                    )
+                // 15-Digit E2EE Verification Dialog — never shown over Splash, Onboarding, Lock, or Unpair prompt
+                if (!showSplash && settings.onboardingCompleted && !isLocked && !partnerDisconnectPrompt) {
+                    p2pState.sasPrompt?.let { prompt ->
+                        SasVerificationDialog(
+                            strings = strings,
+                            prompt = prompt,
+                            onVerifyPartnerCode = { enteredCode -> vm.p2p.verifyAndConfirmPartnerCode(enteredCode) },
+                            onReject = { vm.p2p.rejectSasVerification() }
+                        )
+                    }
                 }
 
                 if (showExitConfirmDialog) {
@@ -971,6 +1016,96 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                         },
                         confirmButton = {}
                     )
+                }
+
+                if (!showSplash && settings.onboardingCompleted && !isLocked) {
+                    pendingWebApproval?.let { req ->
+                        AlertDialog(
+                            onDismissRequest = { vm.rejectWebRequest(req.requestId) },
+                            title = { Text(strings.webAccessApprovalTitle) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(strings.webAccessApprovalBodyPrefix)
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = req.browserLabel,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = req.clientIp,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { vm.approveWebRequest(req.requestId) },
+                                    modifier = Modifier.testTag("web_approve_btn")
+                                ) {
+                                    Text(strings.webAccessApproveBtn)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { vm.rejectWebRequest(req.requestId) },
+                                    modifier = Modifier.testTag("web_reject_btn")
+                                ) {
+                                    Text(strings.webAccessRejectBtn)
+                                }
+                            }
+                        )
+                    }
+
+                    activeWebChallenge?.let { challenge ->
+                        AlertDialog(
+                            onDismissRequest = { vm.dismissWebCodeDialog(challenge.requestId) },
+                            title = { Text(strings.webAccessCodeTitle) },
+                            text = {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(strings.webAccessCodeBody)
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = challenge.code5.toCharArray().joinToString(" "),
+                                                style = MaterialTheme.typography.headlineMedium.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 6.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${challenge.browserLabel} (${challenge.clientIp})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = { vm.dismissWebCodeDialog(challenge.requestId) }) {
+                                    Text(strings.closeBtn)
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }

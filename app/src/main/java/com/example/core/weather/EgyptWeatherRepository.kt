@@ -1,11 +1,13 @@
 package com.example.core.weather
 
+import com.example.core.time.EpochDayUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 
 data class EgyptCity(
     val nameAr: String,
@@ -447,7 +449,108 @@ object EgyptLocationsCatalog {
 object EgyptWeatherService {
     suspend fun fetchLiveWeather(governorate: String, city: String): WeatherSnapshot? = withContext(Dispatchers.IO) {
         val loc = EgyptLocationsCatalog.findCity(governorate, city)
-        fetchLiveWeatherByCoords(loc.lat, loc.lon) ?: fetchFromWttr(loc.nameEn)
+        val govEn = EgyptLocationsCatalog.governorates.firstOrNull {
+            it.nameAr == governorate || it.nameEn.equals(governorate, ignoreCase = true)
+        }?.nameEn ?: governorate
+
+        val googleSnap = fetchFromGoogleWeather(loc.nameEn, govEn)
+        val meteoSnap = fetchLiveWeatherByCoords(loc.lat, loc.lon)
+
+        if (googleSnap != null) {
+            return@withContext googleSnap.copy(
+                tempMaxCelsius = googleSnap.tempMaxCelsius ?: meteoSnap?.tempMaxCelsius,
+                tempMinCelsius = googleSnap.tempMinCelsius ?: meteoSnap?.tempMinCelsius
+            )
+        }
+        meteoSnap ?: fetchFromWttr(loc.nameEn)
+    }
+
+    internal suspend fun fetchFromGoogleWeather(cityEn: String, govEn: String): WeatherSnapshot? = withContext(Dispatchers.IO) {
+        runCatching {
+            val query = URLEncoder.encode("weather $cityEn $govEn Egypt", "UTF-8")
+            val endpoint = "https://www.google.com/search?q=$query&hl=en&gl=eg"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                requestMethod = "GET"
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                )
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@withContext null
+                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                parseGoogleWeatherHtml(html)
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    internal fun parseGoogleWeatherHtml(html: String): WeatherSnapshot? {
+        val tempMatch = Regex("""id=["']wob_tm["'][^>]*>\s*(-?\d+(?:\.\d+)?)\s*<""").find(html)
+            ?: return null
+        val tempC = tempMatch.groupValues[1].toDoubleOrNull() ?: return null
+        val condRaw = Regex("""id=["']wob_dc["'][^>]*>\s*([^<]+?)\s*<""").find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val hiLoMatches = Regex("""class=["'][^"']*wob_t[^"']*["'][^>]*>\s*(-?\d+(?:\.\d+)?)\s*<""")
+            .findAll(html)
+            .mapNotNull { it.groupValues[1].toDoubleOrNull() }
+            .filter { it in -25.0..60.0 }
+            .take(6)
+            .toList()
+        val firstDayPair = if (hiLoMatches.size >= 2) hiLoMatches.take(2) else emptyList()
+        val maxTemp = firstDayPair.maxOrNull()
+        val minTemp = firstDayPair.minOrNull()
+        return mapGoogleCondition(condRaw, tempC, maxTemp, minTemp)
+    }
+
+    private fun mapGoogleCondition(
+        rawCondition: String,
+        tempC: Double,
+        maxTemp: Double?,
+        minTemp: Double?
+    ): WeatherSnapshot {
+        val lower = rawCondition.lowercase(Locale.US)
+        val isDay = EpochDayUtils.isDaytimeLocalHour()
+        return when {
+            lower.contains("thunder") || lower.contains("storm") ->
+                WeatherSnapshot(tempC, maxTemp, minTemp, "⛈️", "عاصفة رعدية", "Thunderstorm")
+            lower.contains("rain") || lower.contains("shower") || lower.contains("drizzle") ->
+                WeatherSnapshot(tempC, maxTemp, minTemp, "🌧️", "مطر", "Rainy")
+            lower.contains("fog") || lower.contains("mist") || lower.contains("haze") ->
+                WeatherSnapshot(tempC, maxTemp, minTemp, "🌫️", "شبورة", "Foggy")
+            lower.contains("partly") || lower.contains("mostly sunny") || lower.contains("mostly clear") ->
+                WeatherSnapshot(
+                    tempC,
+                    maxTemp,
+                    minTemp,
+                    if (isDay) "🌤️" else "🌙",
+                    "غائم جزئياً",
+                    "Partly Cloudy"
+                )
+            lower.contains("cloud") || lower.contains("overcast") ->
+                WeatherSnapshot(tempC, maxTemp, minTemp, "☁️", "غائم", "Cloudy")
+            lower.contains("clear") || lower.contains("sunny") ->
+                WeatherSnapshot(
+                    tempC,
+                    maxTemp,
+                    minTemp,
+                    if (isDay) "☀️" else "🌙",
+                    if (isDay) "صافي" else "سماء صافية",
+                    if (isDay) "Clear" else "Clear Night"
+                )
+            else ->
+                WeatherSnapshot(
+                    tempC,
+                    maxTemp,
+                    minTemp,
+                    if (isDay) "☀️" else "🌙",
+                    if (isDay) "معتدل" else "سماء صافية",
+                    rawCondition.ifBlank { "Fair" }
+                )
+        }
     }
 
     suspend fun fetchLiveWeatherByCoords(lat: Double, lon: Double): WeatherSnapshot? = withContext(Dispatchers.IO) {

@@ -20,7 +20,8 @@ data class SyncPacket(
     val senderDeviceId: String,
     val timestamp: Long = System.currentTimeMillis(),
     val encryptedPayload: String? = null,
-    val handshake: HandshakePayload? = null
+    val handshake: HandshakePayload? = null,
+    val unpairNotice: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -44,7 +45,8 @@ data class HandshakePayload(
     val weatherTempMinC: Double? = null,
     val weatherCondition: String = "",
     val avatarBase64: String? = null,
-    val listeningPort: Int = 0
+    val listeningPort: Int = 0,
+    val isPairedReconnect: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -95,7 +97,9 @@ data class MemorySyncPayload(
     val imageBase64: String,
     val createdAt: Long,
     val updatedAt: Long,
-    val mediaName: String? = null
+    val mediaName: String? = null,
+    val isGifSelfie: Boolean = false,
+    val isFavorite: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -104,6 +108,7 @@ data class MemoryMetaSyncPayload(
     val caption: String,
     val albumName: String,
     val storyDateEpochDay: Long,
+    val isFavorite: Boolean? = null,
     val updatedAt: Long
 )
 
@@ -151,6 +156,7 @@ data class ProfileSyncPayload(
     val displayName: String,
     val partnerNickname: String,
     val myNickname: String = "",
+    val deviceModel: String = "",
     val mood: String,
     val statusMessage: String = "",
     val gender: String = "",

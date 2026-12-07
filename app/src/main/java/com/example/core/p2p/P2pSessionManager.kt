@@ -135,6 +135,7 @@ class P2pSessionManager(
     @Volatile private var isSendingVideoFrame: Boolean = false
     @Volatile private var lastVideoSentMs: Long = 0L
     @Volatile private var isChatScreenActive: Boolean = false
+    @Volatile private var isPairingUiActive: Boolean = false
 
     val wifiTransport: WifiP2pTransport = WifiP2pTransport(
         context = context,
@@ -163,6 +164,10 @@ class P2pSessionManager(
         }
     )
 
+    fun setPairingUiActive(active: Boolean) {
+        isPairingUiActive = active
+    }
+
     fun clearPartnerDisconnectPrompt() {
         _partnerDisconnectPrompt.value = false
     }
@@ -171,6 +176,7 @@ class P2pSessionManager(
         _partnerDisconnectPrompt.value = false
         scope.launch(Dispatchers.IO) {
             crypto.savePartnerPublicKey(null)
+            crypto.savePendingUnpairPartnerKey(null)
             prefs.saveLastPartnerEndpoint("", 0)
             prefs.setDisconnected()
             disconnectTransportOnly()
@@ -179,21 +185,23 @@ class P2pSessionManager(
 
     fun startLocalServices() {
         scope.launch(Dispatchers.IO) {
-            serviceMutex.withLock {
-                val settings = prefs.settingsFlow.first()
-                val label = settings.myDisplayName.ifBlank { Build.MODEL }
-                if (!wifiTransport.isServerRunning()) {
-                    wifiTransport.startServerAndAdvertise(label)
-                } else {
-                    wifiTransport.updateAdvertisedName(label)
+            runCatching {
+                serviceMutex.withLock {
+                    val settings = prefs.settingsFlow.first()
+                    val label = settings.myDisplayName.ifBlank { Build.MODEL }
+                    if (!wifiTransport.isServerRunning()) {
+                        wifiTransport.startServerAndAdvertise(label)
+                    } else {
+                        wifiTransport.updateAdvertisedName(label)
+                    }
+                    wifiTransport.startDiscovery()
+                    _state.value = _state.value.copy(
+                        localIp = wifiTransport.getLocalIpv4Address(),
+                        zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
+                        localPort = wifiTransport.getListeningPort()
+                    )
+                    startAutoReconnectMonitor()
                 }
-                wifiTransport.startDiscovery()
-                _state.value = _state.value.copy(
-                    localIp = wifiTransport.getLocalIpv4Address(),
-                    zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
-                    localPort = wifiTransport.getListeningPort()
-                )
-                startAutoReconnectMonitor()
             }
         }
     }
@@ -231,23 +239,25 @@ class P2pSessionManager(
 
     fun onAppForegrounded() {
         scope.launch(Dispatchers.IO) {
-            serviceMutex.withLock {
-                val settings = prefs.settingsFlow.first()
-                val label = settings.myDisplayName.ifBlank { Build.MODEL }
-                if (!wifiTransport.isServerRunning()) {
-                    wifiTransport.startServerAndAdvertise(label)
-                    wifiTransport.startDiscovery()
-                } else {
-                    wifiTransport.updateAdvertisedName(label)
+            runCatching {
+                serviceMutex.withLock {
+                    val settings = prefs.settingsFlow.first()
+                    val label = settings.myDisplayName.ifBlank { Build.MODEL }
+                    if (!wifiTransport.isServerRunning()) {
+                        wifiTransport.startServerAndAdvertise(label)
+                        wifiTransport.startDiscovery()
+                    } else {
+                        wifiTransport.updateAdvertisedName(label)
+                    }
+                    _state.value = _state.value.copy(
+                        localIp = wifiTransport.getLocalIpv4Address(),
+                        zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
+                        localPort = wifiTransport.getListeningPort()
+                    )
                 }
-                _state.value = _state.value.copy(
-                    localIp = wifiTransport.getLocalIpv4Address(),
-                    zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
-                    localPort = wifiTransport.getListeningPort()
-                )
-            }
-            if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
-                attemptAutoReconnectToPairedPartner(forceImmediate = true)
+                if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
+                    attemptAutoReconnectToPairedPartner(forceImmediate = true)
+                }
             }
         }
     }
@@ -391,6 +401,7 @@ class P2pSessionManager(
             _state.value = _state.value.copy(connectionError = "Invalid pairing QR / code")
             return false
         }
+        crypto.savePendingUnpairPartnerKey(null)
         _state.value = _state.value.copy(connectionError = null)
         // Do NOT save partner public key before 15-digit SAS verification completes on both devices.
         pendingSessionKey = null
@@ -415,6 +426,7 @@ class P2pSessionManager(
         val cleaned = rawInput
             .replace(Regex("[\\s\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]"), "")
         if (cleaned.isBlank()) return false
+        crypto.savePendingUnpairPartnerKey(null)
         if (cleaned.startsWith(PAIRING_CODE_PREFIX, ignoreCase = true)) {
             val b64 = cleaned.substring(PAIRING_CODE_PREFIX.length)
             val json = runCatching {
@@ -451,6 +463,7 @@ class P2pSessionManager(
     }
 
     fun connectWifiPeer(peer: DiscoveredWifiPeer) {
+        crypto.savePendingUnpairPartnerKey(null)
         _state.value = _state.value.copy(connectionError = null)
         scope.launch(Dispatchers.IO) {
             prefs.saveLastPartnerEndpoint(peer.host, peer.port)
@@ -474,6 +487,7 @@ class P2pSessionManager(
             _state.value = _state.value.copy(connectionError = "Invalid IP address or port")
             return
         }
+        crypto.savePendingUnpairPartnerKey(null)
         _state.value = _state.value.copy(connectionError = null)
         scope.launch(Dispatchers.IO) {
             prefs.saveLastPartnerEndpoint(finalHost, finalPort)
@@ -481,9 +495,16 @@ class P2pSessionManager(
         wifiTransport.connectToPeer(finalHost, finalPort)
     }
 
+    @Volatile
+    private var sasFailedAttempts: Int = 0
+
     fun verifyAndConfirmPartnerCode(enteredCode15: String): Boolean {
         val prompt = _state.value.sasPrompt ?: return false
         if (!crypto.verifyPartner15DigitCode(prompt.partnerPublicKeyBase64, enteredCode15)) {
+            sasFailedAttempts++
+            if (sasFailedAttempts >= 5) {
+                rejectSasVerification()
+            }
             return false
         }
         confirmVerifiedSession(prompt, sendAckToPartner = true)
@@ -504,6 +525,7 @@ class P2pSessionManager(
     }
 
     fun rejectSasVerification() {
+        sasFailedAttempts = 0
         pendingSessionKey = null
         sessionKey = null
         synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
@@ -512,6 +534,8 @@ class P2pSessionManager(
     }
 
     private fun confirmVerifiedSession(prompt: SasPromptState, sendAckToPartner: Boolean) {
+        sasFailedAttempts = 0
+        crypto.savePendingUnpairPartnerKey(null)
         crypto.savePartnerPublicKey(prompt.partnerPublicKeyBase64)
         val key = pendingSessionKey ?: crypto.deriveSharedSessionKey(prompt.partnerPublicKeyBase64)
         sessionKey = key
@@ -596,16 +620,21 @@ class P2pSessionManager(
 
     fun unpairKeepLocalData() {
         scope.launch(Dispatchers.IO) {
+            val oldPartnerKey = crypto.getSavedPartnerPublicKey()
             val key = sessionKey
+            var deliveredNow = false
             if (_state.value.isConnected && _state.value.isVerifiedSession && key != null) {
-                runCatching {
+                deliveredNow = runCatching {
                     transmitEncryptedInner(
                         InnerAction(action = ACTION_DISCONNECT, itemId = UUID.randomUUID().toString(), jsonBody = ""),
                         key
                     )
-                }
-                delay(250)
+                }.getOrDefault(false)
+                if (deliveredNow) delay(250)
             }
+            // If partner was offline during unpair, remember their public key so any stale auto-reconnect
+            // from them receives TYPE_UNPAIR_NOTICE cleanly instead of a spurious 15-digit SAS dialog.
+            crypto.savePendingUnpairPartnerKey(if (deliveredNow) null else oldPartnerKey)
             crypto.savePartnerPublicKey(null)
             prefs.saveLastPartnerEndpoint("", 0)
             prefs.setDisconnected()
@@ -617,20 +646,24 @@ class P2pSessionManager(
     }
 
     suspend fun wipeAllSecurityAndTransport() {
+        val oldPartnerKey = crypto.getSavedPartnerPublicKey()
         val key = sessionKey
+        var deliveredNow = false
         if (_state.value.isConnected && _state.value.isVerifiedSession && key != null) {
-            runCatching {
+            deliveredNow = runCatching {
                 transmitEncryptedInner(
                     InnerAction(action = ACTION_DISCONNECT, itemId = UUID.randomUUID().toString(), jsonBody = ""),
                     key
                 )
-            }
-            delay(250)
+            }.getOrDefault(false)
+            if (deliveredNow) delay(250)
         }
         _partnerDisconnectPrompt.value = false
         disconnectTransportOnly()
         wifiTransport.stopServerAndAdvertise()
-        crypto.clearAllCryptoData()
+        crypto.clearAllCryptoData(
+            preservePendingUnpairPartnerKey = if (deliveredNow) null else oldPartnerKey
+        )
     }
 
     private fun handleTransportState(channel: TransportChannel, connected: Boolean, label: String?) {
@@ -694,7 +727,8 @@ class P2pSessionManager(
                 statusMessage = s.myStatusMessage,
                 gender = s.myGender,
                 avatarBase64 = encodeImageForSync(s.myAvatarPath, maxDim = 900, quality = 80),
-                listeningPort = wifiTransport.getListeningPort()
+                listeningPort = wifiTransport.getListeningPort(),
+                isPairedReconnect = (crypto.getSavedPartnerPublicKey() != null || s.isPaired)
             )
             val pkt = SyncPacket(
                 packetId = UUID.randomUUID().toString(),
@@ -713,6 +747,7 @@ class P2pSessionManager(
             displayName = s.myDisplayName,
             partnerNickname = s.myNickname,
             myNickname = s.myNickname,
+            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
             mood = s.myMood,
             weather = s.myWeather,
             locationLabel = s.myLocationLabel.ifBlank {
@@ -786,6 +821,52 @@ class P2pSessionManager(
                 key
             )
         }
+        db.sharedNoteDao().getAllNotes().filter { !it.isDraft }.forEach { note ->
+            transmitEncryptedInner(
+                InnerAction(
+                    ACTION_NOTE,
+                    note.id,
+                    noteAdapter.toJson(
+                        NoteSyncPayload(
+                            id = note.id,
+                            title = note.title,
+                            content = note.content,
+                            mode = note.mode,
+                            authorId = note.authorId,
+                            displayEpochDay = note.displayEpochDay,
+                            isFavorite = note.isFavorite,
+                            updatedAt = note.updatedAt
+                        )
+                    )
+                ),
+                key
+            )
+        }
+        db.calendarDao().getAllItems().forEach { item ->
+            transmitEncryptedInner(
+                InnerAction(
+                    ACTION_CALENDAR,
+                    item.id,
+                    calendarAdapter.toJson(
+                        CalendarSyncPayload(
+                            id = item.id,
+                            kind = item.kind,
+                            title = item.title,
+                            notes = item.notes,
+                            epochDay = item.epochDay,
+                            timeMinutes = item.timeMinutes,
+                            alertMinutes = item.alertMinutes,
+                            countFromDayOne = item.countFromDayOne,
+                            repeatAnnually = item.repeatAnnually,
+                            showOnHome = item.showOnHome,
+                            colorTag = item.colorTag,
+                            updatedAt = item.updatedAt
+                        )
+                    )
+                ),
+                key
+            )
+        }
     }
 
     fun sendEncryptedAction(action: String, itemId: String, jsonBody: String, enqueueIfOffline: Boolean = true) {
@@ -843,11 +924,84 @@ class P2pSessionManager(
 
     private fun handleIncomingRawPacket(rawJson: String, channel: TransportChannel) {
         val pkt = runCatching { packetAdapter.fromJson(rawJson) }.getOrNull() ?: return
+        if (pkt.type == TYPE_UNPAIR_NOTICE || pkt.unpairNotice) {
+            scope.launch(Dispatchers.IO) {
+                val hasPartner = crypto.getSavedPartnerPublicKey() != null || prefs.settingsFlow.first().isPaired
+                if (hasPartner) {
+                    crypto.savePartnerPublicKey(null)
+                    crypto.savePendingUnpairPartnerKey(null)
+                    prefs.saveLastPartnerEndpoint("", 0)
+                    prefs.setDisconnected()
+                    db.notificationDao().insert(
+                        ActivityNotificationEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = "system",
+                            titleAr = "شريكك قطع الاتصال",
+                            titleEn = "Partner disconnected",
+                            bodyAr = "شريكك فك الارتباط من جهازه. اختار الاحتفاظ ببياناتك أو مسحها.",
+                            bodyEn = "Your partner unlinked from their device. Keep or wipe your data.",
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
+                    disconnectTransportOnly()
+                    _partnerDisconnectPrompt.value = true
+                }
+            }
+            return
+        }
         when (pkt.type) {
             TYPE_HELLO -> {
                 val h = pkt.handshake ?: return
                 scope.launch(Dispatchers.IO) {
                     val savedKey = crypto.getSavedPartnerPublicKey()
+                    val pendingUnpairKey = crypto.getPendingUnpairPartnerKey()
+
+                    // Offline unpair notification: if peer still believes they are paired (`isPairedReconnect`)
+                    // while we already unpaired (`savedKey == null`) or we previously unpaired them (`pendingUnpairKey`),
+                    // send TYPE_UNPAIR_NOTICE cleanly instead of showing a 15-digit SAS dialog.
+                    if (savedKey == null &&
+                        (h.isPairedReconnect || crypto.isSamePublicKeyConstantTime(pendingUnpairKey, h.publicKeyBase64))
+                    ) {
+                        val devId = prefs.ensureDeviceId()
+                        val unpairPkt = SyncPacket(
+                            packetId = UUID.randomUUID().toString(),
+                            type = TYPE_UNPAIR_NOTICE,
+                            senderDeviceId = devId,
+                            unpairNotice = true
+                        )
+                        sendRawJson(packetAdapter.toJson(unpairPkt))
+                        delay(180)
+                        disconnectTransportOnly()
+                        return@launch
+                    }
+
+                    // If not actively in Pairing UI, never show SAS dialog over Walkthrough/Splash/Lock/Home
+                    if (savedKey == null && !isPairingUiActive) {
+                        if (h.isPairedReconnect) {
+                            val devId = prefs.ensureDeviceId()
+                            sendRawJson(
+                                packetAdapter.toJson(
+                                    SyncPacket(
+                                        packetId = UUID.randomUUID().toString(),
+                                        type = TYPE_UNPAIR_NOTICE,
+                                        senderDeviceId = devId,
+                                        unpairNotice = true
+                                    )
+                                )
+                            )
+                            delay(150)
+                        }
+                        disconnectTransportOnly()
+                        return@launch
+                    }
+
+                    if (savedKey != null && !crypto.isSamePublicKeyConstantTime(savedKey, h.publicKeyBase64)) {
+                        if (!isPairingUiActive) {
+                            disconnectTransportOnly()
+                            return@launch
+                        }
+                    }
+
                     val derivedKey = runCatching { crypto.deriveSharedSessionKey(h.publicKeyBase64) }.getOrNull()
                         ?: return@launch
                     val myCode15 = runCatching { crypto.computeMy15DigitCode(h.publicKeyBase64) }.getOrNull()
@@ -886,6 +1040,7 @@ class P2pSessionManager(
                         flushPendingOutbox()
                     } else {
                         // Strict gate: do NOT assign sessionKey or trust profile data until 15-digit code is verified
+                        sasFailedAttempts = 0
                         sessionKey = null
                         pendingSessionKey = derivedKey
                         _state.value = _state.value.copy(
@@ -1024,6 +1179,8 @@ class P2pSessionManager(
                             albumName = m.albumName,
                             caption = m.caption,
                             localImagePath = path,
+                            isGifSelfie = m.isGifSelfie,
+                            isFavorite = m.isFavorite,
                             createdAt = m.createdAt,
                             updatedAt = m.updatedAt
                         )
@@ -1043,6 +1200,7 @@ class P2pSessionManager(
                 ACTION_MEMORY_UPDATE -> {
                     val m = memoryMetaAdapter.fromJson(inner.jsonBody) ?: return@launch
                     db.memoryPhotoDao().updateMeta(m.id, m.caption, m.albumName, m.storyDateEpochDay, m.updatedAt)
+                    m.isFavorite?.let { db.memoryPhotoDao().setFavorite(m.id, it) }
                 }
                 ACTION_MEMORY_DELETE -> {
                     val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -1134,7 +1292,7 @@ class P2pSessionManager(
                     prefs.updatePartnerFromSync(
                         name = p.displayName,
                         partnerNickname = p.myNickname.ifBlank { p.partnerNickname },
-                        deviceModel = "",
+                        deviceModel = p.deviceModel,
                         mood = p.mood,
                         weather = p.weather,
                         locationLabel = p.locationLabel,
@@ -1503,6 +1661,7 @@ class P2pSessionManager(
         const val TYPE_HELLO = "HELLO"
         const val TYPE_E2EE = "E2EE"
         const val TYPE_PING = "PING"
+        const val TYPE_UNPAIR_NOTICE = "UNPAIR_NOTICE"
 
         const val ACTION_PAIR_CONFIRMED = "PAIR_CONFIRMED"
         const val ACTION_CHAT = "CHAT"

@@ -66,12 +66,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,12 +91,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -161,7 +166,8 @@ fun HomeScreen(
     onClearNotifications: () -> Unit,
     onMarkNotificationsRead: () -> Unit,
     onOpenNotification: (ActivityNotificationEntity) -> Unit = {},
-    onDisconnectPartner: () -> Unit = {}
+    onUnpairKeepLocalData: () -> Unit = {},
+    onUnpairAndWipeAllData: () -> Unit = {}
 ) {
     var showDecorateDialog by remember { mutableStateOf(false) }
     var editingCoverEntry by remember { mutableStateOf<HomeCoverEntry?>(null) }
@@ -169,6 +175,7 @@ fun HomeScreen(
     var showNotifDialog by remember { mutableStateOf(false) }
     var showMyMiniProfile by remember { mutableStateOf(false) }
     var showPartnerMiniProfile by remember { mutableStateOf(false) }
+    var showDisconnectChoiceDialog by remember { mutableStateOf(false) }
     var zoomImageModel by remember { mutableStateOf<Any?>(null) }
     var heartCurtainDirection by remember { mutableStateOf<String?>(null) }
 
@@ -253,14 +260,16 @@ fun HomeScreen(
         maxC = settings.myWeatherMaxC,
         minC = settings.myWeatherMinC,
         unit = settings.temperatureUnit,
-        isDaytime = isDaytime
+        isDaytime = isDaytime,
+        isArabic = isArabic
     )
     val partnerDetailedTempText = formatDetailedWeatherTemp(
         tempC = settings.partnerWeatherTempC,
         maxC = settings.partnerWeatherMaxC,
         minC = settings.partnerWeatherMinC,
         unit = settings.temperatureUnit,
-        isDaytime = isDaytime
+        isDaytime = isDaytime,
+        isArabic = isArabic
     )
 
     val presetPalettes = listOf(
@@ -613,37 +622,37 @@ fun HomeScreen(
             }
         }
 
-        // Fullscreen Showcase Mode: Clean unobstructed cover photo + Exit button only (zero persistent hearts)
+        // Fullscreen Showcase Mode: Clean unobstructed cover photo + Top-Right Circular Close button
         AnimatedVisibility(
             visible = isShowcaseMode,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180))
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Button(
-                    onClick = {
-                        if (heartCurtainDirection == null) {
-                            heartCurtainDirection = "EXIT"
-                        }
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.Black.copy(alpha = 0.58f),
-                        contentColor = Color.White
-                    ),
-                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 28.dp)
-                        .testTag("home_showcase_exit_button")
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = strings.exitShowcaseBtn,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                    )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    IconButton(
+                        onClick = {
+                            if (heartCurtainDirection == null) {
+                                heartCurtainDirection = "EXIT"
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 12.dp, end = 14.dp)
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                            .testTag("home_showcase_exit_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = strings.exitShowcaseBtn,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }
@@ -725,9 +734,52 @@ fun HomeScreen(
             showDisconnectAction = settings.isPaired || p2pState.isConnected,
             onDisconnectPartner = {
                 showPartnerMiniProfile = false
-                onDisconnectPartner()
+                showDisconnectChoiceDialog = true
             },
             onDismiss = { showPartnerMiniProfile = false }
+        )
+    }
+
+    if (showDisconnectChoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectChoiceDialog = false },
+            title = { Text(strings.unpairKeepDataBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.disconnectDialogBody)
+                    OutlinedButton(
+                        onClick = {
+                            showDisconnectChoiceDialog = false
+                            onUnpairKeepLocalData()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_disconnect_keep_data_button")
+                    ) {
+                        Text(strings.disconnectKeepDataGoPairingBtn)
+                    }
+                    Button(
+                        onClick = {
+                            showDisconnectChoiceDialog = false
+                            onUnpairAndWipeAllData()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_disconnect_wipe_all_button")
+                    ) {
+                        Text(strings.disconnectDeleteAllDataBtn)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showDisconnectChoiceDialog = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
         )
     }
 
@@ -1304,15 +1356,17 @@ private fun HeartCurtainTransitionOverlay(
     if (direction == null) return
     val progress = remember(direction) { androidx.compose.animation.core.Animatable(0f) }
     val specs = remember {
-        val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷")
-        List(44) { idx ->
+        val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷", "💓", "💘")
+        List(140) { idx ->
+            val col = idx % 10
+            val row = idx / 10
             CurtainHeartSpec(
-                xFraction = ((idx * 23) % 96) / 100f + 0.02f,
-                yOffsetFraction = (idx % 6) * 0.14f,
+                xFraction = ((col * 0.105f) - 0.03f + ((row % 3) * 0.025f)).coerceIn(-0.04f, 0.96f),
+                yOffsetFraction = (row / 13f) * 0.96f,
                 emoji = emojis[idx % emojis.size],
-                sizeSp = 28f + ((idx * 17) % 26),
-                speedMult = 1.0f + (idx % 4) * 0.18f,
-                swayPx = 18f + (idx % 5) * 6f
+                sizeSp = 38f + ((idx * 19) % 34),
+                speedMult = 1.05f + (idx % 4) * 0.14f,
+                swayPx = 14f + (idx % 5) * 5f
             )
         }
     }
@@ -1320,44 +1374,47 @@ private fun HeartCurtainTransitionOverlay(
     LaunchedEffect(direction) {
         progress.snapTo(0f)
         progress.animateTo(
-            targetValue = 0.48f,
-            animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+            targetValue = 0.50f,
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
         )
         onHalfway()
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 540, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
         )
         onFinished()
     }
 
     val p = progress.value
     val curtainAlpha = when {
-        p < 0.25f -> p / 0.25f
+        p < 0.24f -> p / 0.24f
         p > 0.72f -> (1f - p) / 0.28f
         else -> 1f
     }.coerceIn(0f, 1f)
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HeartGlow.copy(alpha = 0.24f * curtainAlpha))
-            .testTag("home_heart_curtain_overlay")
-    ) {
-        val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        specs.forEachIndexed { idx, spec ->
-            val travel = (p * spec.speedMult).coerceIn(0f, 1.25f)
-            val yPx = hPx * (1.08f + spec.yOffsetFraction - travel * 1.45f)
-            val xPx = wPx * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
-            val heartAlpha = (curtainAlpha * 0.96f).coerceIn(0f, 1f)
-            Text(
-                text = spec.emoji,
-                fontSize = spec.sizeSp.sp,
-                modifier = Modifier
-                    .offset { IntOffset(xPx.toInt(), yPx.toInt()) }
-                    .alpha(heartAlpha)
-            )
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFD83B66).copy(alpha = 0.97f * curtainAlpha))
+                .pointerInput(Unit) {}
+                .testTag("home_heart_curtain_overlay")
+        ) {
+            val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            specs.forEachIndexed { idx, spec ->
+                val travel = (p * spec.speedMult).coerceIn(0f, 1.35f)
+                val baseY = hPx * (0.98f + spec.yOffsetFraction * 0.72f - travel * 1.48f)
+                val xPx = wPx * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
+                val heartAlpha = (curtainAlpha * 1.0f).coerceIn(0f, 1f)
+                Text(
+                    text = spec.emoji,
+                    fontSize = spec.sizeSp.sp,
+                    modifier = Modifier
+                        .offset { IntOffset(xPx.toInt(), baseY.toInt()) }
+                        .alpha(heartAlpha)
+                )
+            }
         }
     }
 }
@@ -1457,44 +1514,50 @@ private fun formatTemperature(tempC: Double?, unit: String): String? {
     }
 }
 
-private fun formatHeaderWeatherRange(
+internal fun formatHeaderWeatherRange(
     tempC: Double?,
     maxC: Double?,
     minC: Double?,
     unit: String,
     isDaytime: Boolean
 ): String? {
-    if (maxC != null && minC != null) {
-        val toVal = { c: Double ->
-            if (unit.equals("F", ignoreCase = true)) ((c * 9.0 / 5.0) + 32.0).roundToInt()
-            else c.roundToInt()
-        }
-        val highStr = "↑${toVal(maxC)}°"
-        val lowStr = "↓${toVal(minC)}°"
-        return if (isDaytime) "$highStr / $lowStr" else "$lowStr / $highStr"
-    }
-    return formatTemperature(tempC, unit)
-}
-
-private fun formatDetailedWeatherTemp(
-    tempC: Double?,
-    maxC: Double?,
-    minC: Double?,
-    unit: String,
-    isDaytime: Boolean
-): String? {
-    val cur = formatTemperature(tempC, unit)
-    val range = if (maxC != null && minC != null) {
-        val toVal = { c: Double ->
-            if (unit.equals("F", ignoreCase = true)) ((c * 9.0 / 5.0) + 32.0).roundToInt()
-            else c.roundToInt()
+    val selectedC = if (isDaytime) (maxC ?: tempC) else (minC ?: tempC)
+    return selectedC?.let { c ->
+        val value = if (unit.equals("F", ignoreCase = true)) {
+            ((c * 9.0 / 5.0) + 32.0).roundToInt()
+        } else {
+            c.roundToInt()
         }
         val u = if (unit.equals("F", ignoreCase = true)) "°F" else "°C"
-        val highStr = "↑${toVal(maxC)}$u"
-        val lowStr = "↓${toVal(minC)}$u"
-        if (isDaytime) "$highStr • $lowStr" else "$lowStr • $highStr"
-    } else null
-    return listOfNotNull(cur, range).joinToString("  |  ").ifBlank { null }
+        val arrow = if (isDaytime) "↑" else "↓"
+        "$arrow$value$u"
+    }
+}
+
+internal fun formatDetailedWeatherTemp(
+    tempC: Double?,
+    maxC: Double?,
+    minC: Double?,
+    unit: String,
+    isDaytime: Boolean,
+    isArabic: Boolean
+): String? {
+    val cur = formatTemperature(tempC, unit)
+    val selectedExt = if (isDaytime) maxC else minC
+    val extLabel = selectedExt?.let { c ->
+        val value = if (unit.equals("F", ignoreCase = true)) {
+            ((c * 9.0 / 5.0) + 32.0).roundToInt()
+        } else {
+            c.roundToInt()
+        }
+        val u = if (unit.equals("F", ignoreCase = true)) "°F" else "°C"
+        if (isDaytime) {
+            if (isArabic) "العظمى ↑$value$u" else "High ↑$value$u"
+        } else {
+            if (isArabic) "الصغرى ↓$value$u" else "Low ↓$value$u"
+        }
+    }
+    return listOfNotNull(cur, extLabel).joinToString(" • ").ifBlank { null }
 }
 
 private fun weatherToEmoji(raw: String): String = when (raw.lowercase(Locale.US)) {

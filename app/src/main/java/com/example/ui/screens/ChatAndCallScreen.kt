@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.MediaController
 import android.widget.VideoView
@@ -19,13 +21,16 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,6 +90,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -123,7 +129,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     strings: AppStrings,
@@ -233,7 +239,9 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(filteredMessages.size) {
+    val imeVisible = WindowInsets.isImeVisible
+
+    LaunchedEffect(filteredMessages.size, imeVisible) {
         if (filteredMessages.isNotEmpty() && searchQuery.isBlank() && filterEpochDay == null) {
             listState.animateScrollToItem(filteredMessages.lastIndex)
         }
@@ -846,7 +854,7 @@ fun ChatScreen(
                         if (favoriteMessages.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    if (isArabic) "اضغط مطولاً على أي ملصق أو سيلفي لإضافته للمفضلة"
+                                    if (isArabic) "دوس مطولاً على أي ملصق أو سيلفي عشان تضيفه للمفضلة"
                                     else "Long-press any sticker or selfie to save to Favorites",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
@@ -1159,6 +1167,14 @@ fun VideoPlayerDialog(
     closeText: String,
     onDismiss: () -> Unit
 ) {
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1172,6 +1188,9 @@ fun VideoPlayerDialog(
             AndroidView(
                 factory = { ctx ->
                     VideoView(ctx).apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
+                        }
                         val mc = MediaController(ctx)
                         mc.setAnchorView(this)
                         setMediaController(mc)
@@ -1180,6 +1199,11 @@ fun VideoPlayerDialog(
                             mp.isLooping = false
                             start()
                         }
+                        setOnErrorListener { _, _, _ ->
+                            onDismiss()
+                            true
+                        }
+                        videoViewRef = this
                     }
                 },
                 modifier = Modifier.fillMaxWidth()

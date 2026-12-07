@@ -57,7 +57,7 @@ class CryptoManager(private val context: Context) {
         prefs.edit()
             .putString(KEY_PUBLIC, Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP))
             .putString(KEY_PRIVATE_WRAPPED, Base64.encodeToString(wrappedPriv, Base64.NO_WRAP))
-            .apply()
+            .commit()
         return kp
     }
 
@@ -182,16 +182,26 @@ class CryptoManager(private val context: Context) {
         prefs.edit().apply {
             if (pubBase64 == null) remove(KEY_PARTNER_PUBLIC)
             else putString(KEY_PARTNER_PUBLIC, pubBase64)
-        }.apply()
+        }.commit()
     }
 
     fun getSavedPartnerPublicKey(): String? = prefs.getString(KEY_PARTNER_PUBLIC, null)
+
+    fun savePendingUnpairPartnerKey(pubBase64: String?) {
+        prefs.edit().apply {
+            if (pubBase64.isNullOrBlank()) remove(KEY_PENDING_UNPAIR_PARTNER_PUBLIC)
+            else putString(KEY_PENDING_UNPAIR_PARTNER_PUBLIC, pubBase64)
+        }.commit()
+    }
+
+    fun getPendingUnpairPartnerKey(): String? = prefs.getString(KEY_PENDING_UNPAIR_PARTNER_PUBLIC, null)
 
     fun isSamePublicKeyConstantTime(a: String?, b: String?): Boolean {
         if (a.isNullOrBlank() || b.isNullOrBlank()) return false
         return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
     }
 
+    @Synchronized
     fun savePinHash(pin: String) {
         val salt = ByteArray(16)
         random.nextBytes(salt)
@@ -199,19 +209,48 @@ class CryptoManager(private val context: Context) {
         prefs.edit()
             .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
             .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+            .remove(KEY_PIN_FAILED_COUNT)
+            .remove(KEY_PIN_LOCKOUT_UNTIL)
             .apply()
     }
 
+    @Synchronized
     fun clearPinHash() {
-        prefs.edit().remove(KEY_PIN_SALT).remove(KEY_PIN_HASH).apply()
+        prefs.edit()
+            .remove(KEY_PIN_SALT)
+            .remove(KEY_PIN_HASH)
+            .remove(KEY_PIN_FAILED_COUNT)
+            .remove(KEY_PIN_LOCKOUT_UNTIL)
+            .apply()
     }
 
     @Synchronized
-    fun clearAllCryptoData() {
-        prefs.edit().clear().commit()
+    fun clearAllCryptoData(preservePendingUnpairPartnerKey: String? = null) {
+        val editor = prefs.edit().clear()
+        if (!preservePendingUnpairPartnerKey.isNullOrBlank()) {
+            editor.putString(KEY_PENDING_UNPAIR_PARTNER_PUBLIC, preservePendingUnpairPartnerKey)
+        }
+        editor.commit()
     }
 
+    @Synchronized
+    fun getPinLockoutRemainingMs(): Long {
+        val until = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL, 0L)
+        val remaining = until - System.currentTimeMillis()
+        return if (remaining > 0L) remaining else 0L
+    }
+
+    @Synchronized
+    fun resetPinLockout() {
+        prefs.edit()
+            .remove(KEY_PIN_FAILED_COUNT)
+            .remove(KEY_PIN_LOCKOUT_UNTIL)
+            .apply()
+    }
+
+    @Synchronized
     fun verifyPin(pin: String): Boolean {
+        if (getPinLockoutRemainingMs() > 0L) return false
         val saltStr = prefs.getString(KEY_PIN_SALT, null) ?: return false
         val hashStr = prefs.getString(KEY_PIN_HASH, null) ?: return false
         val salt = Base64.decode(saltStr, Base64.NO_WRAP)
@@ -219,7 +258,20 @@ class CryptoManager(private val context: Context) {
         val algo = if (expected.size == 64) "PBKDF2WithHmacSHA512" else "PBKDF2WithHmacSHA256"
         val iters = if (expected.size == 64) 60_000 else 20_000
         val actual = pbkdf2(algo, pin, salt, iters, expected.size)
-        return MessageDigest.isEqual(expected, actual)
+        val matched = MessageDigest.isEqual(expected, actual)
+        if (matched) {
+            resetPinLockout()
+            return true
+        }
+        val fails = prefs.getInt(KEY_PIN_FAILED_COUNT, 0) + 1
+        val editor = prefs.edit().putInt(KEY_PIN_FAILED_COUNT, fails)
+        if (fails >= 5) {
+            val batches = ((fails - 5) / 5).coerceAtMost(4)
+            val lockMs = (30_000L shl batches).coerceAtMost(300_000L)
+            editor.putLong(KEY_PIN_LOCKOUT_UNTIL, System.currentTimeMillis() + lockMs)
+        }
+        editor.apply()
+        return false
     }
 
     private fun deriveBackupKey2048(password: String, salt: ByteArray): ByteArray {
@@ -244,20 +296,69 @@ class CryptoManager(private val context: Context) {
         return if (aStr <= bStr) a + b else b + a
     }
 
-    private fun getOrCreateKeystoreKey(): SecretKey {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
-        return KeyGeneratorHelper.createAesGcmKey(KEYSTORE_ALIAS)
+    private fun getOrCreateKeystoreKey(forceRecreate: Boolean = false): SecretKey? {
+        return runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (forceRecreate) {
+                runCatching { ks.deleteEntry(KEYSTORE_ALIAS) }
+            } else {
+                val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
+                if (existing != null) return existing
+            }
+            KeyGeneratorHelper.createAesGcmKey(KEYSTORE_ALIAS)
+        }.getOrNull()
+    }
+
+    private fun getOrCreateSoftwareWrapKey(): SecretKey {
+        val existing = prefs.getString(KEY_FALLBACK_WRAP, null)
+        val raw = if (!existing.isNullOrBlank()) {
+            runCatching { Base64.decode(existing, Base64.NO_WRAP) }.getOrNull()
+                ?.takeIf { it.size == 32 }
+        } else null
+        val keyBytes = raw ?: ByteArray(32).also {
+            random.nextBytes(it)
+            prefs.edit().putString(KEY_FALLBACK_WRAP, Base64.encodeToString(it, Base64.NO_WRAP)).commit()
+        }
+        return SecretKeySpec(keyBytes, "AES")
     }
 
     private fun wrapWithKeystore(raw: ByteArray): ByteArray {
-        val key = getOrCreateKeystoreKey()
+        val ksAttempt = runCatching {
+            val key = getOrCreateKeystoreKey() ?: getOrCreateKeystoreKey(forceRecreate = true) ?: error("No KS key")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val enc = cipher.doFinal(raw)
+            ByteBuffer.allocate(2 + iv.size + enc.size)
+                .put(WRAP_VERSION_KS)
+                .put(iv.size.toByte())
+                .put(iv)
+                .put(enc)
+                .array()
+        }.getOrElse {
+            runCatching {
+                val key = getOrCreateKeystoreKey(forceRecreate = true) ?: error("No KS key retry")
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+                val iv = cipher.iv
+                val enc = cipher.doFinal(raw)
+                ByteBuffer.allocate(2 + iv.size + enc.size)
+                    .put(WRAP_VERSION_KS)
+                    .put(iv.size.toByte())
+                    .put(iv)
+                    .put(enc)
+                    .array()
+            }.getOrNull()
+        }
+        if (ksAttempt != null) return ksAttempt
+
+        val softKey = getOrCreateSoftwareWrapKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.init(Cipher.ENCRYPT_MODE, softKey)
         val iv = cipher.iv
         val enc = cipher.doFinal(raw)
-        return ByteBuffer.allocate(1 + iv.size + enc.size)
+        return ByteBuffer.allocate(2 + iv.size + enc.size)
+            .put(WRAP_VERSION_SOFT)
             .put(iv.size.toByte())
             .put(iv)
             .put(enc)
@@ -265,7 +366,27 @@ class CryptoManager(private val context: Context) {
     }
 
     private fun unwrapWithKeystore(wrapped: ByteArray): ByteArray {
-        val key = getOrCreateKeystoreKey()
+        require(wrapped.size > 4) { "Invalid wrapped key" }
+        val first = wrapped[0]
+        if (first == WRAP_VERSION_SOFT) {
+            val ivLen = wrapped[1].toInt() and 0xFF
+            val iv = wrapped.copyOfRange(2, 2 + ivLen)
+            val enc = wrapped.copyOfRange(2 + ivLen, wrapped.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSoftwareWrapKey(), GCMParameterSpec(128, iv))
+            return cipher.doFinal(enc)
+        }
+        if (first == WRAP_VERSION_KS) {
+            val key = getOrCreateKeystoreKey() ?: error("Keystore unavailable")
+            val ivLen = wrapped[1].toInt() and 0xFF
+            val iv = wrapped.copyOfRange(2, 2 + ivLen)
+            val enc = wrapped.copyOfRange(2 + ivLen, wrapped.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            return cipher.doFinal(enc)
+        }
+        // Legacy format (first byte was ivLen, typically 12)
+        val key = getOrCreateKeystoreKey() ?: error("Keystore unavailable")
         val ivLen = wrapped[0].toInt() and 0xFF
         val iv = wrapped.copyOfRange(1, 1 + ivLen)
         val enc = wrapped.copyOfRange(1 + ivLen, wrapped.size)
@@ -298,10 +419,16 @@ class CryptoManager(private val context: Context) {
         private const val PREFS_NAME = "baynana_crypto_prefs"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEYSTORE_ALIAS = "baynana_identity_wrap_key"
+        private const val WRAP_VERSION_KS: Byte = 0x51
+        private const val WRAP_VERSION_SOFT: Byte = 0x52
         private const val KEY_PUBLIC = "identity_pub"
         private const val KEY_PRIVATE_WRAPPED = "identity_priv_wrapped"
+        private const val KEY_FALLBACK_WRAP = "identity_soft_wrap"
         private const val KEY_PARTNER_PUBLIC = "partner_pub"
+        private const val KEY_PENDING_UNPAIR_PARTNER_PUBLIC = "pending_unpair_partner_pub"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_PIN_FAILED_COUNT = "pin_failed_count"
+        private const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until"
     }
 }

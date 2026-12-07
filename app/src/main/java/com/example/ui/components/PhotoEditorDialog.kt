@@ -67,6 +67,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -92,6 +93,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -100,10 +102,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.core.weather.EgyptLocationsCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -141,8 +145,17 @@ internal object SafeEmojiCatalog {
         "\uD83C\uDFF3\u200D\u26A7"
     )
 
+    private fun isForbidden(emoji: String): Boolean {
+        if (emoji.isBlank() || emoji in FORBIDDEN_EMOJIS) return true
+        // Israel regional indicator sequence U+1F1EE U+1F1F1
+        if (emoji.contains("\uD83C\uDDEE\uD83C\uDDF1")) return true
+        // Rainbow / Transgender / Pride flag sequences
+        if (emoji.contains("\uD83C\uDFF3") && (emoji.contains("\uD83C\uDF08") || emoji.contains("\u26A7"))) return true
+        return false
+    }
+
     private fun sanitize(raw: List<String>): List<String> =
-        raw.filter { it.isNotBlank() && it !in FORBIDDEN_EMOJIS }.distinct()
+        raw.filter { !isForbidden(it) }.distinct()
 
     val categories: List<EmojiCategory> = listOf(
         EmojiCategory(
@@ -152,64 +165,94 @@ internal object SafeEmojiCatalog {
             nameEn = "Smileys",
             emojis = sanitize(
                 listOf(
-                    "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇",
-                    "🙂", "🙃", "😉", "😌", "😍", "🥰", "😘", "😗", "😙", "😚",
-                    "😋", "😛", "😜", "🤪", "🤨", "🧐", "🤓", "😎", "🥳", "🤩",
-                    "😏", "😒", "😞", "😔", "😟", "😕", "🙁", "☹️", "😣", "😖",
-                    "😫", "😩", "🥺", "😢", "😭", "😤", "😠", "😡", "🤬", "🤯",
-                    "😳", "🥵", "🥶", "😱", "😨", "😰", "😥", "😓", "🤗", "🤔",
-                    "🤭", "🤫", "🤥", "😶", "😐", "😑", "😬", "🙄", "😯", "😦",
-                    "😧", "😮", "😲", "🥱", "😴", "🤤", "😪", "😵", "🤐", "🥴",
-                    "🤢", "🤮", "🤧", "😷", "🤒", "🤕", "🤑", "🤠", "😈", "👿",
-                    "👻", "💀", "👽", "🤖", "😺", "😸", "😹", "😻", "😼", "😽"
+                    "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃",
+                    "🫠", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😗", "☺️",
+                    "😚", "😙", "🥲", "😋", "😛", "😜", "🤪", "😝", "🤑", "🤗",
+                    "🤭", "🫢", "🫣", "🤫", "🤔", "🫡", "🤐", "🤨", "😐", "😑",
+                    "😶", "🫥", "😶‍🌫️", "😏", "😒", "🙄", "😬", "😮‍💨", "🤥", "🫨",
+                    "😌", "😔", "😪", "🤤", "😴", "😷", "🤒", "🤕", "🤢", "🤮",
+                    "🤧", "🥵", "🥶", "🥴", "😵", "😵‍💫", "🤯", "🤠", "🥳", "🥸",
+                    "😎", "🤓", "🧐", "😕", "🫤", "😟", "🙁", "☹️", "😮", "😯",
+                    "😲", "😳", "🥺", "🥹", "😦", "😧", "😨", "😰", "😥", "😢",
+                    "😭", "😱", "😖", "😣", "😞", "😓", "😩", "😫", "🥱", "😤",
+                    "😡", "😠", "🤬", "😈", "👿", "💀", "☠️", "💩", "🤡", "👹",
+                    "👺", "👻", "👽", "👾", "🤖", "😺", "😸", "😹", "😻", "😼",
+                    "😽", "🙀", "😿", "😾", "🙈", "🙉", "🙊"
                 )
             )
         ),
         EmojiCategory(
             id = "people",
             icon = "🫶",
-            nameAr = "إشارات",
-            nameEn = "Gestures",
+            nameAr = "أشخاص وإشارات",
+            nameEn = "People",
             emojis = sanitize(
                 listOf(
-                    "👋", "🤚", "🖐️", "✋", "🖖", "👌", "🤌", "🤏", "✌️", "🤞",
-                    "🫰", "🤟", "🤘", "🤙", "👈", "👉", "👆", "👇", "☝️", "👍",
-                    "👎", "✊", "👊", "🤛", "🤜", "👏", "🙌", "🫶", "👐", "🤲",
-                    "🤝", "🙏", "✍️", "💅", "🤳", "💪", "🫂", "💏", "👩‍❤️‍👨", "💑",
-                    "👩‍❤️‍💋‍👨", "👶", "👧", "👦", "👩", "👨", "👰", "🤵", "👸", "🤴",
-                    "💃", "🕺", "🏃", "🚶", "🧘", "🛌"
+                    "👋", "🤚", "🖐️", "✋", "🖖", "🫱", "🫲", "🫳", "🫴", "👌",
+                    "🤌", "🤏", "✌️", "🤞", "🫰", "🤟", "🤘", "🤙", "👈", "👉",
+                    "👆", "🖕", "👇", "☝️", "🫵", "👍", "👎", "✊", "👊", "🤛",
+                    "🤜", "👏", "🙌", "🫶", "👐", "🤲", "🤝", "🙏", "✍️", "💅",
+                    "🤳", "💪", "🦾", "🦿", "🦵", "🦶", "👂", "🦻", "👃", "🧠",
+                    "🫀", "🫁", "🦷", "🦴", "👀", "👁️", "👅", "👄", "🫦", "👶",
+                    "🧒", "👦", "👧", "🧑", "👱", "👨", "🧔", "👩", "🧓", "👴",
+                    "👵", "🙍", "🙎", "🙅", "🙆", "💁", "🙋", "🧏", "🙇", "🤦",
+                    "🤷", "👮", "🕵️", "💂", "🥷", "👷", "🫅", "🤴", "👸", "👳",
+                    "👲", "🧕", "🤵", "👰", "🤰", "🫄", "🤱", "👼", "🎅", "🤶",
+                    "🦸", "🦹", "🧙", "🧚", "🧛", "🧜", "🧝", "🧞", "🧟", "💆",
+                    "💇", "🚶", "🏃", "💃", "🕺", "👯", "🧘", "🛀", "🛌", "🫂",
+                    "💏", "👩‍❤️‍👨", "💑", "👩‍❤️‍💋‍👨", "👪", "👣"
                 )
             )
         ),
         EmojiCategory(
             id = "nature",
             icon = "🌸",
-            nameAr = "طبيعة",
+            nameAr = "حيوانات وطبيعة",
             nameEn = "Nature",
             emojis = sanitize(
                 listOf(
                     "🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐻‍❄️", "🐨",
-                    "🐯", "🦁", "🐮", "🐷", "🐸", "🐵", "🐥", "🐤", "🐣", "🐧",
-                    "🕊️", "🦅", "🦉", "🦋", "🐝", "🐞", "🐢", "🐬", "🐳", "🦭",
-                    "🌸", "💐", "🌷", "🌹", "🥀", "🌺", "🌻", "🌼", "🍀", "🌿",
-                    "🍃", "🌵", "🌴", "🌳", "🌊", "🌈", "☀️", "🌤️", "⛅", "🌙",
-                    "⭐", "🌟", "✨", "⚡", "🔥", "❄️", "💧", "🪐", "🌍"
+                    "🐯", "🦁", "🐮", "🐷", "🐽", "🐸", "🐵", "🙈", "🙉", "🙊",
+                    "🐒", "🐔", "🐧", "🐦", "🐤", "🐣", "🐥", "🦆", "🦅", "🦉",
+                    "🦇", "🐺", "🐗", "🐴", "🦄", "🐝", "🪱", "🐛", "🦋", "🐌",
+                    "🐞", "🐜", "🪰", "🪲", "🪳", "🦟", "🦗", "🕷️", "🕸️", "🦂",
+                    "🐢", "🐍", "🦎", "🦖", "🦕", "🐙", "🦑", "🦐", "🦞", "🦀",
+                    "🐡", "🐠", "🐟", "🐬", "🐳", "🐋", "🦈", "🦭", "🐊", "🐅",
+                    "🐆", "🦓", "🦍", "🦧", "🐘", "🦛", "🦏", "🐪", "🐫", "🦒",
+                    "🦘", "🦬", "🐃", "🐂", "🐄", "🐎", "🐖", "🐏", "🐑", "🦙",
+                    "🐐", "🦌", "🐕", "🐩", "🦮", "🐈", "🐈‍⬛", "🪶", "🐓", "🦃",
+                    "🦚", "🦜", "🦢", "🦩", "🕊️", "🐇", "🦝", "🦨", "🦡", "🦦",
+                    "🦥", "🐁", "🐀", "🐿️", "🦔", "🐾", "🐉", "🐲", "🌵", "🎄",
+                    "🌲", "🌳", "🌴", "🪵", "🌱", "🌿", "☘️", "🍀", "🎍", "🪴",
+                    "🎋", "🍃", "🍂", "🍁", "🍄", "🐚", "🪨", "🌾", "💐", "🌷",
+                    "🌹", "🥀", "🪷", "🌺", "🌸", "🌼", "🌻", "🌞", "🌝", "🌛",
+                    "🌜", "🌚", "🌕", "🌖", "🌗", "🌘", "🌑", "🌒", "🌓", "🌔",
+                    "🌙", "🌎", "🌍", "🌏", "🪐", "💫", "⭐", "🌟", "✨", "⚡",
+                    "☄️", "💥", "🔥", "🌪️", "🌈", "☀️", "🌤️", "⛅", "🌥️", "☁️",
+                    "🌦️", "🌧️", "⛈️", "🌩️", "🌨️", "❄️", "☃️", "⛄", "🌬️", "💨",
+                    "💧", "💦", "🫧", "☔", "☂️", "🌊", "🌫️"
                 )
             )
         ),
         EmojiCategory(
             id = "food",
             icon = "🍓",
-            nameAr = "أكل",
+            nameAr = "طعام وشراب",
             nameEn = "Food",
             emojis = sanitize(
                 listOf(
-                    "🍏", "🍎", "🍐", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🫐",
-                    "🍒", "🍑", "🥭", "🍍", "🥥", "🥝", "🍅", "🥑", "🥦", "🌽",
-                    "🥐", "🍞", "🥖", "🧀", "🍳", "🥞", "🧇", "🍕", "🍔", "🍟",
-                    "🌮", "🌯", "🥙", "🍝", "🍜", "🍣", "🍤", "🍦", "🍧", "🍨",
-                    "🍩", "🍪", "🎂", "🍰", "🧁", "🥧", "🍫", "🍬", "🍭", "🍮",
-                    "🍯", "☕", "🍵", "🧋", "🧃", "🥤", "🥛", "🍾", "🥂"
+                    "🍇", "🍈", "🍉", "🍊", "🍋", "🍌", "🍍", "🥭", "🍎", "🍏",
+                    "🍐", "🍑", "🍒", "🍓", "🫐", "🥝", "🍅", "🫒", "🥥", "🥑",
+                    "🍆", "🥔", "🥕", "🌽", "🌶️", "🫑", "🥒", "🥬", "🥦", "🧄",
+                    "🧅", "🍄", "🥜", "🫘", "🌰", "🍞", "🥐", "🥖", "🫓", "🥨",
+                    "🥯", "🥞", "🧇", "🧀", "🍖", "🍗", "🥩", "🍔", "🍟", "🍕",
+                    "🌭", "🥪", "🌮", "🌯", "🫔", "🥙", "🧆", "🥚", "🍳", "🥘",
+                    "🍲", "🫕", "🥣", "🥗", "🍿", "🧈", "🧂", "🥫", "🍱", "🍘",
+                    "🍙", "🍚", "🍛", "🍜", "🍝", "🍠", "🍢", "🍣", "🍤", "🍥",
+                    "🥮", "🍡", "🥟", "🥠", "🥡", "🦪", "🍦", "🍧", "🍨", "🍩",
+                    "🍪", "🎂", "🍰", "🧁", "🥧", "🍫", "🍬", "🍭", "🍮", "🍯",
+                    "🍼", "🥛", "☕", "🫖", "🍵", "🍶", "🍾", "🍷", "🍸", "🍹",
+                    "🍺", "🍻", "🥂", "🥃", "🫗", "🥤", "🧋", "🧃", "🧉", "🧊"
                 )
             )
         ),
@@ -220,26 +263,41 @@ internal object SafeEmojiCatalog {
             nameEn = "Activities",
             emojis = sanitize(
                 listOf(
-                    "🎉", "🎊", "🎈", "🎁", "🎀", "🎆", "🎇", "🧨", "🪅", "🪩",
-                    "⚽", "🏀", "🏈", "⚾", "🎾", "🏐", "🎱", "🏓", "🏸", "🥊",
-                    "🎯", "🎳", "🎮", "🕹️", "🎲", "🧩", "♟️", "🎭", "🎨", "🎬",
-                    "🎤", "🎧", "🎼", "🎹", "🥁", "🎸", "🎻", "🏆", "🥇", "🥈",
-                    "🥉", "🏅", "🎖️", "🎫", "🎟️"
+                    "🎃", "🎄", "🎆", "🎇", "🧨", "✨", "🎈", "🎉", "🎊", "🎋",
+                    "🎍", "🎎", "🎏", "🎐", "🎑", "🧧", "🎀", "🎁", "🎗️", "🎟️",
+                    "🎫", "🎖️", "🏆", "🏅", "🥇", "🥈", "🥉", "⚽", "⚾", "🥎",
+                    "🏀", "🏐", "🏈", "🏉", "🎾", "🥏", "🎳", "🏏", "🏑", "🏒",
+                    "🥍", "🏓", "🏸", "🥊", "🥋", "🥅", "⛳", "⛸️", "🎣", "🤿",
+                    "🎽", "🎿", "🛷", "🥌", "🎯", "🪀", "🪁", "🎱", "🔮", "🪄",
+                    "🎮", "🕹️", "🎰", "🎲", "🧩", "🧸", "🪅", "🪩", "🪆", "♠️",
+                    "♥️", "♦️", "♣️", "♟️", "🃏", "🀄", "🎴", "🎭", "🖼️", "🎨",
+                    "🧵", "🪡", "🧶", "🪢", "🎼", "🎵", "🎶", "🎙️", "🎚️", "🎛️",
+                    "🎤", "🎧", "📻", "🎷", "🪗", "🎸", "🎹", "🎺", "🎻", "🪕",
+                    "🥁", "🪘", "🎬"
                 )
             )
         ),
         EmojiCategory(
             id = "travel",
             icon = "✈️",
-            nameAr = "سفر",
+            nameAr = "سفر وأماكن",
             nameEn = "Travel",
             emojis = sanitize(
                 listOf(
-                    "🚗", "🚕", "🚙", "🚌", "🏎️", "🚓", "🚑", "🚒", "🚐", "🚲",
-                    "🛵", "🏍️", "🚨", "🚄", "🚅", "🚂", "✈️", "🛫", "🛬", "🚀",
-                    "🛸", "🚁", "⛵", "🚤", "🛳️", "⛴️", "🗺️", "🧭", "🏔️", "⛰️",
-                    "🌋", "🏖️", "🏝️", "🏜️", "🏜️", "🕌", "🕋", "🏛️", "🎡", "🎢",
-                    "🏰", "⛺", "🏠", "🏡", "🏙️", "🌅", "🌄", "🌆", "🌃", "🌉"
+                    "🌍", "🌎", "🌏", "🌐", "🗺️", "🧭", "🏔️", "⛰️", "🌋", "🗻",
+                    "🏕️", "🏖️", "🏜️", "🏝️", "🏞️", "🏟️", "🏛️", "🏗️", "🧱", "🪨",
+                    "🪵", "🛖", "🏘️", "🏚️", "🏠", "🏡", "🏢", "🏣", "🏤", "🏥",
+                    "🏦", "🏨", "🏩", "🏪", "🏫", "🏬", "🏭", "🏯", "🏰", "💒",
+                    "🗼", "🗽", "🕌", "🛕", "🕍", "⛩️", "🕋", "⛲", "⛺", "🌁",
+                    "🌃", "🏙️", "🌄", "🌅", "🌆", "🌇", "🌉", "♨️", "🎠", "🛝",
+                    "🎡", "🎢", "💈", "🎪", "🚂", "🚃", "🚄", "🚅", "🚆", "🚇",
+                    "🚈", "🚉", "🚊", "🚝", "🚞", "🚋", "🚌", "🚍", "🚎", "🚐",
+                    "🚑", "🚒", "🚓", "🚔", "🚕", "🚖", "🚗", "🚘", "🚙", "🛻",
+                    "🚚", "🚛", "🚜", "🏎️", "🏍️", "🛵", "🦽", "🦼", "🛺", "🚲",
+                    "🛴", "🛹", "🛼", "🚏", "🛣️", "🛤️", "🛢️", "⛽", "🛞", "🚨",
+                    "🚥", "🚦", "🛑", "🚧", "⚓", "🛟", "⛵", "🛶", "🚤", "🛳️",
+                    "⛴️", "🛥️", "🚢", "✈️", "🛩️", "🛫", "🛬", "🪂", "💺", "🚁",
+                    "🚟", "🚠", "🚡", "🛰️", "🚀", "🛸"
                 )
             )
         ),
@@ -250,11 +308,27 @@ internal object SafeEmojiCatalog {
             nameEn = "Objects",
             emojis = sanitize(
                 listOf(
-                    "⌚", "📱", "📲", "💻", "⌨️", "🖥️", "📷", "📸", "📹", "🎥",
-                    "📞", "☎️", "📺", "📻", "⏰", "⏳", "🔋", "💡", "🔦", "🕯️",
-                    "💸", "💵", "💎", "💍", "👑", "👒", "🎓", "🧢", "👜", "🧳",
-                    "🕶️", "👓", "🔑", "🗝️", "🔒", "🔓", "❤️‍🔥", "💌", "📝", "📖",
-                    "📚", "✏️", "✒️", "🖌️", "🖍️", "📅", "📍", "📌", "✂️", "🎁"
+                    "⌚", "📱", "📲", "💻", "⌨️", "🖥️", "🖨️", "🖱️", "🖲️", "🕹️",
+                    "🗜️", "💽", "💾", "💿", "📀", "📼", "📷", "📸", "📹", "🎥",
+                    "📽️", "🎞️", "📞", "☎️", "📟", "📠", "📺", "📻", "🧭", "⏱️",
+                    "⏲️", "⏰", "🕰️", "⌛", "⏳", "📡", "🔋", "🪫", "🔌", "💡",
+                    "🔦", "🕯️", "🪔", "🧯", "💰", "🪙", "💴", "💵", "💶", "💷",
+                    "💸", "💳", "🧾", "💎", "⚖️", "🪜", "🧰", "🪛", "🔧", "🔨",
+                    "⚒️", "🛠️", "⛏️", "🪚", "🔩", "⚙️", "🪤", "🧲", "🔫", "💣",
+                    "🧨", "🪓", "🔪", "🗡️", "⚔️", "🛡️", "🚬", "⚰️", "🪦", "⚱️",
+                    "🏺", "🔮", "📿", "🧿", "💈", "⚗️", "🔭", "🔬", "🕳️", "🩹",
+                    "🩺", "💊", "💉", "🩸", "🧬", "🦠", "🧫", "🧪", "🌡️", "🧹",
+                    "🧺", "🧻", "🚽", "🚰", "🚿", "🛁", "🧼", "🫧", "🪥", "🧽",
+                    "🛎️", "🔑", "🗝️", "🚪", "🪑", "🛋️", "🛏️", "🛌", "🧸", "🖼️",
+                    "🛍️", "🎀", "🎁", "🎈", "🎏", "✉️", "📩", "📨", "📧", "💌",
+                    "📥", "📤", "📦", "🏷️", "🪧", "📪", "📫", "📬", "📭", "📮",
+                    "📯", "📜", "📃", "📄", "📑", "🧾", "📊", "📈", "📉", "🗒️",
+                    "🗓️", "📆", "📅", "🗑️", "📇", "🗃️", "🗳️", "🗄️", "📋", "📁",
+                    "📂", "🗂️", "🗞️", "📰", "📓", "📔", "📒", "📕", "📗", "📘",
+                    "📙", "📚", "📖", "🔖", "🧷", "🔗", "📎", "🖇️", "📐", "📏",
+                    "🧮", "📌", "📍", "✂️", "🖊️", "🖋️", "✒️", "🖌️", "🖍️", "📝",
+                    "✏️", "🔍", "🔎", "🔏", "🔐", "🔒", "🔓", "👑", "👒", "🎓",
+                    "🧢", "🪖", "💄", "💍", "💼", "👜", "👝", "🎒", "🧳", "🕶️", "👓"
                 )
             )
         ),
@@ -267,9 +341,31 @@ internal object SafeEmojiCatalog {
                 listOf(
                     "❤️", "🩷", "🧡", "💛", "💚", "💙", "🩵", "💜", "🤎", "🖤",
                     "🩶", "🤍", "💔", "❤️‍🔥", "❤️‍🩹", "❣️", "💕", "💞", "💓", "💗",
-                    "💖", "💘", "💝", "💟", "☮️", "☪️", "♾️", "✅", "✔️", "❌",
-                    "⭕", "❗", "❓", "💯", "🔥", "⚡", "💥", "💫", "💦", "💨",
-                    "🎵", "🎶", "➕", "➖", "✨", "🫶", "🤞"
+                    "💖", "💘", "💝", "💟", "☮️", "✝️", "☪️", "🕉️", "☸️", "🪯",
+                    "✡️", "🔯", "🕎", "☯️", "☦️", "🛐", "⛎", "♈", "♉", "♊",
+                    "♋", "♌", "♍", "♎", "♏", "♐", "♑", "♒", "♓", "🆔",
+                    "⚛️", "🉑", "☢️", "☣️", "📴", "📳", "🈶", "🈚", "🈸", "🈺",
+                    "🈷️", "✴️", "🆚", "💮", "🉐", "㊙️", "㊗️", "🈴", "🈵", "🈹",
+                    "🈲", "🅰️", "🅱️", "🆎", "🆑", "🅾️", "🆘", "❌", "⭕", "🛑",
+                    "⛔", "📛", "🚫", "💯", "💢", "♨️", "🚷", "🚯", "🚳", "🚱",
+                    "🔞", "📵", "🚭", "❗", "❕", "❓", "❔", "‼️", "⁉️", "🔅",
+                    "🔆", "〽️", "⚠️", "🚸", "🔱", "⚜️", "🔰", "♻️", "✅", "🈯",
+                    "💹", "❇️", "✳️", "❎", "🌐", "💠", "Ⓜ️", "🌀", "💤", "🏧",
+                    "🚾", "♿", "🅿️", "🛗", "🛂", "🛃", "🛄", "🛅", "🚹", "🚺",
+                    "🚼", "⚧️", "🚻", "🚮", "🎦", "📶", "🛜", "🔣", "ℹ️", "🔤",
+                    "🔡", "🔠", "🔢", "#️⃣", "*️⃣", "0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣",
+                    "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟", "🔼", "🔽", "◀️", "▶️",
+                    "⏸️", "⏹️", "⏺️", "⏏️", "⏮️", "⏭️", "⏯️", "🔀", "🔁", "🔂",
+                    "⬆️", "↗️", "➡️", "↘️", "⬇️", "↙️", "⬅️", "↖️", "↕️", "↔️",
+                    "↩️", "↪️", "⤴️", "⤵️", "🔃", "🔄", "🔙", "🔚", "🔛", "🔜",
+                    "🔝", "➕", "➖", "➗", "✖️", "♾️", "💲", "💱", "™️", "©️",
+                    "®️", "✔️", "☑️", "🔘", "🔴", "🟠", "🟡", "🟢", "🔵", "🟣",
+                    "⚫", "⚪", "🟤", "🔺", "🔻", "🔸", "🔹", "🔶", "🔷", "🔳",
+                    "🔲", "▪️", "▫️", "◾", "◽", "◼️", "◻️", "🟥", "🟧", "🟨",
+                    "🟩", "🟦", "🟪", "⬛", "⬜", "🟫", "🔇", "🔈", "🔉", "🔊",
+                    "🔔", "🔕", "📣", "📢", "💬", "💭", "🗯️", "♠️", "♣️", "♥️",
+                    "♦️", "🃏", "🎴", "🀄", "🕐", "🕑", "🕒", "🕓", "🕔", "🕕",
+                    "🕖", "🕗", "🕘", "🕙", "🕚", "🕛"
                 )
             )
         ),
@@ -280,17 +376,22 @@ internal object SafeEmojiCatalog {
             nameEn = "Flags",
             emojis = sanitize(
                 listOf(
+                    "🏁", "🚩", "🎌", "🏴", "🏳️", "🏴‍☠️",
                     "🇪🇬", "🇵🇸", "🇸🇦", "🇦🇪", "🇰🇼", "🇶🇦", "🇧🇭", "🇴🇲", "🇯🇴", "🇱🇧",
-                    "🇸🇾", "🇮🇶", "🇲🇦", "🇹🇳", "🇩🇿", "🇱🇾", "🇸🇩", "🇾🇪", "🇹🇷", "🇫🇷",
-                    "🇬🇧", "🇮🇹", "🇪🇸", "🇩🇪", "🇺🇸", "🇨🇦", "🇧🇷", "🇦🇷", "🇯🇵", "🇰🇷",
-                    "🇲🇾", "🇮🇩", "🇨🇭", "🇳🇱", "🇵🇹", "🇬🇷", "🇷🇺", "🇮🇳", "🇦🇺", "🇳🇿"
+                    "🇸🇾", "🇮🇶", "🇲🇦", "🇹🇳", "🇩🇿", "🇱🇾", "🇸🇩", "🇾🇪", "🇲🇷", "🇸🇴",
+                    "🇩🇯", "🇰🇲", "🇹🇷", "🇫🇷", "🇬🇧", "🇮🇹", "🇪🇸", "🇩🇪", "🇵🇹", "🇬🇷",
+                    "🇨🇭", "🇳🇱", "🇧🇪", "🇦🇹", "🇸🇪", "🇳🇴", "🇩🇰", "🇫🇮", "🇮🇪", "🇵🇱",
+                    "🇷🇺", "🇺🇦", "🇺🇸", "🇨🇦", "🇲🇽", "🇧🇷", "🇦🇷", "🇨🇴", "🇨🇱", "🇵🇪",
+                    "🇯🇵", "🇰🇷", "🇨🇳", "🇹🇼", "🇹🇭", "🇻🇳", "🇲🇾", "🇮🇩", "🇸🇬", "🇵🇭",
+                    "🇮🇳", "🇵🇰", "🇧🇩", "🇱🇰", "🇦🇫", "🇮🇷", "🇦🇺", "🇳🇿", "🇿🇦", "🇳🇬",
+                    "🇰🇪", "🇪🇹", "🇬🇭", "🇸🇳"
                 )
             )
         )
     )
 
     val allEmojis: List<String> by lazy {
-        categories.flatMap { it.emojis }.filter { it !in FORBIDDEN_EMOJIS }
+        categories.flatMap { it.emojis }.filter { !isForbidden(it) }
     }
 }
 
@@ -525,182 +626,190 @@ fun PhotoEditorDialog(
                 ) {
                     if (displayBitmap != null) {
                         val ratio = (displayBitmap.width.toFloat() / displayBitmap.height.coerceAtLeast(1)).coerceIn(0.45f, 2.2f)
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(ratio)
-                                .clip(RoundedCornerShape(18.dp))
-                                .onSizeChanged { canvasSize = it }
-                                .pointerInput(activeTool, selectedColor, brushSizeRatio) {
-                                    if (activeTool != EditorTool.BRUSH) return@pointerInput
-                                    detectDragGestures(
-                                        onDragStart = { start ->
-                                            selectedStickerId = null
-                                            activePoints = listOf(start)
-                                        },
-                                        onDrag = { change, _ ->
-                                            change.consume()
-                                            activePoints = activePoints + change.position
-                                        },
-                                        onDragEnd = {
-                                            if (activePoints.size >= 2) {
-                                                pushUndoCheckpoint()
-                                                strokes.add(
-                                                    DoodleStroke(
-                                                        points = activePoints,
-                                                        color = selectedColor,
-                                                        strokeWidthRatio = brushSizeRatio
+                        val contentDir = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+                        // Force LTR on interactive canvas so X pan gestures and normalized offsets match visual screen & exported bitmap 1:1
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(ratio)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .onSizeChanged { canvasSize = it }
+                                    .pointerInput(activeTool, selectedColor, brushSizeRatio) {
+                                        if (activeTool != EditorTool.BRUSH) return@pointerInput
+                                        detectDragGestures(
+                                            onDragStart = { start ->
+                                                selectedStickerId = null
+                                                activePoints = listOf(start)
+                                            },
+                                            onDrag = { change, _ ->
+                                                change.consume()
+                                                activePoints = activePoints + change.position
+                                            },
+                                            onDragEnd = {
+                                                if (activePoints.size >= 2) {
+                                                    pushUndoCheckpoint()
+                                                    strokes.add(
+                                                        DoodleStroke(
+                                                            points = activePoints,
+                                                            color = selectedColor,
+                                                            strokeWidthRatio = brushSizeRatio
+                                                        )
                                                     )
+                                                }
+                                                activePoints = emptyList()
+                                            },
+                                            onDragCancel = { activePoints = emptyList() }
+                                        )
+                                    }
+                                    .clickable(enabled = activeTool != EditorTool.BRUSH) {
+                                        selectedStickerId = null
+                                    }
+                            ) {
+                                val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                                val boxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+                                Image(
+                                    bitmap = displayBitmap.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+
+                                // Doodle layer
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val drawPathList: (DoodleStroke) -> Unit = { stroke ->
+                                        if (stroke.points.size >= 2) {
+                                            val path = Path().apply {
+                                                moveTo(stroke.points.first().x, stroke.points.first().y)
+                                                for (i in 1 until stroke.points.size) {
+                                                    lineTo(stroke.points[i].x, stroke.points[i].y)
+                                                }
+                                            }
+                                            drawPath(
+                                                path = path,
+                                                color = stroke.color,
+                                                style = Stroke(
+                                                    width = (size.minDimension * stroke.strokeWidthRatio).coerceAtLeast(4f),
+                                                    cap = StrokeCap.Round,
+                                                    join = StrokeJoin.Round
                                                 )
-                                            }
-                                            activePoints = emptyList()
-                                        },
-                                        onDragCancel = { activePoints = emptyList() }
-                                    )
-                                }
-                                .clickable(enabled = activeTool != EditorTool.BRUSH) {
-                                    selectedStickerId = null
-                                }
-                        ) {
-                            val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                            val boxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-
-                            Image(
-                                bitmap = displayBitmap.asImageBitmap(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            // Doodle layer
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val drawPathList: (DoodleStroke) -> Unit = { stroke ->
-                                    if (stroke.points.size >= 2) {
-                                        val path = Path().apply {
-                                            moveTo(stroke.points.first().x, stroke.points.first().y)
-                                            for (i in 1 until stroke.points.size) {
-                                                lineTo(stroke.points[i].x, stroke.points[i].y)
-                                            }
-                                        }
-                                        drawPath(
-                                            path = path,
-                                            color = stroke.color,
-                                            style = Stroke(
-                                                width = (size.minDimension * stroke.strokeWidthRatio).coerceAtLeast(4f),
-                                                cap = StrokeCap.Round,
-                                                join = StrokeJoin.Round
                                             )
-                                        )
+                                        }
+                                    }
+                                    strokes.forEach(drawPathList)
+                                    if (activePoints.size >= 2) {
+                                        drawPathList(DoodleStroke(activePoints, selectedColor, brushSizeRatio))
                                     }
                                 }
-                                strokes.forEach(drawPathList)
-                                if (activePoints.size >= 2) {
-                                    drawPathList(DoodleStroke(activePoints, selectedColor, brushSizeRatio))
-                                }
-                            }
 
-                            // Location Stickers
-                            locationStickers.forEachIndexed { idx, loc ->
-                                val isSelected = selectedStickerId == loc.id
-                                DraggableStickerContainer(
-                                    normX = loc.normX,
-                                    normY = loc.normY,
-                                    boxWidthPx = boxW,
-                                    boxHeightPx = boxH,
-                                    isSelected = isSelected,
-                                    onTap = { selectedStickerId = loc.id },
-                                    onTransform = { dx, dy, zoom ->
-                                        val cur = locationStickers.getOrNull(idx) ?: return@DraggableStickerContainer
-                                        locationStickers[idx] = cur.copy(
-                                            normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
-                                            normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
-                                            scale = (cur.scale * zoom).coerceIn(0.55f, 2.6f)
-                                        )
-                                    }
-                                ) {
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        shape = RoundedCornerShape(16.dp),
-                                        shadowElevation = 4.dp
+                                // Location Stickers
+                                locationStickers.forEachIndexed { idx, loc ->
+                                    val isSelected = selectedStickerId == loc.id
+                                    DraggableStickerContainer(
+                                        normX = loc.normX,
+                                        normY = loc.normY,
+                                        boxWidthPx = boxW,
+                                        boxHeightPx = boxH,
+                                        isSelected = isSelected,
+                                        onTap = { selectedStickerId = loc.id },
+                                        onTransform = { dx, dy, zoom ->
+                                            val cur = locationStickers.getOrNull(idx) ?: return@DraggableStickerContainer
+                                            locationStickers[idx] = cur.copy(
+                                                normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                scale = (cur.scale * zoom).coerceIn(0.55f, 2.6f)
+                                            )
+                                        }
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(
-                                                horizontal = (10 * loc.scale).dp,
-                                                vertical = (5 * loc.scale).dp
-                                            )
-                                        ) {
-                                            Icon(
-                                                Icons.Default.LocationOn,
-                                                contentDescription = null,
-                                                tint = Color(0xFFE53935),
-                                                modifier = Modifier.size((18 * loc.scale).dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = loc.locationName,
-                                                color = Color(0xFF1F1B1D),
-                                                fontSize = (14f * loc.scale).sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                        CompositionLocalProvider(LocalLayoutDirection provides contentDir) {
+                                            Surface(
+                                                color = Color.White.copy(alpha = 0.92f),
+                                                shape = RoundedCornerShape(16.dp),
+                                                shadowElevation = 4.dp
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = (10 * loc.scale).dp,
+                                                        vertical = (5 * loc.scale).dp
+                                                    )
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.LocationOn,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFFE53935),
+                                                        modifier = Modifier.size((18 * loc.scale).dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        text = loc.locationName,
+                                                        color = Color(0xFF1F1B1D),
+                                                        fontSize = (14f * loc.scale).sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            // Emoji Stickers
-                            emojiStickers.forEachIndexed { idx, emo ->
-                                val isSelected = selectedStickerId == emo.id
-                                DraggableStickerContainer(
-                                    normX = emo.normX,
-                                    normY = emo.normY,
-                                    boxWidthPx = boxW,
-                                    boxHeightPx = boxH,
-                                    isSelected = isSelected,
-                                    onTap = { selectedStickerId = emo.id },
-                                    onTransform = { dx, dy, zoom ->
-                                        val cur = emojiStickers.getOrNull(idx) ?: return@DraggableStickerContainer
-                                        emojiStickers[idx] = cur.copy(
-                                            normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
-                                            normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
-                                            scale = (cur.scale * zoom).coerceIn(0.45f, 3.4f)
-                                        )
-                                    }
-                                ) {
-                                    Text(
-                                        text = emo.emoji,
-                                        fontSize = (42f * emo.scale).sp
-                                    )
-                                }
-                            }
-
-                            // Rich Social-Media Text Stickers
-                            textStickers.forEachIndexed { idx, item ->
-                                val isSelected = selectedStickerId == item.id
-                                DraggableStickerContainer(
-                                    normX = item.normX,
-                                    normY = item.normY,
-                                    boxWidthPx = boxW,
-                                    boxHeightPx = boxH,
-                                    isSelected = isSelected,
-                                    onTap = {
-                                        if (selectedStickerId == item.id) {
-                                            editingTextItem = item
-                                            showTextComposer = true
-                                        } else {
-                                            selectedStickerId = item.id
+                                // Emoji Stickers
+                                emojiStickers.forEachIndexed { idx, emo ->
+                                    val isSelected = selectedStickerId == emo.id
+                                    DraggableStickerContainer(
+                                        normX = emo.normX,
+                                        normY = emo.normY,
+                                        boxWidthPx = boxW,
+                                        boxHeightPx = boxH,
+                                        isSelected = isSelected,
+                                        onTap = { selectedStickerId = emo.id },
+                                        onTransform = { dx, dy, zoom ->
+                                            val cur = emojiStickers.getOrNull(idx) ?: return@DraggableStickerContainer
+                                            emojiStickers[idx] = cur.copy(
+                                                normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                scale = (cur.scale * zoom).coerceIn(0.45f, 3.4f)
+                                            )
                                         }
-                                    },
-                                    onTransform = { dx, dy, zoom ->
-                                        val cur = textStickers.getOrNull(idx) ?: return@DraggableStickerContainer
-                                        textStickers[idx] = cur.copy(
-                                            normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
-                                            normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
-                                            scale = (cur.scale * zoom).coerceIn(0.5f, 3.2f)
+                                    ) {
+                                        Text(
+                                            text = emo.emoji,
+                                            fontSize = (42f * emo.scale).sp
                                         )
                                     }
-                                ) {
-                                    StyledSocialTextBadge(item = item)
+                                }
+
+                                // Rich Social-Media Text Stickers
+                                textStickers.forEachIndexed { idx, item ->
+                                    val isSelected = selectedStickerId == item.id
+                                    DraggableStickerContainer(
+                                        normX = item.normX,
+                                        normY = item.normY,
+                                        boxWidthPx = boxW,
+                                        boxHeightPx = boxH,
+                                        isSelected = isSelected,
+                                        onTap = {
+                                            if (selectedStickerId == item.id) {
+                                                editingTextItem = item
+                                                showTextComposer = true
+                                            } else {
+                                                selectedStickerId = item.id
+                                            }
+                                        },
+                                        onTransform = { dx, dy, zoom ->
+                                            val cur = textStickers.getOrNull(idx) ?: return@DraggableStickerContainer
+                                            textStickers[idx] = cur.copy(
+                                                normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                scale = (cur.scale * zoom).coerceIn(0.5f, 3.2f)
+                                            )
+                                        }
+                                    ) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides contentDir) {
+                                            StyledSocialTextBadge(item = item)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1158,13 +1267,26 @@ fun PhotoEditorDialog(
         )
     }
 
-    // Location Sticker Picker Dialog
+    // Location Sticker Picker Dialog backed by app's Governorate & City catalog
     if (showLocationDialog) {
-        val quickPlaces = remember(isArabic) {
-            if (isArabic) {
-                listOf("القاهرة، مصر", "الإسكندرية", "الزمالك", "الجيزة", "الساحل الشمالي", "شرم الشيخ", "الغردقة", "الأقصر", "دهب")
+        var selectedGovId by remember { mutableStateOf(EgyptLocationsCatalog.governorates.first().id) }
+        val selectedGov = remember(selectedGovId) {
+            EgyptLocationsCatalog.governorates.firstOrNull { it.id == selectedGovId }
+                ?: EgyptLocationsCatalog.governorates.first()
+        }
+        val filteredCities = remember(selectedGov, customLocationInput, isArabic) {
+            val q = customLocationInput.trim()
+            if (q.isBlank()) {
+                selectedGov.cities
             } else {
-                listOf("Cairo, Egypt", "Alexandria", "Zamalek", "Giza", "North Coast", "Sharm El-Sheikh", "Hurghada", "Luxor", "Dahab")
+                EgyptLocationsCatalog.governorates.flatMap { gov ->
+                    gov.cities.map { city -> gov to city }
+                }.filter { (gov, city) ->
+                    city.nameAr.contains(q, ignoreCase = true) ||
+                        city.nameEn.contains(q, ignoreCase = true) ||
+                        gov.nameAr.contains(q, ignoreCase = true) ||
+                        gov.nameEn.contains(q, ignoreCase = true)
+                }.map { it.second }
             }
         }
         AlertDialog(
@@ -1175,31 +1297,54 @@ fun PhotoEditorDialog(
                     OutlinedTextField(
                         value = customLocationInput,
                         onValueChange = { customLocationInput = it },
-                        label = { Text(if (isArabic) "اكتب اسم المكان أو المدينة..." else "Type place or city...") },
+                        label = { Text(if (isArabic) "ابحث أو اكتب اسم المكان..." else "Search city or type custom place...") },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text(
+                        text = if (isArabic) "المحافظات والمدن:" else "Governorates & Cities:",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(EgyptLocationsCatalog.governorates, key = { it.id }) { gov ->
+                            FilterChip(
+                                selected = selectedGovId == gov.id,
+                                onClick = {
+                                    selectedGovId = gov.id
+                                    customLocationInput = ""
+                                },
+                                label = { Text(if (isArabic) gov.nameAr else gov.nameEn) }
+                            )
+                        }
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 180.dp)
+                            .heightIn(max = 190.dp)
                     ) {
-                        items(quickPlaces) { place ->
+                        items(filteredCities, key = { "${it.nameEn}_${it.lat}" }) { city ->
+                            val cityLabel = if (isArabic) city.nameAr else city.nameEn
+                            val fullPlace = if (customLocationInput.isBlank()) {
+                                val govLabel = if (isArabic) selectedGov.nameAr else selectedGov.nameEn
+                                "$cityLabel، $govLabel"
+                            } else {
+                                cityLabel
+                            }
                             OutlinedButton(
                                 onClick = {
                                     pushUndoCheckpoint()
-                                    val created = LocationStickerItem(locationName = place)
+                                    val created = LocationStickerItem(locationName = fullPlace)
                                     locationStickers.add(created)
                                     selectedStickerId = created.id
                                     showLocationDialog = false
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                             ) {
-                                Text(place, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(cityLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

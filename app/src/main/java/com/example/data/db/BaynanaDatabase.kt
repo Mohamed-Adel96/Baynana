@@ -33,10 +33,37 @@ abstract class BaynanaDatabase : RoomDatabase() {
     abstract fun pendingSyncDao(): PendingSyncDao
 
     companion object {
+        private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
+            return runCatching {
+                db.query("PRAGMA table_info($table)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0 && cursor.getString(nameIdx).equals(column, ignoreCase = true)) {
+                            return true
+                        }
+                    }
+                    false
+                }
+            }.getOrDefault(false)
+        }
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE shared_notes ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE calendar_items ADD COLUMN alertMinutes INTEGER NOT NULL DEFAULT -1")
+                if (!hasColumn(db, "shared_notes", "isFavorite")) {
+                    db.execSQL("ALTER TABLE shared_notes ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "shared_notes", "isDraft")) {
+                    db.execSQL("ALTER TABLE shared_notes ADD COLUMN isDraft INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "calendar_items", "alertMinutes")) {
+                    db.execSQL("ALTER TABLE calendar_items ADD COLUMN alertMinutes INTEGER NOT NULL DEFAULT -1")
+                }
+                if (!hasColumn(db, "memory_photos", "isGifSelfie")) {
+                    db.execSQL("ALTER TABLE memory_photos ADD COLUMN isGifSelfie INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "memory_photos", "isFavorite")) {
+                    db.execSQL("ALTER TABLE memory_photos ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+                }
                 db.execSQL("CREATE TABLE IF NOT EXISTS custom_albums (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, coverPath TEXT, updatedAt INTEGER NOT NULL)")
             }
         }
@@ -52,6 +79,7 @@ abstract class BaynanaDatabase : RoomDatabase() {
                     "baynana_couple.db"
                 )
                     .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigrationOnDowngrade()
                     .build()
                     .also { INSTANCE = it }
             }
