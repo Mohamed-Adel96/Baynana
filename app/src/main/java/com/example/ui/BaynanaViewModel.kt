@@ -133,6 +133,9 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _myPublicKeyBase64 = MutableStateFlow("")
+    val myPublicKeyBase64: StateFlow<String> = _myPublicKeyBase64.asStateFlow()
+
     private val recordingLock = Any()
     private val firedSessionAlerts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var lockCheckedOnce = false
@@ -351,55 +354,68 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            combine(
-                prefsStore.settingsFlow.map { it.webAccessEnabled && it.onboardingCompleted }.distinctUntilChanged(),
-                _isLocked
-            ) { enabled, locked -> enabled && !locked }
-                .distinctUntilChanged()
-                .collect { shouldRun ->
-                    if (shouldRun) {
-                        webPortal.start()
-                    } else {
-                        webPortal.stop()
-                    }
-                }
+            runCatching {
+                _myPublicKeyBase64.value = crypto.getPublicKeyBase64()
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            prefsStore.ensureDeviceId()
-            seedInitialSpecialDayIfEmpty()
-            val s = prefsStore.settingsFlow.first()
-            if (!lockCheckedOnce && (s.pinLockEnabled || s.biometricLockEnabled)) {
-                _isLocked.value = true
-            }
-            lockCheckedOnce = true
-            while (isActive) {
-                val cur = prefsStore.settingsFlow.first()
-                if (cur.onboardingCompleted) {
-                    val prevTemp = cur.myWeatherTempC
-                    val prevMax = cur.myWeatherMaxC
-                    val prevMin = cur.myWeatherMinC
-                    val prevCond = cur.myWeatherCondition
-                    val prevEmoji = cur.myWeather
-                    val snap = EgyptWeatherService.fetchLiveWeather(cur.myGovernorate, cur.myCity)
-                    if (snap != null) {
-                        prefsStore.updateLiveWeather(
-                            emoji = snap.emoji,
-                            tempC = snap.tempCelsius,
-                            tempMaxC = snap.tempMaxCelsius,
-                            tempMinC = snap.tempMinCelsius,
-                            condition = snap.conditionAr
-                        )
-                        val latest = prefsStore.settingsFlow.first()
-                        val changed = prevTemp != snap.tempCelsius ||
-                            prevMax != snap.tempMaxCelsius ||
-                            prevMin != snap.tempMinCelsius ||
-                            prevCond != snap.conditionAr ||
-                            prevEmoji != snap.emoji
-                        if (changed && (latest.isPaired || p2pState.value.isVerifiedSession)) {
-                            pushProfilePacket(latest)
+            runCatching {
+                combine(
+                    prefsStore.settingsFlow.map { it.webAccessEnabled && it.onboardingCompleted }.distinctUntilChanged(),
+                    _isLocked
+                ) { enabled, locked -> enabled && !locked }
+                    .distinctUntilChanged()
+                    .collect { shouldRun ->
+                        runCatching {
+                            if (shouldRun) {
+                                webPortal.start()
+                            } else {
+                                webPortal.stop()
+                            }
                         }
                     }
-                    checkDueRemindersAndScheduledLetters()
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                prefsStore.ensureDeviceId()
+                seedInitialSpecialDayIfEmpty()
+                val s = prefsStore.settingsFlow.first()
+                if (!lockCheckedOnce && (s.pinLockEnabled || s.biometricLockEnabled)) {
+                    _isLocked.value = true
+                }
+                lockCheckedOnce = true
+            }
+            while (isActive) {
+                runCatching {
+                    val cur = prefsStore.settingsFlow.first()
+                    if (cur.onboardingCompleted) {
+                        val prevTemp = cur.myWeatherTempC
+                        val prevMax = cur.myWeatherMaxC
+                        val prevMin = cur.myWeatherMinC
+                        val prevCond = cur.myWeatherCondition
+                        val prevEmoji = cur.myWeather
+                        val snap = EgyptWeatherService.fetchLiveWeather(cur.myGovernorate, cur.myCity)
+                        if (snap != null) {
+                            prefsStore.updateLiveWeather(
+                                emoji = snap.emoji,
+                                tempC = snap.tempCelsius,
+                                tempMaxC = snap.tempMaxCelsius,
+                                tempMinC = snap.tempMinCelsius,
+                                condition = snap.conditionAr
+                            )
+                            val latest = prefsStore.settingsFlow.first()
+                            val changed = prevTemp != snap.tempCelsius ||
+                                prevMax != snap.tempMaxCelsius ||
+                                prevMin != snap.tempMinCelsius ||
+                                prevCond != snap.conditionAr ||
+                                prevEmoji != snap.emoji
+                            if (changed && (latest.isPaired || p2pState.value.isVerifiedSession)) {
+                                pushProfilePacket(latest)
+                            }
+                        }
+                        checkDueRemindersAndScheduledLetters()
+                    }
                 }
                 delay(60_000L)
             }
@@ -621,8 +637,8 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun getWebAccessUrls(): Pair<String?, String?> {
         val port = webPortal.serverPort.value
-        val wifiIp = p2p.wifiTransport.getLocalIpv4Address()
-        val ztIp = p2p.wifiTransport.getZeroTierIpv4Address()
+        val wifiIp = p2pState.value.localIp
+        val ztIp = p2pState.value.zeroTierIp
         return Pair(
             wifiIp?.let { "http://$it:$port" },
             ztIp?.let { "http://$it:$port" }

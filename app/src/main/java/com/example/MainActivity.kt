@@ -210,6 +210,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     val pendingWebApproval by vm.pendingWebApproval.collectAsStateWithLifecycle()
     val activeWebChallenge by vm.activeWebChallenge.collectAsStateWithLifecycle()
     val webSessionCount by vm.webSessionCount.collectAsStateWithLifecycle()
+    val myPublicKeyBase64 by vm.myPublicKeyBase64.collectAsStateWithLifecycle()
 
     val (webWifiUrl, webZeroTierUrl) = remember(webServerRunning, webServerPort, p2pState.localIp, p2pState.zeroTierIp) {
         vm.getWebAccessUrls()
@@ -818,7 +819,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 isArabic = isArabic,
                                                 settings = settings,
                                                 p2pState = p2pState,
-                                                myPublicKeyBase64 = vm.crypto.getPublicKeyBase64(),
+                                                myPublicKeyBase64 = myPublicKeyBase64,
                                                 partnerPublicKeyBase64 = vm.crypto.getSavedPartnerPublicKey(),
                                                 onSelectThemeMode = vm::setThemeMode,
                                                 onSelectLanguageMode = vm::setLanguageMode,

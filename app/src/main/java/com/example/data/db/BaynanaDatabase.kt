@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActivityNotificationEntity::class,
         PendingSyncEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class BaynanaDatabase : RoomDatabase() {
@@ -47,24 +47,34 @@ abstract class BaynanaDatabase : RoomDatabase() {
             }.getOrDefault(false)
         }
 
+        private fun ensureSchemaIntegrityColumns(db: SupportSQLiteDatabase) {
+            if (!hasColumn(db, "shared_notes", "isFavorite")) {
+                db.execSQL("ALTER TABLE shared_notes ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+            }
+            if (!hasColumn(db, "shared_notes", "isDraft")) {
+                db.execSQL("ALTER TABLE shared_notes ADD COLUMN isDraft INTEGER NOT NULL DEFAULT 0")
+            }
+            if (!hasColumn(db, "calendar_items", "alertMinutes")) {
+                db.execSQL("ALTER TABLE calendar_items ADD COLUMN alertMinutes INTEGER NOT NULL DEFAULT -1")
+            }
+            if (!hasColumn(db, "memory_photos", "isGifSelfie")) {
+                db.execSQL("ALTER TABLE memory_photos ADD COLUMN isGifSelfie INTEGER NOT NULL DEFAULT 0")
+            }
+            if (!hasColumn(db, "memory_photos", "isFavorite")) {
+                db.execSQL("ALTER TABLE memory_photos ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+            }
+            db.execSQL("CREATE TABLE IF NOT EXISTS custom_albums (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, coverPath TEXT, updatedAt INTEGER NOT NULL)")
+        }
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                if (!hasColumn(db, "shared_notes", "isFavorite")) {
-                    db.execSQL("ALTER TABLE shared_notes ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
-                }
-                if (!hasColumn(db, "shared_notes", "isDraft")) {
-                    db.execSQL("ALTER TABLE shared_notes ADD COLUMN isDraft INTEGER NOT NULL DEFAULT 0")
-                }
-                if (!hasColumn(db, "calendar_items", "alertMinutes")) {
-                    db.execSQL("ALTER TABLE calendar_items ADD COLUMN alertMinutes INTEGER NOT NULL DEFAULT -1")
-                }
-                if (!hasColumn(db, "memory_photos", "isGifSelfie")) {
-                    db.execSQL("ALTER TABLE memory_photos ADD COLUMN isGifSelfie INTEGER NOT NULL DEFAULT 0")
-                }
-                if (!hasColumn(db, "memory_photos", "isFavorite")) {
-                    db.execSQL("ALTER TABLE memory_photos ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
-                }
-                db.execSQL("CREATE TABLE IF NOT EXISTS custom_albums (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, coverPath TEXT, updatedAt INTEGER NOT NULL)")
+                ensureSchemaIntegrityColumns(db)
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureSchemaIntegrityColumns(db)
             }
         }
 
@@ -78,8 +88,8 @@ abstract class BaynanaDatabase : RoomDatabase() {
                     BaynanaDatabase::class.java,
                     "baynana_couple.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigrationOnDowngrade()
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

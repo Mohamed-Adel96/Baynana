@@ -1,824 +1,827 @@
 package com.example.ui.i18n
 
-data class AppStrings(
-    val appName: String,
-    val tagline: String,
-    val navHome: String,
-    val navChat: String,
-    val navMemories: String,
-    val navCalendar: String,
-    val navProfile: String,
+import androidx.compose.runtime.Immutable
+
+@Immutable
+interface AppStrings {
+    val appName: String
+    val tagline: String
+    val navHome: String
+    val navChat: String
+    val navMemories: String
+    val navCalendar: String
+    val navProfile: String
     // Onboarding, Profile Setup & Lock
-    val welcomeTitle: String,
-    val welcomeSubtitle: String,
-    val nextBtn: String,
-    val yourNameLabel: String,
-    val myNicknameLabel: String,
-    val startSpaceBtn: String,
-    val startChoiceTitle: String,
-    val startChoiceSubtitle: String,
-    val setupProfileOptionBtn: String,
-    val importAppDataBtn: String,
-    val importInvalidExtMsg: String,
-    val setupProfileTitle: String,
-    val profileSetupRequiredHint: String,
-    val ageLabel: String,
-    val birthdayLabel: String,
-    val governorateLabel: String,
-    val cityLabel: String,
-    val uploadPhotoOriginalBtn: String,
-    val doneBtn: String,
-    val unlockTitle: String,
-    val enterPinHint: String,
-    val unlockBtn: String,
-    val useBiometricBtn: String,
-    val wrongPinMsg: String,
+    val welcomeTitle: String
+    val welcomeSubtitle: String
+    val nextBtn: String
+    val yourNameLabel: String
+    val myNicknameLabel: String
+    val startSpaceBtn: String
+    val startChoiceTitle: String
+    val startChoiceSubtitle: String
+    val setupProfileOptionBtn: String
+    val importAppDataBtn: String
+    val importInvalidExtMsg: String
+    val setupProfileTitle: String
+    val profileSetupRequiredHint: String
+    val ageLabel: String
+    val birthdayLabel: String
+    val governorateLabel: String
+    val cityLabel: String
+    val uploadPhotoOriginalBtn: String
+    val doneBtn: String
+    val unlockTitle: String
+    val enterPinHint: String
+    val unlockBtn: String
+    val useBiometricBtn: String
+    val wrongPinMsg: String
     // Pairing & 15-Digit E2EE Verification
-    val connectPartner: String,
-    val pairedSuccessTitle: String,
-    val pairedSuccessSubtitle: String,
-    val connectedViaWifi: String,
-    val offlineQueueMode: String,
-    val e2eeVerifiedBadge: String,
-    val wifiLanTab: String,
-    val zeroTierTab: String,
-    val qrTab: String,
-    val scanPeersBtn: String,
-    val manualConnectTitle: String,
-    val zeroTierMyAddressLabel: String,
-    val zeroTierHintDesc: String,
-    val ipAddressHint: String,
-    val portHint: String,
-    val connectBtn: String,
-    val disconnectSessionBtn: String,
-    val myQrTitle: String,
-    val scanPartnerQrBtn: String,
-    val sasVerifyTitle: String,
-    val sasVerifyBody: String,
-    val my15CodeLabel: String,
-    val enterPartner15CodeLabel: String,
-    val verifyPairBtn: String,
-    val wrong15CodeMsg: String,
-    val sasReject: String,
-    val noPeersFound: String,
-    val copiedToClipboardMsg: String,
-    val tapCodeToCopyHint: String,
-    val pairingCodeTitle: String,
-    val pairingCodeInputHint: String,
-    val connectByCodeBtn: String,
-    val disconnectPartnerBtn: String,
-    val partnerDisconnectedTitle: String,
-    val partnerDisconnectedBody: String,
-    val keepDataSameFormatBtn: String,
-    val wipeAllDataNowBtn: String,
-    val savePhotoBtn: String,
-    val savePhotoConfirmTitle: String,
-    val savePhotoConfirmBody: String,
-    val photoSavedMsg: String,
-    val photoSaveFailedMsg: String,
-    val saveQrBtn: String,
-    val qrSavedMsg: String,
-    val uploadQrImageBtn: String,
-    val qrNotFoundInImageMsg: String,
-    val partnerNotConnectedCallMsg: String,
+    val connectPartner: String
+    val pairedSuccessTitle: String
+    val pairedSuccessSubtitle: String
+    val connectedViaWifi: String
+    val offlineQueueMode: String
+    val e2eeVerifiedBadge: String
+    val wifiLanTab: String
+    val zeroTierTab: String
+    val qrTab: String
+    val scanPeersBtn: String
+    val manualConnectTitle: String
+    val zeroTierMyAddressLabel: String
+    val zeroTierHintDesc: String
+    val ipAddressHint: String
+    val portHint: String
+    val connectBtn: String
+    val disconnectSessionBtn: String
+    val myQrTitle: String
+    val scanPartnerQrBtn: String
+    val sasVerifyTitle: String
+    val sasVerifyBody: String
+    val my15CodeLabel: String
+    val enterPartner15CodeLabel: String
+    val verifyPairBtn: String
+    val wrong15CodeMsg: String
+    val sasReject: String
+    val noPeersFound: String
+    val copiedToClipboardMsg: String
+    val tapCodeToCopyHint: String
+    val pairingCodeTitle: String
+    val pairingCodeInputHint: String
+    val connectByCodeBtn: String
+    val disconnectPartnerBtn: String
+    val partnerDisconnectedTitle: String
+    val partnerDisconnectedBody: String
+    val keepDataSameFormatBtn: String
+    val wipeAllDataNowBtn: String
+    val savePhotoBtn: String
+    val savePhotoConfirmTitle: String
+    val savePhotoConfirmBody: String
+    val photoSavedMsg: String
+    val photoSaveFailedMsg: String
+    val saveQrBtn: String
+    val qrSavedMsg: String
+    val uploadQrImageBtn: String
+    val qrNotFoundInImageMsg: String
+    val partnerNotConnectedCallMsg: String
     // Home
-    val homeGreetingDefault: String,
-    val togetherForDays: String,
-    val daysLeftPrefix: String,
-    val dayLabel: String,
-    val sendHeartPulse: String,
-    val loveYouLotsBtn: String,
-    val loveLettersBtn: String,
-    val freeVoiceCallBtn: String,
-    val notificationsBtn: String,
-    val customizeHomeBtn: String,
-    val resetHomeBtn: String,
-    val pickCoverPhoto: String,
-    val coverGalleryTitle: String,
-    val coverModeAuto25s: String,
-    val coverModeSwipe: String,
-    val tapPhotoToEditHint: String,
-    val exitShowcaseBtn: String,
-    val exitAppTitle: String,
-    val exitAppBody: String,
-    val exitAppConfirmBtn: String,
-    val statusMoodTitle: String,
-    val partnerOfflineNotice: String,
-    val recentActivityTitle: String,
-    val clearAll: String,
+    val homeGreetingDefault: String
+    val togetherForDays: String
+    val daysLeftPrefix: String
+    val dayLabel: String
+    val sendHeartPulse: String
+    val loveYouLotsBtn: String
+    val loveLettersBtn: String
+    val freeVoiceCallBtn: String
+    val notificationsBtn: String
+    val customizeHomeBtn: String
+    val resetHomeBtn: String
+    val pickCoverPhoto: String
+    val coverGalleryTitle: String
+    val coverModeAuto25s: String
+    val coverModeSwipe: String
+    val tapPhotoToEditHint: String
+    val exitShowcaseBtn: String
+    val exitAppTitle: String
+    val exitAppBody: String
+    val exitAppConfirmBtn: String
+    val statusMoodTitle: String
+    val partnerOfflineNotice: String
+    val recentActivityTitle: String
+    val clearAll: String
     // Chat & Calls
-    val typeMessageHint: String,
-    val searchChatHint: String,
-    val searchByDate: String,
-    val clearSearch: String,
-    val stickersAndEmojis: String,
-    val gifSelfieBtn: String,
-    val gifFilterWarmRose: String,
-    val gifFilterGoldenHour: String,
-    val gifFilterSoftCream: String,
-    val gifCapturing: String,
-    val sendLoveToChatBtn: String,
-    val favoritesTab: String,
-    val recordVoiceHint: String,
-    val walkieTalkieMode: String,
-    val sendFileBtn: String,
-    val sendVideoBtn: String,
-    val stickerSuggestionsLabel: String,
-    val stickerSuggestionsDesc: String,
-    val exportChatBtn: String,
-    val importChatBtn: String,
-    val recalledPlaceholder: String,
-    val recallForBoth: String,
-    val deleteForMe: String,
-    val replyAction: String,
-    val saveFavorite: String,
-    val removeFavorite: String,
-    val noFavoritesChatMsg: String,
-    val emptyChatTitle: String,
-    val emptyChatBody: String,
-    val videoCallBtn: String,
-    val callRingingLabel: String,
-    val callRingingIn: String,
-    val callRingingVideoIn: String,
-    val callActive: String,
-    val callVideoActive: String,
-    val answerCall: String,
-    val endCall: String,
-    val muteMic: String,
-    val speakerOn: String,
-    val toggleVideoLabel: String,
-    val switchCameraLabel: String,
+    val typeMessageHint: String
+    val searchChatHint: String
+    val searchByDate: String
+    val clearSearch: String
+    val stickersAndEmojis: String
+    val gifSelfieBtn: String
+    val gifFilterWarmRose: String
+    val gifFilterGoldenHour: String
+    val gifFilterSoftCream: String
+    val gifCapturing: String
+    val sendLoveToChatBtn: String
+    val favoritesTab: String
+    val recordVoiceHint: String
+    val walkieTalkieMode: String
+    val sendFileBtn: String
+    val sendVideoBtn: String
+    val stickerSuggestionsLabel: String
+    val stickerSuggestionsDesc: String
+    val exportChatBtn: String
+    val importChatBtn: String
+    val recalledPlaceholder: String
+    val recallForBoth: String
+    val deleteForMe: String
+    val replyAction: String
+    val saveFavorite: String
+    val removeFavorite: String
+    val noFavoritesChatMsg: String
+    val emptyChatTitle: String
+    val emptyChatBody: String
+    val videoCallBtn: String
+    val callRingingLabel: String
+    val callRingingIn: String
+    val callRingingVideoIn: String
+    val callActive: String
+    val callVideoActive: String
+    val answerCall: String
+    val endCall: String
+    val muteMic: String
+    val speakerOn: String
+    val toggleVideoLabel: String
+    val switchCameraLabel: String
     // Love Letters
-    val loveLettersTitle: String,
-    val writeLoveLetter: String,
-    val letterTitleHint: String,
-    val letterBodyHint: String,
-    val stationeryLabel: String,
-    val backgroundMusicLabel: String,
-    val scheduleDeliveryLabel: String,
-    val deliverNow: String,
-    val deliverLater1Hr: String,
-    val deliverTomorrow: String,
-    val deliverIn3Days: String,
-    val deliverIn7Days: String,
-    val deliverIn10Days: String,
-    val sendLetterBtn: String,
-    val scheduledLockedPrefix: String,
-    val emptyLettersBody: String,
+    val loveLettersTitle: String
+    val writeLoveLetter: String
+    val letterTitleHint: String
+    val letterBodyHint: String
+    val stationeryLabel: String
+    val backgroundMusicLabel: String
+    val scheduleDeliveryLabel: String
+    val deliverNow: String
+    val deliverLater1Hr: String
+    val deliverTomorrow: String
+    val deliverIn3Days: String
+    val deliverIn7Days: String
+    val deliverIn10Days: String
+    val sendLetterBtn: String
+    val scheduledLockedPrefix: String
+    val emptyLettersBody: String
     // Memories, Albums & Notes
-    val storyTab: String,
-    val albumsTab: String,
-    val notesTab: String,
-    val gridViewLabel: String,
-    val listViewLabel: String,
-    val createAlbumBtn: String,
-    val editAlbumTitle: String,
-    val deleteAlbumAction: String,
-    val albumCoverLabel: String,
-    val addPhotosToAlbumBtn: String,
-    val removeFromAlbumBtn: String,
-    val smartFavoritesAlbum: String,
-    val smartVideosAlbum: String,
-    val smartNotesAlbum: String,
-    val addPhotoBtn: String,
-    val addVideoBtn: String,
-    val downloadAllPhotosBtn: String,
-    val albumNameHint: String,
-    val photoCaptionHint: String,
-    val editMemoryTitle: String,
-    val writeNoteBtn: String,
-    val editNoteAction: String,
-    val addToFavoritesAction: String,
-    val removeFromFavoritesAction: String,
-    val writeAloneMode: String,
-    val writeTogetherMode: String,
-    val changeMemoryDateBtn: String,
-    val saveDraftBtn: String,
-    val publishNoteBtn: String,
-    val draftBadge: String,
-    val emptyMemoriesBody: String,
-    val emptyNotesBody: String,
+    val storyTab: String
+    val albumsTab: String
+    val notesTab: String
+    val gridViewLabel: String
+    val listViewLabel: String
+    val createAlbumBtn: String
+    val editAlbumTitle: String
+    val deleteAlbumAction: String
+    val albumCoverLabel: String
+    val addPhotosToAlbumBtn: String
+    val removeFromAlbumBtn: String
+    val smartFavoritesAlbum: String
+    val smartVideosAlbum: String
+    val smartNotesAlbum: String
+    val addPhotoBtn: String
+    val addVideoBtn: String
+    val downloadAllPhotosBtn: String
+    val albumNameHint: String
+    val photoCaptionHint: String
+    val editMemoryTitle: String
+    val writeNoteBtn: String
+    val editNoteAction: String
+    val addToFavoritesAction: String
+    val removeFromFavoritesAction: String
+    val writeAloneMode: String
+    val writeTogetherMode: String
+    val changeMemoryDateBtn: String
+    val saveDraftBtn: String
+    val publishNoteBtn: String
+    val draftBadge: String
+    val emptyMemoriesBody: String
+    val emptyNotesBody: String
     // Photo Editor
-    val redoBtn: String,
-    val locationStickerBtn: String,
-    val brushSizeLabel: String,
-    val fontStyleLabel: String,
-    val textOutlineLabel: String,
-    val locationPickerTitle: String,
-    val customLocationHint: String,
+    val redoBtn: String
+    val locationStickerBtn: String
+    val brushSizeLabel: String
+    val fontStyleLabel: String
+    val textOutlineLabel: String
+    val locationPickerTitle: String
+    val customLocationHint: String
     // Calendar & Special Days
-    val eventsTab: String,
-    val specialDaysTab: String,
-    val addCalendarItem: String,
-    val eventTitleHint: String,
-    val eventNotesHint: String,
-    val eventTimeLabel: String,
-    val todayCountdownLabel: String,
-    val countFromDayOneLabel: String,
-    val repeatAnnuallyLabel: String,
-    val pinToHomeLabel: String,
-    val alertLabel: String,
-    val alertNone: String,
-    val alertAtTime: String,
-    val alert1Hour: String,
-    val alert1Day: String,
-    val exportToPhoneCal: String,
-    val milestone100Days: String,
+    val eventsTab: String
+    val specialDaysTab: String
+    val addCalendarItem: String
+    val eventTitleHint: String
+    val eventNotesHint: String
+    val eventTimeLabel: String
+    val todayCountdownLabel: String
+    val countFromDayOneLabel: String
+    val repeatAnnuallyLabel: String
+    val pinToHomeLabel: String
+    val alertLabel: String
+    val alertNone: String
+    val alertAtTime: String
+    val alert1Hour: String
+    val alert1Day: String
+    val exportToPhoneCal: String
+    val milestone100Days: String
     // My Account, Social & Security
-    val profileTitle: String,
-    val editProfileBtn: String,
-    val statusMessageLabel: String,
-    val statusMessageHint: String,
-    val genderLabel: String,
-    val genderMale: String,
-    val genderFemale: String,
-    val socialLinksTitle: String,
-    val addSocialLinkBtn: String,
-    val platformHint: String,
-    val handleUrlHint: String,
-    val themeModeTitle: String,
-    val themeAuto: String,
-    val themeLight: String,
-    val themeDark: String,
-    val languageTitle: String,
-    val langAuto: String,
-    val langArEg: String,
-    val langEn: String,
-    val securityPrivacyTitle: String,
-    val enablePinLock: String,
-    val enableBiometric: String,
-    val setPinPrompt: String,
-    val deviceInfoBtn: String,
-    val backupRestoreTitle: String,
-    val exportBackupBtn: String,
-    val restoreBackupBtn: String,
-    val backupPasswordHint: String,
-    val confirmPasswordHint: String,
-    val passwordsMismatchErr: String,
-    val unpairKeepDataBtn: String,
-    val disconnectDialogBody: String,
-    val disconnectKeepDataGoPairingBtn: String,
-    val disconnectDeleteAllDataBtn: String,
+    val profileTitle: String
+    val editProfileBtn: String
+    val statusMessageLabel: String
+    val statusMessageHint: String
+    val genderLabel: String
+    val genderMale: String
+    val genderFemale: String
+    val socialLinksTitle: String
+    val addSocialLinkBtn: String
+    val platformHint: String
+    val handleUrlHint: String
+    val themeModeTitle: String
+    val themeAuto: String
+    val themeLight: String
+    val themeDark: String
+    val languageTitle: String
+    val langAuto: String
+    val langArEg: String
+    val langEn: String
+    val securityPrivacyTitle: String
+    val enablePinLock: String
+    val enableBiometric: String
+    val setPinPrompt: String
+    val deviceInfoBtn: String
+    val backupRestoreTitle: String
+    val exportBackupBtn: String
+    val restoreBackupBtn: String
+    val backupPasswordHint: String
+    val confirmPasswordHint: String
+    val passwordsMismatchErr: String
+    val unpairKeepDataBtn: String
+    val disconnectDialogBody: String
+    val disconnectKeepDataGoPairingBtn: String
+    val disconnectDeleteAllDataBtn: String
     // Browser Access (Web Portal & Desktop Mode)
-    val webAccessTitle: String,
-    val webAccessDesc: String,
-    val webAccessToggleLabel: String,
-    val webAccessWifiUrlLabel: String,
-    val webAccessZeroTierUrlLabel: String,
-    val webAccessOpenBrowserBtn: String,
-    val webAccessActiveSessionsPrefix: String,
-    val webAccessRevokeBtn: String,
-    val webAccessApprovalTitle: String,
-    val webAccessApprovalBodyPrefix: String,
-    val webAccessApproveBtn: String,
-    val webAccessRejectBtn: String,
-    val webAccessCodeTitle: String,
-    val webAccessCodeBody: String,
-    val wrongPinLockedPrefix: String,
-    val saveBtn: String,
-    val cancelBtn: String,
-    val closeBtn: String,
+    val webAccessTitle: String
+    val webAccessDesc: String
+    val webAccessToggleLabel: String
+    val webAccessWifiUrlLabel: String
+    val webAccessZeroTierUrlLabel: String
+    val webAccessOpenBrowserBtn: String
+    val webAccessActiveSessionsPrefix: String
+    val webAccessRevokeBtn: String
+    val webAccessApprovalTitle: String
+    val webAccessApprovalBodyPrefix: String
+    val webAccessApproveBtn: String
+    val webAccessRejectBtn: String
+    val webAccessCodeTitle: String
+    val webAccessCodeBody: String
+    val wrongPinLockedPrefix: String
+    val saveBtn: String
+    val cancelBtn: String
+    val closeBtn: String
     val deleteBtn: String
-)
+}
 
-val EgyptianArabicStrings = AppStrings(
-    appName = "بيننا",
-    tagline = "مساحتكم الخاصة المشفرة بدون نت",
-    navHome = "الرئيسية",
-    navChat = "الشات",
-    navMemories = "الذكريات",
-    navCalendar = "التقويم",
-    navProfile = "حسابي",
-    welcomeTitle = "أهلاً بيكم في بيننا",
-    welcomeSubtitle = "مكان دافئ ومشفر ليكم إنتو الاتنين بس — شات ومكالمات وذكريات على الواي فاي المحلي أو ZeroTier من غير أي اشتراكات.",
-    nextBtn = "التالي",
-    yourNameLabel = "اسمك إيه؟",
-    myNicknameLabel = "اسم الدلع (اختياري)",
-    startSpaceBtn = "ابدأ مساحتكم سوا",
-    startChoiceTitle = "جاهزين تبدأوا مساحتكم؟",
-    startChoiceSubtitle = "اختار تجهيز ملفك الشخصي من جديد أو استيراد نسختك المحفوظة بامتداد (.baynana)",
-    setupProfileOptionBtn = "إعداد ملفك الشخصي",
-    importAppDataBtn = "استيراد بيانات التطبيق (.baynana)",
-    importInvalidExtMsg = "من فضلك اختار ملف نسخة احتياطية بامتداد .baynana",
-    setupProfileTitle = "إعداد ملفك الشخصي",
-    profileSetupRequiredHint = "لازم تدخل الاسم وتاريخ الميلاد وترفع صورتك قبل المتابعة",
-    ageLabel = "عمرك",
-    birthdayLabel = "تاريخ ميلادك",
-    governorateLabel = "المحافظة",
-    cityLabel = "المدينة",
-    uploadPhotoOriginalBtn = "رفع صورتك بالجودة الأصلية",
-    doneBtn = "تم",
-    unlockTitle = "بيننا مقفول للخصوصية",
-    enterPinHint = "اكتب رمز الـ PIN (4-6 أرقام)",
-    unlockBtn = "فتح التطبيق",
-    useBiometricBtn = "فتح بالبصمة",
-    wrongPinMsg = "الرمز غلط، جرب تاني",
-    connectPartner = "ربط الشريك",
-    pairedSuccessTitle = "تم الربط",
-    pairedSuccessSubtitle = "مساحتكم الخاصة المشفرة جاهزة ليكم إنتو الاتنين 💞",
-    connectedViaWifi = "متصلين سوا دلوقتي (تشفير تام)",
-    offlineQueueMode = "غير متصلين دلوقتي — رسايلك بتتحفظ وتتبعت أول ما تتجمعوا",
-    e2eeVerifiedBadge = "تشفير تام Paranoia C4 2048-bit",
-    wifiLanTab = "واي فاي",
-    zeroTierTab = "ZeroTier",
-    qrTab = "كود QR",
-    scanPeersBtn = "دوّر على الأجهزة القريبة",
-    manualConnectTitle = "الربط عن بُعد عبر شبكة ZeroTier One",
-    zeroTierMyAddressLabel = "عنوانك على ZeroTier One (ابعته لشريكك):",
-    zeroTierHintDesc = "اتصلوا بنفس شبكة ZeroTier One على الموبايلين، وبعدها اكتب عنوان IP بتاع شريكك على ZeroTier والبورت واضغط اتصال.",
-    ipAddressHint = "عنوان IP بتاع شريكك",
-    portHint = "البورت",
-    connectBtn = "اتصال",
-    disconnectSessionBtn = "فصل الاتصال الحالي",
-    myQrTitle = "كود الاقتران الخاص بيك",
-    scanPartnerQrBtn = "امسح كود QR بتاع شريكك",
-    sasVerifyTitle = "تأكيد أمان التشفير التام",
-    sasVerifyBody = "اتأكدوا من تبادل كود التحقق المكون من 15 رقم بين الموبايلين عشان نضمن تشفير تام 100%:",
-    my15CodeLabel = "الكود الخاص بيك (15 رقم)",
-    enterPartner15CodeLabel = "اكتب كود الشريك (15 رقم)",
-    verifyPairBtn = "تأكيد ودخول التطبيق",
-    wrong15CodeMsg = "الكود مش مطابق — اتأكد من الـ 15 رقم على موبايل شريكك",
-    sasReject = "إلغاء الربط",
-    noPeersFound = "مفيش أجهزة قريبة ظاهرة على الواي فاي دلوقتي — تقدر تستخدم كود الربط المباشر تحت أو ZeroTier للربط عن بُعد.",
-    copiedToClipboardMsg = "تم نسخ الكود في الحافظة ✓",
-    tapCodeToCopyHint = "اضغط على الكود مرة واحدة للنسخ تلقائياً",
-    pairingCodeTitle = "كود الربط المباشر",
-    pairingCodeInputHint = "الصق كود الربط بتاع شريكك أو IP:Port",
-    connectByCodeBtn = "اتصال بالكود",
-    disconnectPartnerBtn = "قطع الاتصال بيني وبين الشريك",
-    partnerDisconnectedTitle = "شريكك قطع الاتصال",
-    partnerDisconnectedBody = "شريكك فصل الربط من جهازه. تحب تسيب بياناتك بنفس الصيغة ولا تمسح كل البيانات؟",
-    keepDataSameFormatBtn = "الاحتفاظ بالبيانات بنفس الصيغة والعودة للربط",
-    wipeAllDataNowBtn = "مسح بيانات التطبيق بالكامل",
-    savePhotoBtn = "حفظ الصورة",
-    savePhotoConfirmTitle = "حفظ الصورة",
-    savePhotoConfirmBody = "تحب تحفظ الصورة دي بالجودة الأصلية في معرض الموبايل؟",
-    photoSavedMsg = "تم حفظ الصورة في المعرض ✓",
-    photoSaveFailedMsg = "مقدرناش نحفظ الصورة، جرب تاني",
-    saveQrBtn = "حفظ كود QR",
-    qrSavedMsg = "تم حفظ كود QR في المعرض ✓",
-    uploadQrImageBtn = "رفع صورة كود QR",
-    qrNotFoundInImageMsg = "مفيش كود QR واضح في الصورة دي",
-    partnerNotConnectedCallMsg = "الشريك مش متصل دلوقتي — اتأكد إنه فاتح التطبيق على نفس الواي فاي أو ZeroTier",
-    homeGreetingDefault = "حكايتنا الحلوة",
-    togetherForDays = "مع بعض بقالنا",
-    daysLeftPrefix = "فاضل",
-    dayLabel = "يوم",
-    sendHeartPulse = "ابعت نبضة قلب",
-    loveYouLotsBtn = "بحبك موت",
-    loveLettersBtn = "جوابات الحب",
-    freeVoiceCallBtn = "مكالمة مجانية",
-    notificationsBtn = "الإشعارات",
-    customizeHomeBtn = "تزيين الرئيسية",
-    resetHomeBtn = "رجّع الخلفية الأصلية",
-    pickCoverPhoto = "إضافة صور للخلفية",
-    coverGalleryTitle = "صور الشاشة الرئيسية",
-    coverModeAuto25s = "عرض صورة كل 25 ثانية",
-    coverModeSwipe = "التنقل بالسحب يمين أو يسار",
-    tapPhotoToEditHint = "اضغط على أي صورة لتعديلها وحفظها",
-    exitShowcaseBtn = "خروج",
-    exitAppTitle = "الخروج من التطبيق",
-    exitAppBody = "متأكد إنك عايز تقفل تطبيق بيننا؟",
-    exitAppConfirmBtn = "خروج من التطبيق",
-    statusMoodTitle = "المزاج والجو",
-    partnerOfflineNotice = "الشريك أوفلاين حالياً — آخر حالة محفوظة",
-    recentActivityTitle = "آخر الأنشطة والإشعارات",
-    clearAll = "مسح الكل",
-    typeMessageHint = "اكتب رسالة للشريك...",
-    searchChatHint = "دوّر في الرسايل...",
-    searchByDate = "بحث بالتاريخ",
-    clearSearch = "إلغاء البحث",
-    stickersAndEmojis = "ملصقات وإيموجي متحركة",
-    gifSelfieBtn = "سيلفي متحرك GIF",
-    gifFilterWarmRose = "وردي دافي",
-    gifFilterGoldenHour = "ساعة الغروب",
-    gifFilterSoftCream = "كريمي ناعم",
-    gifCapturing = "بيتصور دلوقتي...",
-    sendLoveToChatBtn = "بحبك موت",
-    favoritesTab = "المفضلة",
-    recordVoiceHint = "اضغط لتسجيل رسالة صوتية",
-    walkieTalkieMode = "وضع اللاسلكي السريع (Walkie-Talkie)",
-    sendFileBtn = "إرسال ملف",
-    sendVideoBtn = "إرسال فيديو",
-    stickerSuggestionsLabel = "اقتراح الملصقات التلقائي",
-    stickerSuggestionsDesc = "اقترح ملصقات مناسبة تلقائياً أثناء الكتابة",
-    exportChatBtn = "تصدير الشات (TXT)",
-    importChatBtn = "استيراد الشات",
-    recalledPlaceholder = "تم سحب الرسالة دي",
-    recallForBoth = "سحب عند الطرفين",
-    deleteForMe = "مسح من عندي بس",
-    replyAction = "رد",
-    saveFavorite = "حفظ في المفضلة",
-    removeFavorite = "إزالة من المفضلة",
-    noFavoritesChatMsg = "مفيش رسايل أو وسائط في المفضلة لسه",
-    emptyChatTitle = "الشات مستني أول كلمة",
-    emptyChatBody = "ابعت رسالة، ملصق متحرك، سيلفي GIF أو رسالة صوتية — كله مشفر بينكم بس.",
-    videoCallBtn = "مكالمة فيديو",
-    callRingingLabel = "بيرن...",
-    callRingingIn = "مكالمة صوتية واردة",
-    callRingingVideoIn = "مكالمة فيديو واردة",
-    callActive = "مكالمة صوتية مشفرة شغالة",
-    callVideoActive = "مكالمة فيديو مشفرة شغالة",
-    answerCall = "رد على المكالمة",
-    endCall = "قفل المكالمة",
-    muteMic = "كتم المايك",
-    speakerOn = "السبيكر",
-    toggleVideoLabel = "الكاميرا",
-    switchCameraLabel = "تبديل الكاميرا",
-    loveLettersTitle = "جوابات الحب",
-    writeLoveLetter = "اكتب جواب حب جديد",
-    letterTitleHint = "عنوان الجواب (مثال: عشان بتوحشني)",
-    letterBodyHint = "اكتب كلامك من قلبك...",
-    stationeryLabel = "ستايل الورق",
-    backgroundMusicLabel = "موسيقى هادية في الخلفية",
-    scheduleDeliveryLabel = "ميعاد فتح الجواب",
-    deliverNow = "يتفتح دلوقتي",
-    deliverLater1Hr = "بعد ساعة",
-    deliverTomorrow = "بعد يوم",
-    deliverIn3Days = "بعد 3 أيام",
-    deliverIn7Days = "بعد أسبوع",
-    deliverIn10Days = "بعد 10 أيام",
-    sendLetterBtn = "ابعت الجواب",
-    scheduledLockedPrefix = "جواب متأجل — هيتفتح يوم",
-    emptyLettersBody = "مفيش جوابات حب لسه. فاجئ شريكك بجواب دافئ مع موسيقى هادية!",
-    storyTab = "القصة",
-    albumsTab = "الألبومات",
-    notesTab = "الملاحظات",
-    gridViewLabel = "شبكة",
-    listViewLabel = "قائمة",
-    createAlbumBtn = "إنشاء ألبوم",
-    editAlbumTitle = "تعديل الألبوم",
-    deleteAlbumAction = "حذف الألبوم",
-    albumCoverLabel = "تغيير غلاف الألبوم",
-    addPhotosToAlbumBtn = "إضافة صور للألبوم",
-    removeFromAlbumBtn = "إزالة من الألبوم",
-    smartFavoritesAlbum = "المفضلة",
-    smartVideosAlbum = "الفيديوهات",
-    smartNotesAlbum = "الملاحظات",
-    addPhotoBtn = "إضافة صورة",
-    addVideoBtn = "إضافة فيديو",
-    downloadAllPhotosBtn = "تحميل كل الصور والفيديوهات",
-    albumNameHint = "اسم الألبوم (مثال: خروجاتنا)",
-    photoCaptionHint = "اكتب تعليق على الذكرى...",
-    editMemoryTitle = "تعديل الذكرى",
-    writeNoteBtn = "ملاحظة جديدة",
-    editNoteAction = "تعديل الملاحظة",
-    addToFavoritesAction = "إضافة للمفضلة",
-    removeFromFavoritesAction = "إزالة من المفضلة",
-    writeAloneMode = "أكتب لوحدي (للقراءة فقط)",
-    writeTogetherMode = "نكتب سوا (تعديل مشترك)",
-    changeMemoryDateBtn = "تغيير تاريخ الذكرى",
-    saveDraftBtn = "حفظ مسودة",
-    publishNoteBtn = "حفظ ومشاركة",
-    draftBadge = "مسودة",
-    emptyMemoriesBody = "ألبومكم فاضي لسه — ضيفوا أول صورة أو فيديو عشان تبدأوا القصة.",
-    emptyNotesBody = "سجلوا أفكاركم وقوايمكم ومشاعركم هنا سوا أو لوحدك.",
-    redoBtn = "عكس الرجوع",
-    locationStickerBtn = "المكان",
-    brushSizeLabel = "حجم الفرشاة",
-    fontStyleLabel = "نوع الخط",
-    textOutlineLabel = "إطار للنص",
-    locationPickerTitle = "إضافة المكان",
-    customLocationHint = "اكتب اسم المكان أو المدينة...",
-    eventsTab = "المواعيد",
-    specialDaysTab = "الأيام المميزة",
-    addCalendarItem = "إضافة موعد أو يوم مميز",
-    eventTitleHint = "العنوان (مثال: ذكرى خطوبتنا / خروجة القهوة)",
-    eventNotesHint = "تفاصيل إضافية...",
-    eventTimeLabel = "وقت الموعد",
-    todayCountdownLabel = "النهاردة! 🎉",
-    countFromDayOneLabel = "احسب يوم البداية كأول يوم (D+1)",
-    repeatAnnuallyLabel = "يتكرر كل سنة (عد تنازلي)",
-    pinToHomeLabel = "تثبيت في الشاشة الرئيسية",
-    alertLabel = "التنبيه",
-    alertNone = "بدون",
-    alertAtTime = "في الموعد",
-    alert1Hour = "قبل ساعة",
-    alert1Day = "قبل يوم",
-    exportToPhoneCal = "إضافة لتقويم الموبايل",
-    milestone100Days = "كل 100 يوم مع بعض",
-    profileTitle = "حسابي والإعدادات",
-    editProfileBtn = "تعديل بياناتي",
-    statusMessageLabel = "رسالة الحالة",
-    statusMessageHint = "اكتب حالة قصيرة تظهر لشريكك...",
-    genderLabel = "النوع",
-    genderMale = "ذكر",
-    genderFemale = "أنثى",
-    socialLinksTitle = "روابط السوشيال ميديا",
-    addSocialLinkBtn = "إضافة رابط سوشيال",
-    platformHint = "اختر المنصة",
-    handleUrlHint = "اليوزر أو الرابط الكامل",
-    themeModeTitle = "مظهر التطبيق",
-    themeAuto = "تلقائي",
-    themeLight = "نهاري هادئ",
-    themeDark = "ليلي مريح",
-    languageTitle = "اللغة",
-    langAuto = "تلقائي",
-    langArEg = "العامية المصرية",
-    langEn = "English",
-    securityPrivacyTitle = "الأمان والخصوصية",
-    enablePinLock = "قفل التطبيق برمز PIN",
-    enableBiometric = "فتح بالبصمة",
-    setPinPrompt = "حدد رمز PIN جديد (4 إلى 6 أرقام)",
-    deviceInfoBtn = "معلومات الجهاز المقترن والتشفير",
-    backupRestoreTitle = "النسخ الاحتياطي ونقل البيانات (أوفلاين)",
-    exportBackupBtn = "حفظ نسخة مشفرة (.baynana)",
-    restoreBackupBtn = "استعادة نسخة محفوظة",
-    backupPasswordHint = "كلمة المرور لحفظ النسخة",
-    confirmPasswordHint = "تأكيد كلمة المرور",
-    passwordsMismatchErr = "كلمتا المرور مش متطابقتين",
-    unpairKeepDataBtn = "قطع الاتصال بيني وبين الشريك",
-    disconnectDialogBody = "اختار طريقة قطع الاتصال بين جهازك وجهاز الشريك:",
-    disconnectKeepDataGoPairingBtn = "القطع مع الاحتفاظ بالبيانات والعودة لشاشة الربط",
-    disconnectDeleteAllDataBtn = "القطع مع مسح بيانات التطبيق بالكامل",
-    webAccessTitle = "فتح التطبيق من المتصفح (الكمبيوتر / الويب)",
-    webAccessDesc = "فعّل الميزة دي عشان تفتح بيننا من متصفح الكمبيوتر أو أي جهاز على نفس الشبكة أو ZeroTier بعد تأكيدك وكود من 5 أرقام.",
-    webAccessToggleLabel = "تشغيل فتح التطبيق من المتصفح",
-    webAccessWifiUrlLabel = "رابط الواي فاي المحلي:",
-    webAccessZeroTierUrlLabel = "رابط ZeroTier عن بُعد:",
-    webAccessOpenBrowserBtn = "فتح في المتصفح",
-    webAccessActiveSessionsPrefix = "جلسات متصفح شغالة:",
-    webAccessRevokeBtn = "قفل كل جلسات المتصفح",
-    webAccessApprovalTitle = "طلب فتح التطبيق من المتصفح",
-    webAccessApprovalBodyPrefix = "فيه متصفح عايز يفتح حسابك من:",
-    webAccessApproveBtn = "موافقة وإظهار الكود",
-    webAccessRejectBtn = "رفض",
-    webAccessCodeTitle = "كود دخول المتصفح (5 أرقام)",
-    webAccessCodeBody = "اكتب الكود ده في المتصفح خلال 3 دقايق عشان تفتح التطبيق (بيشتغل مرة واحدة بس):",
-    wrongPinLockedPrefix = "جربت كتير — استنى شوية:",
-    saveBtn = "حفظ",
-    cancelBtn = "إلغاء",
-    closeBtn = "إغلاق",
-    deleteBtn = "حذف"
-)
+object EgyptianArabicStrings : AppStrings {
+    override val appName = "بيننا"
+    override val tagline = "مساحتكم الخاصة المشفرة بدون نت"
+    override val navHome = "الرئيسية"
+    override val navChat = "الشات"
+    override val navMemories = "الذكريات"
+    override val navCalendar = "التقويم"
+    override val navProfile = "حسابي"
+    override val welcomeTitle = "أهلاً بيكم في بيننا"
+    override val welcomeSubtitle = "مكان دافئ ومشفر ليكم إنتو الاتنين بس — شات ومكالمات وذكريات على الواي فاي المحلي أو ZeroTier من غير أي اشتراكات."
+    override val nextBtn = "التالي"
+    override val yourNameLabel = "اسمك إيه؟"
+    override val myNicknameLabel = "اسم الدلع (اختياري)"
+    override val startSpaceBtn = "ابدأ مساحتكم سوا"
+    override val startChoiceTitle = "جاهزين تبدأوا مساحتكم؟"
+    override val startChoiceSubtitle = "اختار تجهيز ملفك الشخصي من جديد أو استيراد نسختك المحفوظة بامتداد (.baynana)"
+    override val setupProfileOptionBtn = "إعداد ملفك الشخصي"
+    override val importAppDataBtn = "استيراد بيانات التطبيق (.baynana)"
+    override val importInvalidExtMsg = "من فضلك اختار ملف نسخة احتياطية بامتداد .baynana"
+    override val setupProfileTitle = "إعداد ملفك الشخصي"
+    override val profileSetupRequiredHint = "لازم تدخل الاسم وتاريخ الميلاد وترفع صورتك قبل المتابعة"
+    override val ageLabel = "عمرك"
+    override val birthdayLabel = "تاريخ ميلادك"
+    override val governorateLabel = "المحافظة"
+    override val cityLabel = "المدينة"
+    override val uploadPhotoOriginalBtn = "رفع صورتك بالجودة الأصلية"
+    override val doneBtn = "تم"
+    override val unlockTitle = "بيننا مقفول للخصوصية"
+    override val enterPinHint = "اكتب رمز الـ PIN (4-6 أرقام)"
+    override val unlockBtn = "فتح التطبيق"
+    override val useBiometricBtn = "فتح بالبصمة"
+    override val wrongPinMsg = "الرمز غلط، جرب تاني"
+    override val connectPartner = "ربط الشريك"
+    override val pairedSuccessTitle = "تم الربط"
+    override val pairedSuccessSubtitle = "مساحتكم الخاصة المشفرة جاهزة ليكم إنتو الاتنين 💞"
+    override val connectedViaWifi = "متصلين سوا دلوقتي (تشفير تام)"
+    override val offlineQueueMode = "غير متصلين دلوقتي — رسايلك بتتحفظ وتتبعت أول ما تتجمعوا"
+    override val e2eeVerifiedBadge = "تشفير تام Paranoia C4 2048-bit"
+    override val wifiLanTab = "واي فاي"
+    override val zeroTierTab = "ZeroTier"
+    override val qrTab = "كود QR"
+    override val scanPeersBtn = "دوّر على الأجهزة القريبة"
+    override val manualConnectTitle = "الربط عن بُعد عبر شبكة ZeroTier One"
+    override val zeroTierMyAddressLabel = "عنوانك على ZeroTier One (ابعته لشريكك):"
+    override val zeroTierHintDesc = "اتصلوا بنفس شبكة ZeroTier One على الموبايلين، وبعدها اكتب عنوان IP بتاع شريكك على ZeroTier والبورت واضغط اتصال."
+    override val ipAddressHint = "عنوان IP بتاع شريكك"
+    override val portHint = "البورت"
+    override val connectBtn = "اتصال"
+    override val disconnectSessionBtn = "فصل الاتصال الحالي"
+    override val myQrTitle = "كود الاقتران الخاص بيك"
+    override val scanPartnerQrBtn = "امسح كود QR بتاع شريكك"
+    override val sasVerifyTitle = "تأكيد أمان التشفير التام"
+    override val sasVerifyBody = "اتأكدوا من تبادل كود التحقق المكون من 15 رقم بين الموبايلين عشان نضمن تشفير تام 100%:"
+    override val my15CodeLabel = "الكود الخاص بيك (15 رقم)"
+    override val enterPartner15CodeLabel = "اكتب كود الشريك (15 رقم)"
+    override val verifyPairBtn = "تأكيد ودخول التطبيق"
+    override val wrong15CodeMsg = "الكود مش مطابق — اتأكد من الـ 15 رقم على موبايل شريكك"
+    override val sasReject = "إلغاء الربط"
+    override val noPeersFound = "مفيش أجهزة قريبة ظاهرة على الواي فاي دلوقتي — تقدر تستخدم كود الربط المباشر تحت أو ZeroTier للربط عن بُعد."
+    override val copiedToClipboardMsg = "تم نسخ الكود في الحافظة ✓"
+    override val tapCodeToCopyHint = "اضغط على الكود مرة واحدة للنسخ تلقائياً"
+    override val pairingCodeTitle = "كود الربط المباشر"
+    override val pairingCodeInputHint = "الصق كود الربط بتاع شريكك أو IP:Port"
+    override val connectByCodeBtn = "اتصال بالكود"
+    override val disconnectPartnerBtn = "قطع الاتصال بيني وبين الشريك"
+    override val partnerDisconnectedTitle = "شريكك قطع الاتصال"
+    override val partnerDisconnectedBody = "شريكك فصل الربط من جهازه. تحب تسيب بياناتك بنفس الصيغة ولا تمسح كل البيانات؟"
+    override val keepDataSameFormatBtn = "الاحتفاظ بالبيانات بنفس الصيغة والعودة للربط"
+    override val wipeAllDataNowBtn = "مسح بيانات التطبيق بالكامل"
+    override val savePhotoBtn = "حفظ الصورة"
+    override val savePhotoConfirmTitle = "حفظ الصورة"
+    override val savePhotoConfirmBody = "تحب تحفظ الصورة دي بالجودة الأصلية في معرض الموبايل؟"
+    override val photoSavedMsg = "تم حفظ الصورة في المعرض ✓"
+    override val photoSaveFailedMsg = "مقدرناش نحفظ الصورة، جرب تاني"
+    override val saveQrBtn = "حفظ كود QR"
+    override val qrSavedMsg = "تم حفظ كود QR في المعرض ✓"
+    override val uploadQrImageBtn = "رفع صورة كود QR"
+    override val qrNotFoundInImageMsg = "مفيش كود QR واضح في الصورة دي"
+    override val partnerNotConnectedCallMsg = "الشريك مش متصل دلوقتي — اتأكد إنه فاتح التطبيق على نفس الواي فاي أو ZeroTier"
+    override val homeGreetingDefault = "حكايتنا الحلوة"
+    override val togetherForDays = "مع بعض بقالنا"
+    override val daysLeftPrefix = "فاضل"
+    override val dayLabel = "يوم"
+    override val sendHeartPulse = "ابعت نبضة قلب"
+    override val loveYouLotsBtn = "بحبك موت"
+    override val loveLettersBtn = "جوابات الحب"
+    override val freeVoiceCallBtn = "مكالمة مجانية"
+    override val notificationsBtn = "الإشعارات"
+    override val customizeHomeBtn = "تزيين الرئيسية"
+    override val resetHomeBtn = "رجّع الخلفية الأصلية"
+    override val pickCoverPhoto = "إضافة صور للخلفية"
+    override val coverGalleryTitle = "صور الشاشة الرئيسية"
+    override val coverModeAuto25s = "عرض صورة كل 25 ثانية"
+    override val coverModeSwipe = "التنقل بالسحب يمين أو يسار"
+    override val tapPhotoToEditHint = "اضغط على أي صورة لتعديلها وحفظها"
+    override val exitShowcaseBtn = "خروج"
+    override val exitAppTitle = "الخروج من التطبيق"
+    override val exitAppBody = "متأكد إنك عايز تقفل تطبيق بيننا؟"
+    override val exitAppConfirmBtn = "خروج من التطبيق"
+    override val statusMoodTitle = "المزاج والجو"
+    override val partnerOfflineNotice = "الشريك أوفلاين حالياً — آخر حالة محفوظة"
+    override val recentActivityTitle = "آخر الأنشطة والإشعارات"
+    override val clearAll = "مسح الكل"
+    override val typeMessageHint = "اكتب رسالة للشريك..."
+    override val searchChatHint = "دوّر في الرسايل..."
+    override val searchByDate = "بحث بالتاريخ"
+    override val clearSearch = "إلغاء البحث"
+    override val stickersAndEmojis = "ملصقات وإيموجي متحركة"
+    override val gifSelfieBtn = "سيلفي متحرك GIF"
+    override val gifFilterWarmRose = "وردي دافي"
+    override val gifFilterGoldenHour = "ساعة الغروب"
+    override val gifFilterSoftCream = "كريمي ناعم"
+    override val gifCapturing = "بيتصور دلوقتي..."
+    override val sendLoveToChatBtn = "بحبك موت"
+    override val favoritesTab = "المفضلة"
+    override val recordVoiceHint = "اضغط لتسجيل رسالة صوتية"
+    override val walkieTalkieMode = "وضع اللاسلكي السريع (Walkie-Talkie)"
+    override val sendFileBtn = "إرسال ملف"
+    override val sendVideoBtn = "إرسال فيديو"
+    override val stickerSuggestionsLabel = "اقتراح الملصقات التلقائي"
+    override val stickerSuggestionsDesc = "اقترح ملصقات مناسبة تلقائياً أثناء الكتابة"
+    override val exportChatBtn = "تصدير الشات (TXT)"
+    override val importChatBtn = "استيراد الشات"
+    override val recalledPlaceholder = "تم سحب الرسالة دي"
+    override val recallForBoth = "سحب عند الطرفين"
+    override val deleteForMe = "مسح من عندي بس"
+    override val replyAction = "رد"
+    override val saveFavorite = "حفظ في المفضلة"
+    override val removeFavorite = "إزالة من المفضلة"
+    override val noFavoritesChatMsg = "مفيش رسايل أو وسائط في المفضلة لسه"
+    override val emptyChatTitle = "الشات مستني أول كلمة"
+    override val emptyChatBody = "ابعت رسالة، ملصق متحرك، سيلفي GIF أو رسالة صوتية — كله مشفر بينكم بس."
+    override val videoCallBtn = "مكالمة فيديو"
+    override val callRingingLabel = "بيرن..."
+    override val callRingingIn = "مكالمة صوتية واردة"
+    override val callRingingVideoIn = "مكالمة فيديو واردة"
+    override val callActive = "مكالمة صوتية مشفرة شغالة"
+    override val callVideoActive = "مكالمة فيديو مشفرة شغالة"
+    override val answerCall = "رد على المكالمة"
+    override val endCall = "قفل المكالمة"
+    override val muteMic = "كتم المايك"
+    override val speakerOn = "السبيكر"
+    override val toggleVideoLabel = "الكاميرا"
+    override val switchCameraLabel = "تبديل الكاميرا"
+    override val loveLettersTitle = "جوابات الحب"
+    override val writeLoveLetter = "اكتب جواب حب جديد"
+    override val letterTitleHint = "عنوان الجواب (مثال: عشان بتوحشني)"
+    override val letterBodyHint = "اكتب كلامك من قلبك..."
+    override val stationeryLabel = "ستايل الورق"
+    override val backgroundMusicLabel = "موسيقى هادية في الخلفية"
+    override val scheduleDeliveryLabel = "ميعاد فتح الجواب"
+    override val deliverNow = "يتفتح دلوقتي"
+    override val deliverLater1Hr = "بعد ساعة"
+    override val deliverTomorrow = "بعد يوم"
+    override val deliverIn3Days = "بعد 3 أيام"
+    override val deliverIn7Days = "بعد أسبوع"
+    override val deliverIn10Days = "بعد 10 أيام"
+    override val sendLetterBtn = "ابعت الجواب"
+    override val scheduledLockedPrefix = "جواب متأجل — هيتفتح يوم"
+    override val emptyLettersBody = "مفيش جوابات حب لسه. فاجئ شريكك بجواب دافئ مع موسيقى هادية!"
+    override val storyTab = "القصة"
+    override val albumsTab = "الألبومات"
+    override val notesTab = "الملاحظات"
+    override val gridViewLabel = "شبكة"
+    override val listViewLabel = "قائمة"
+    override val createAlbumBtn = "إنشاء ألبوم"
+    override val editAlbumTitle = "تعديل الألبوم"
+    override val deleteAlbumAction = "حذف الألبوم"
+    override val albumCoverLabel = "تغيير غلاف الألبوم"
+    override val addPhotosToAlbumBtn = "إضافة صور للألبوم"
+    override val removeFromAlbumBtn = "إزالة من الألبوم"
+    override val smartFavoritesAlbum = "المفضلة"
+    override val smartVideosAlbum = "الفيديوهات"
+    override val smartNotesAlbum = "الملاحظات"
+    override val addPhotoBtn = "إضافة صورة"
+    override val addVideoBtn = "إضافة فيديو"
+    override val downloadAllPhotosBtn = "تحميل كل الصور والفيديوهات"
+    override val albumNameHint = "اسم الألبوم (مثال: خروجاتنا)"
+    override val photoCaptionHint = "اكتب تعليق على الذكرى..."
+    override val editMemoryTitle = "تعديل الذكرى"
+    override val writeNoteBtn = "ملاحظة جديدة"
+    override val editNoteAction = "تعديل الملاحظة"
+    override val addToFavoritesAction = "إضافة للمفضلة"
+    override val removeFromFavoritesAction = "إزالة من المفضلة"
+    override val writeAloneMode = "أكتب لوحدي (للقراءة فقط)"
+    override val writeTogetherMode = "نكتب سوا (تعديل مشترك)"
+    override val changeMemoryDateBtn = "تغيير تاريخ الذكرى"
+    override val saveDraftBtn = "حفظ مسودة"
+    override val publishNoteBtn = "حفظ ومشاركة"
+    override val draftBadge = "مسودة"
+    override val emptyMemoriesBody = "ألبومكم فاضي لسه — ضيفوا أول صورة أو فيديو عشان تبدأوا القصة."
+    override val emptyNotesBody = "سجلوا أفكاركم وقوايمكم ومشاعركم هنا سوا أو لوحدك."
+    override val redoBtn = "عكس الرجوع"
+    override val locationStickerBtn = "المكان"
+    override val brushSizeLabel = "حجم الفرشاة"
+    override val fontStyleLabel = "نوع الخط"
+    override val textOutlineLabel = "إطار للنص"
+    override val locationPickerTitle = "إضافة المكان"
+    override val customLocationHint = "اكتب اسم المكان أو المدينة..."
+    override val eventsTab = "المواعيد"
+    override val specialDaysTab = "الأيام المميزة"
+    override val addCalendarItem = "إضافة موعد أو يوم مميز"
+    override val eventTitleHint = "العنوان (مثال: ذكرى خطوبتنا / خروجة القهوة)"
+    override val eventNotesHint = "تفاصيل إضافية..."
+    override val eventTimeLabel = "وقت الموعد"
+    override val todayCountdownLabel = "النهاردة! 🎉"
+    override val countFromDayOneLabel = "احسب يوم البداية كأول يوم (D+1)"
+    override val repeatAnnuallyLabel = "يتكرر كل سنة (عد تنازلي)"
+    override val pinToHomeLabel = "تثبيت في الشاشة الرئيسية"
+    override val alertLabel = "التنبيه"
+    override val alertNone = "بدون"
+    override val alertAtTime = "في الموعد"
+    override val alert1Hour = "قبل ساعة"
+    override val alert1Day = "قبل يوم"
+    override val exportToPhoneCal = "إضافة لتقويم الموبايل"
+    override val milestone100Days = "كل 100 يوم مع بعض"
+    override val profileTitle = "حسابي والإعدادات"
+    override val editProfileBtn = "تعديل بياناتي"
+    override val statusMessageLabel = "رسالة الحالة"
+    override val statusMessageHint = "اكتب حالة قصيرة تظهر لشريكك..."
+    override val genderLabel = "النوع"
+    override val genderMale = "ذكر"
+    override val genderFemale = "أنثى"
+    override val socialLinksTitle = "روابط السوشيال ميديا"
+    override val addSocialLinkBtn = "إضافة رابط سوشيال"
+    override val platformHint = "اختر المنصة"
+    override val handleUrlHint = "اليوزر أو الرابط الكامل"
+    override val themeModeTitle = "مظهر التطبيق"
+    override val themeAuto = "تلقائي"
+    override val themeLight = "نهاري هادئ"
+    override val themeDark = "ليلي مريح"
+    override val languageTitle = "اللغة"
+    override val langAuto = "تلقائي"
+    override val langArEg = "العامية المصرية"
+    override val langEn = "English"
+    override val securityPrivacyTitle = "الأمان والخصوصية"
+    override val enablePinLock = "قفل التطبيق برمز PIN"
+    override val enableBiometric = "فتح بالبصمة"
+    override val setPinPrompt = "حدد رمز PIN جديد (4 إلى 6 أرقام)"
+    override val deviceInfoBtn = "معلومات الجهاز المقترن والتشفير"
+    override val backupRestoreTitle = "النسخ الاحتياطي ونقل البيانات (أوفلاين)"
+    override val exportBackupBtn = "حفظ نسخة مشفرة (.baynana)"
+    override val restoreBackupBtn = "استعادة نسخة محفوظة"
+    override val backupPasswordHint = "كلمة المرور لحفظ النسخة"
+    override val confirmPasswordHint = "تأكيد كلمة المرور"
+    override val passwordsMismatchErr = "كلمتا المرور مش متطابقتين"
+    override val unpairKeepDataBtn = "قطع الاتصال بيني وبين الشريك"
+    override val disconnectDialogBody = "اختار طريقة قطع الاتصال بين جهازك وجهاز الشريك:"
+    override val disconnectKeepDataGoPairingBtn = "القطع مع الاحتفاظ بالبيانات والعودة لشاشة الربط"
+    override val disconnectDeleteAllDataBtn = "القطع مع مسح بيانات التطبيق بالكامل"
+    override val webAccessTitle = "فتح التطبيق من المتصفح (الكمبيوتر / الويب)"
+    override val webAccessDesc = "فعّل الميزة دي عشان تفتح بيننا من متصفح الكمبيوتر أو أي جهاز على نفس الشبكة أو ZeroTier بعد تأكيدك وكود من 5 أرقام."
+    override val webAccessToggleLabel = "تشغيل فتح التطبيق من المتصفح"
+    override val webAccessWifiUrlLabel = "رابط الواي فاي المحلي:"
+    override val webAccessZeroTierUrlLabel = "رابط ZeroTier عن بُعد:"
+    override val webAccessOpenBrowserBtn = "فتح في المتصفح"
+    override val webAccessActiveSessionsPrefix = "جلسات متصفح شغالة:"
+    override val webAccessRevokeBtn = "قفل كل جلسات المتصفح"
+    override val webAccessApprovalTitle = "طلب فتح التطبيق من المتصفح"
+    override val webAccessApprovalBodyPrefix = "فيه متصفح عايز يفتح حسابك من:"
+    override val webAccessApproveBtn = "موافقة وإظهار الكود"
+    override val webAccessRejectBtn = "رفض"
+    override val webAccessCodeTitle = "كود دخول المتصفح (5 أرقام)"
+    override val webAccessCodeBody = "اكتب الكود ده في المتصفح خلال 3 دقايق عشان تفتح التطبيق (بيشتغل مرة واحدة بس):"
+    override val wrongPinLockedPrefix = "جربت كتير — استنى شوية:"
+    override val saveBtn = "حفظ"
+    override val cancelBtn = "إلغاء"
+    override val closeBtn = "إغلاق"
+    override val deleteBtn = "حذف"
+}
 
-val EnglishStrings = AppStrings(
-    appName = "Baynana",
-    tagline = "Your private encrypted space, zero internet",
-    navHome = "Home",
-    navChat = "Chat",
-    navMemories = "Memories",
-    navCalendar = "Calendar",
-    navProfile = "My Account",
-    welcomeTitle = "Welcome to Baynana",
-    welcomeSubtitle = "A calm, end-to-end encrypted space just for two — chat, calls, letters, and memories over local Wi-Fi or ZeroTier with no subscriptions.",
-    nextBtn = "Next",
-    yourNameLabel = "Your name",
-    myNicknameLabel = "Nickname (optional)",
-    startSpaceBtn = "Create Your Space",
-    startChoiceTitle = "Ready to Start Your Space?",
-    startChoiceSubtitle = "Set up a new profile or import your saved app data backup (.baynana)",
-    setupProfileOptionBtn = "Set Up Your Profile",
-    importAppDataBtn = "Import App Data (.baynana)",
-    importInvalidExtMsg = "Please select a backup file with the .baynana extension",
-    setupProfileTitle = "Set Up Your Profile",
-    profileSetupRequiredHint = "Please enter your name, birthday, and photo before continuing",
-    ageLabel = "Your age",
-    birthdayLabel = "Birthday",
-    governorateLabel = "Governorate",
-    cityLabel = "City",
-    uploadPhotoOriginalBtn = "Upload Profile Photo (Original Quality)",
-    doneBtn = "Done",
-    unlockTitle = "Baynana is Locked",
-    enterPinHint = "Enter your 4–6 digit PIN",
-    unlockBtn = "Unlock",
-    useBiometricBtn = "Unlock with Biometrics",
-    wrongPinMsg = "Incorrect PIN, please try again",
-    connectPartner = "Pair Partner",
-    pairedSuccessTitle = "Connected!",
-    pairedSuccessSubtitle = "Your private encrypted space is now paired together 💞",
-    connectedViaWifi = "Connected over Encrypted Channel",
-    offlineQueueMode = "Currently offline — changes queue securely & sync when connected",
-    e2eeVerifiedBadge = "Paranoia C4 2048-bit E2EE",
-    wifiLanTab = "Wi-Fi",
-    zeroTierTab = "ZeroTier",
-    qrTab = "QR Code",
-    scanPeersBtn = "Scan Nearby Devices",
-    manualConnectTitle = "Remote Connect via ZeroTier One",
-    zeroTierMyAddressLabel = "Your ZeroTier One Address:",
-    zeroTierHintDesc = "Connect both phones to the same ZeroTier One network, then enter your partner's ZeroTier IP and port to connect over the internet.",
-    ipAddressHint = "Partner ZeroTier IP (e.g. 10.147.20.5)",
-    portHint = "Port",
-    connectBtn = "Connect",
-    disconnectSessionBtn = "Disconnect Session",
-    myQrTitle = "Your Pairing QR Code",
-    scanPartnerQrBtn = "Scan Partner's QR Code",
-    sasVerifyTitle = "15-Digit E2EE Verification",
-    sasVerifyBody = "Share your 15-digit code and enter your partner's 15-digit code below to verify encryption:",
-    my15CodeLabel = "Your 15-Digit Code",
-    enterPartner15CodeLabel = "Enter Partner's 15-Digit Code",
-    verifyPairBtn = "Verify & Open Home",
-    wrong15CodeMsg = "Partner code does not match — please double check",
-    sasReject = "Reject",
-    noPeersFound = "No nearby LAN devices found yet. Use Direct Pairing Code below or connect remotely via ZeroTier.",
-    copiedToClipboardMsg = "Code copied to clipboard ✓",
-    tapCodeToCopyHint = "Tap code once to copy automatically",
-    pairingCodeTitle = "Direct Pairing Code",
-    pairingCodeInputHint = "Paste partner's pairing code or IP:Port",
-    connectByCodeBtn = "Connect by Code",
-    disconnectPartnerBtn = "Disconnect from Partner",
-    partnerDisconnectedTitle = "Partner Disconnected",
-    partnerDisconnectedBody = "Your partner ended the link. Keep your local data in the same format or wipe everything?",
-    keepDataSameFormatBtn = "Keep Data & Return to Pairing",
-    wipeAllDataNowBtn = "Delete All App Data",
-    savePhotoBtn = "Save Photo",
-    savePhotoConfirmTitle = "Save Photo",
-    savePhotoConfirmBody = "Do you want to save this photo in original quality to your gallery?",
-    photoSavedMsg = "Photo saved to Gallery ✓",
-    photoSaveFailedMsg = "Could not save photo",
-    saveQrBtn = "Save QR Code",
-    qrSavedMsg = "QR Code saved to Gallery ✓",
-    uploadQrImageBtn = "Upload QR Image",
-    qrNotFoundInImageMsg = "No readable QR code found in this image",
-    partnerNotConnectedCallMsg = "Partner is not connected right now — open Baynana on both phones over Wi-Fi or ZeroTier",
-    homeGreetingDefault = "Our Cozy Space",
-    togetherForDays = "Together for",
-    daysLeftPrefix = "In",
-    dayLabel = "days",
-    sendHeartPulse = "Send Heart Pulse",
-    loveYouLotsBtn = "Love you lots!",
-    loveLettersBtn = "Love Letters",
-    freeVoiceCallBtn = "Free Voice Call",
-    notificationsBtn = "Notifications",
-    customizeHomeBtn = "Decorate Home",
-    resetHomeBtn = "Reset Cover",
-    pickCoverPhoto = "Add Cover Photos",
-    coverGalleryTitle = "Home Cover Photos",
-    coverModeAuto25s = "Auto-change every 25s",
-    coverModeSwipe = "Swipe Left & Right",
-    tapPhotoToEditHint = "Tap any photo to edit & save",
-    exitShowcaseBtn = "Exit",
-    exitAppTitle = "Exit App",
-    exitAppBody = "Are you sure you want to exit Baynana?",
-    exitAppConfirmBtn = "Exit",
-    statusMoodTitle = "Mood & Weather",
-    partnerOfflineNotice = "Partner offline — showing last synced status",
-    recentActivityTitle = "Activity & Notifications",
-    clearAll = "Clear All",
-    typeMessageHint = "Write a message to your partner...",
-    searchChatHint = "Search messages...",
-    searchByDate = "Search by Date",
-    clearSearch = "Clear",
-    stickersAndEmojis = "Animated Stickers & Emojis",
-    gifSelfieBtn = "GIF Selfie",
-    gifFilterWarmRose = "Warm Rose",
-    gifFilterGoldenHour = "Golden Hour",
-    gifFilterSoftCream = "Soft Cream",
-    gifCapturing = "Capturing...",
-    sendLoveToChatBtn = "Love you lots!",
-    favoritesTab = "Favorites",
-    recordVoiceHint = "Tap to record voice note",
-    walkieTalkieMode = "Walkie-Talkie Quick Mode",
-    sendFileBtn = "Send File",
-    sendVideoBtn = "Send Video",
-    stickerSuggestionsLabel = "Auto Sticker Suggestions",
-    stickerSuggestionsDesc = "Suggest matching stickers automatically while typing",
-    exportChatBtn = "Export Chat (.txt)",
-    importChatBtn = "Import Chat",
-    recalledPlaceholder = "This message was recalled",
-    recallForBoth = "Recall for Both",
-    deleteForMe = "Delete for Me",
-    replyAction = "Reply",
-    saveFavorite = "Add to Favorites",
-    removeFavorite = "Remove from Favorites",
-    noFavoritesChatMsg = "No favorite messages yet",
-    emptyChatTitle = "Your private chat awaits",
-    emptyChatBody = "Send an encrypted message, animated sticker, GIF selfie, or voice note.",
-    videoCallBtn = "Video Call",
-    callRingingLabel = "Ringing...",
-    callRingingIn = "Incoming encrypted voice call",
-    callRingingVideoIn = "Incoming encrypted video call",
-    callActive = "Encrypted voice call active",
-    callVideoActive = "Encrypted video call active",
-    answerCall = "Answer",
-    endCall = "End Call",
-    muteMic = "Mute",
-    speakerOn = "Speaker",
-    toggleVideoLabel = "Camera",
-    switchCameraLabel = "Switch Camera",
-    loveLettersTitle = "Love Letters",
-    writeLoveLetter = "Write a Love Letter",
-    letterTitleHint = "Letter title",
-    letterBodyHint = "Pour your heart out...",
-    stationeryLabel = "Stationery Theme",
-    backgroundMusicLabel = "Ambient Background Music",
-    scheduleDeliveryLabel = "Delivery Schedule",
-    deliverNow = "Open Immediately",
-    deliverLater1Hr = "In 1 Hour",
-    deliverTomorrow = "Tomorrow Morning",
-    deliverIn3Days = "In 3 Days",
-    deliverIn7Days = "In 7 Days",
-    deliverIn10Days = "In 10 Days",
-    sendLetterBtn = "Send Love Letter",
-    scheduledLockedPrefix = "Scheduled letter — unlocks on",
-    emptyLettersBody = "No love letters yet. Surprise your partner with a letter and gentle music!",
-    storyTab = "Story",
-    albumsTab = "Albums",
-    notesTab = "Notes",
-    gridViewLabel = "Grid",
-    listViewLabel = "List",
-    createAlbumBtn = "Create Album",
-    editAlbumTitle = "Edit Album",
-    deleteAlbumAction = "Delete Album",
-    albumCoverLabel = "Change Cover Photo",
-    addPhotosToAlbumBtn = "Add Photos to Album",
-    removeFromAlbumBtn = "Remove from Album",
-    smartFavoritesAlbum = "Favorites",
-    smartVideosAlbum = "Videos",
-    smartNotesAlbum = "Notes",
-    addPhotoBtn = "Add Photo",
-    addVideoBtn = "Add Video",
-    downloadAllPhotosBtn = "Download All Media",
-    albumNameHint = "Album folder (e.g. Dates)",
-    photoCaptionHint = "Write a caption...",
-    editMemoryTitle = "Edit Memory",
-    writeNoteBtn = "New Note",
-    editNoteAction = "Edit Note",
-    addToFavoritesAction = "Add to Favorites",
-    removeFromFavoritesAction = "Remove from Favorites",
-    writeAloneMode = "Write Alone (Partner reads only)",
-    writeTogetherMode = "Write Together (Shared edits)",
-    changeMemoryDateBtn = "Change Memory Date",
-    saveDraftBtn = "Save Draft",
-    publishNoteBtn = "Save & Share",
-    draftBadge = "Draft",
-    emptyMemoriesBody = "Your story timeline is ready for its first photo or video.",
-    emptyNotesBody = "Save shared lists, wishes, or personal thoughts here.",
-    redoBtn = "Redo",
-    locationStickerBtn = "Location",
-    brushSizeLabel = "Brush Size",
-    fontStyleLabel = "Font Style",
-    textOutlineLabel = "Text Outline",
-    locationPickerTitle = "Add Location",
-    customLocationHint = "Type place or city...",
-    eventsTab = "Events",
-    specialDaysTab = "Special Days",
-    addCalendarItem = "Add Event or Special Day",
-    eventTitleHint = "Title (e.g. Anniversary, Coffee Date)",
-    eventNotesHint = "Notes...",
-    eventTimeLabel = "Event Time",
-    todayCountdownLabel = "Today! 🎉",
-    countFromDayOneLabel = "Count start date as Day 1",
-    repeatAnnuallyLabel = "Repeat every year (Countdown)",
-    pinToHomeLabel = "Display on Home Screen",
-    alertLabel = "Reminder",
-    alertNone = "None",
-    alertAtTime = "At time",
-    alert1Hour = "1 hour before",
-    alert1Day = "1 day before",
-    exportToPhoneCal = "Export to Phone Calendar",
-    milestone100Days = "100-Day Milestones",
-    profileTitle = "My Account & Settings",
-    editProfileBtn = "Edit Profile",
-    statusMessageLabel = "Status Message",
-    statusMessageHint = "Write a short status for your partner...",
-    genderLabel = "Gender",
-    genderMale = "Male",
-    genderFemale = "Female",
-    socialLinksTitle = "Social Media Links",
-    addSocialLinkBtn = "Add Social Link",
-    platformHint = "Select Platform",
-    handleUrlHint = "Username or URL",
-    themeModeTitle = "Appearance",
-    themeAuto = "Auto",
-    themeLight = "Calm Light",
-    themeDark = "Cozy Dark",
-    languageTitle = "Language",
-    langAuto = "Auto",
-    langArEg = "العامية المصرية",
-    langEn = "English",
-    securityPrivacyTitle = "Security & Privacy",
-    enablePinLock = "App Lock PIN",
-    enableBiometric = "Biometric Unlock",
-    setPinPrompt = "Set a 4–6 digit PIN",
-    deviceInfoBtn = "Paired Device & Key Info",
-    backupRestoreTitle = "Offline Backup & Restore",
-    exportBackupBtn = "Export Encrypted Backup (.baynana)",
-    restoreBackupBtn = "Restore Backup Archive",
-    backupPasswordHint = "Backup password",
-    confirmPasswordHint = "Confirm backup password",
-    passwordsMismatchErr = "Passwords do not match",
-    unpairKeepDataBtn = "Disconnect from Partner",
-    disconnectDialogBody = "Choose how to disconnect your device from your partner:",
-    disconnectKeepDataGoPairingBtn = "Disconnect, Keep Data & Return to Pairing",
-    disconnectDeleteAllDataBtn = "Disconnect & Delete All App Data",
-    webAccessTitle = "Browser Access (Desktop / Web)",
-    webAccessDesc = "Enable this to open Baynana on your PC or any browser over local Wi-Fi or ZeroTier after your approval + a 5-digit one-time code.",
-    webAccessToggleLabel = "Allow Browser Access",
-    webAccessWifiUrlLabel = "Local Wi-Fi URL:",
-    webAccessZeroTierUrlLabel = "ZeroTier Remote URL:",
-    webAccessOpenBrowserBtn = "Open in Browser",
-    webAccessActiveSessionsPrefix = "Active browser sessions:",
-    webAccessRevokeBtn = "Revoke All Browser Sessions",
-    webAccessApprovalTitle = "Browser Access Request",
-    webAccessApprovalBodyPrefix = "A browser is requesting access to Baynana from:",
-    webAccessApproveBtn = "Approve & Show Code",
-    webAccessRejectBtn = "Reject",
-    webAccessCodeTitle = "5-Digit Browser Code",
-    webAccessCodeBody = "Enter this one-time code in your browser within 3 minutes:",
-    wrongPinLockedPrefix = "Too many tries — wait:",
-    saveBtn = "Save",
-    cancelBtn = "Cancel",
-    closeBtn = "Close",
-    deleteBtn = "Delete"
-)
+object EnglishStrings : AppStrings {
+    override val appName = "Baynana"
+    override val tagline = "Your private encrypted space, zero internet"
+    override val navHome = "Home"
+    override val navChat = "Chat"
+    override val navMemories = "Memories"
+    override val navCalendar = "Calendar"
+    override val navProfile = "My Account"
+    override val welcomeTitle = "Welcome to Baynana"
+    override val welcomeSubtitle = "A calm, end-to-end encrypted space just for two — chat, calls, letters, and memories over local Wi-Fi or ZeroTier with no subscriptions."
+    override val nextBtn = "Next"
+    override val yourNameLabel = "Your name"
+    override val myNicknameLabel = "Nickname (optional)"
+    override val startSpaceBtn = "Create Your Space"
+    override val startChoiceTitle = "Ready to Start Your Space?"
+    override val startChoiceSubtitle = "Set up a new profile or import your saved app data backup (.baynana)"
+    override val setupProfileOptionBtn = "Set Up Your Profile"
+    override val importAppDataBtn = "Import App Data (.baynana)"
+    override val importInvalidExtMsg = "Please select a backup file with the .baynana extension"
+    override val setupProfileTitle = "Set Up Your Profile"
+    override val profileSetupRequiredHint = "Please enter your name, birthday, and photo before continuing"
+    override val ageLabel = "Your age"
+    override val birthdayLabel = "Birthday"
+    override val governorateLabel = "Governorate"
+    override val cityLabel = "City"
+    override val uploadPhotoOriginalBtn = "Upload Profile Photo (Original Quality)"
+    override val doneBtn = "Done"
+    override val unlockTitle = "Baynana is Locked"
+    override val enterPinHint = "Enter your 4–6 digit PIN"
+    override val unlockBtn = "Unlock"
+    override val useBiometricBtn = "Unlock with Biometrics"
+    override val wrongPinMsg = "Incorrect PIN, please try again"
+    override val connectPartner = "Pair Partner"
+    override val pairedSuccessTitle = "Connected!"
+    override val pairedSuccessSubtitle = "Your private encrypted space is now paired together 💞"
+    override val connectedViaWifi = "Connected over Encrypted Channel"
+    override val offlineQueueMode = "Currently offline — changes queue securely & sync when connected"
+    override val e2eeVerifiedBadge = "Paranoia C4 2048-bit E2EE"
+    override val wifiLanTab = "Wi-Fi"
+    override val zeroTierTab = "ZeroTier"
+    override val qrTab = "QR Code"
+    override val scanPeersBtn = "Scan Nearby Devices"
+    override val manualConnectTitle = "Remote Connect via ZeroTier One"
+    override val zeroTierMyAddressLabel = "Your ZeroTier One Address:"
+    override val zeroTierHintDesc = "Connect both phones to the same ZeroTier One network, then enter your partner's ZeroTier IP and port to connect over the internet."
+    override val ipAddressHint = "Partner ZeroTier IP (e.g. 10.147.20.5)"
+    override val portHint = "Port"
+    override val connectBtn = "Connect"
+    override val disconnectSessionBtn = "Disconnect Session"
+    override val myQrTitle = "Your Pairing QR Code"
+    override val scanPartnerQrBtn = "Scan Partner's QR Code"
+    override val sasVerifyTitle = "15-Digit E2EE Verification"
+    override val sasVerifyBody = "Share your 15-digit code and enter your partner's 15-digit code below to verify encryption:"
+    override val my15CodeLabel = "Your 15-Digit Code"
+    override val enterPartner15CodeLabel = "Enter Partner's 15-Digit Code"
+    override val verifyPairBtn = "Verify & Open Home"
+    override val wrong15CodeMsg = "Partner code does not match — please double check"
+    override val sasReject = "Reject"
+    override val noPeersFound = "No nearby LAN devices found yet. Use Direct Pairing Code below or connect remotely via ZeroTier."
+    override val copiedToClipboardMsg = "Code copied to clipboard ✓"
+    override val tapCodeToCopyHint = "Tap code once to copy automatically"
+    override val pairingCodeTitle = "Direct Pairing Code"
+    override val pairingCodeInputHint = "Paste partner's pairing code or IP:Port"
+    override val connectByCodeBtn = "Connect by Code"
+    override val disconnectPartnerBtn = "Disconnect from Partner"
+    override val partnerDisconnectedTitle = "Partner Disconnected"
+    override val partnerDisconnectedBody = "Your partner ended the link. Keep your local data in the same format or wipe everything?"
+    override val keepDataSameFormatBtn = "Keep Data & Return to Pairing"
+    override val wipeAllDataNowBtn = "Delete All App Data"
+    override val savePhotoBtn = "Save Photo"
+    override val savePhotoConfirmTitle = "Save Photo"
+    override val savePhotoConfirmBody = "Do you want to save this photo in original quality to your gallery?"
+    override val photoSavedMsg = "Photo saved to Gallery ✓"
+    override val photoSaveFailedMsg = "Could not save photo"
+    override val saveQrBtn = "Save QR Code"
+    override val qrSavedMsg = "QR Code saved to Gallery ✓"
+    override val uploadQrImageBtn = "Upload QR Image"
+    override val qrNotFoundInImageMsg = "No readable QR code found in this image"
+    override val partnerNotConnectedCallMsg = "Partner is not connected right now — open Baynana on both phones over Wi-Fi or ZeroTier"
+    override val homeGreetingDefault = "Our Cozy Space"
+    override val togetherForDays = "Together for"
+    override val daysLeftPrefix = "In"
+    override val dayLabel = "days"
+    override val sendHeartPulse = "Send Heart Pulse"
+    override val loveYouLotsBtn = "Love you lots!"
+    override val loveLettersBtn = "Love Letters"
+    override val freeVoiceCallBtn = "Free Voice Call"
+    override val notificationsBtn = "Notifications"
+    override val customizeHomeBtn = "Decorate Home"
+    override val resetHomeBtn = "Reset Cover"
+    override val pickCoverPhoto = "Add Cover Photos"
+    override val coverGalleryTitle = "Home Cover Photos"
+    override val coverModeAuto25s = "Auto-change every 25s"
+    override val coverModeSwipe = "Swipe Left & Right"
+    override val tapPhotoToEditHint = "Tap any photo to edit & save"
+    override val exitShowcaseBtn = "Exit"
+    override val exitAppTitle = "Exit App"
+    override val exitAppBody = "Are you sure you want to exit Baynana?"
+    override val exitAppConfirmBtn = "Exit"
+    override val statusMoodTitle = "Mood & Weather"
+    override val partnerOfflineNotice = "Partner offline — showing last synced status"
+    override val recentActivityTitle = "Activity & Notifications"
+    override val clearAll = "Clear All"
+    override val typeMessageHint = "Write a message to your partner..."
+    override val searchChatHint = "Search messages..."
+    override val searchByDate = "Search by Date"
+    override val clearSearch = "Clear"
+    override val stickersAndEmojis = "Animated Stickers & Emojis"
+    override val gifSelfieBtn = "GIF Selfie"
+    override val gifFilterWarmRose = "Warm Rose"
+    override val gifFilterGoldenHour = "Golden Hour"
+    override val gifFilterSoftCream = "Soft Cream"
+    override val gifCapturing = "Capturing..."
+    override val sendLoveToChatBtn = "Love you lots!"
+    override val favoritesTab = "Favorites"
+    override val recordVoiceHint = "Tap to record voice note"
+    override val walkieTalkieMode = "Walkie-Talkie Quick Mode"
+    override val sendFileBtn = "Send File"
+    override val sendVideoBtn = "Send Video"
+    override val stickerSuggestionsLabel = "Auto Sticker Suggestions"
+    override val stickerSuggestionsDesc = "Suggest matching stickers automatically while typing"
+    override val exportChatBtn = "Export Chat (.txt)"
+    override val importChatBtn = "Import Chat"
+    override val recalledPlaceholder = "This message was recalled"
+    override val recallForBoth = "Recall for Both"
+    override val deleteForMe = "Delete for Me"
+    override val replyAction = "Reply"
+    override val saveFavorite = "Add to Favorites"
+    override val removeFavorite = "Remove from Favorites"
+    override val noFavoritesChatMsg = "No favorite messages yet"
+    override val emptyChatTitle = "Your private chat awaits"
+    override val emptyChatBody = "Send an encrypted message, animated sticker, GIF selfie, or voice note."
+    override val videoCallBtn = "Video Call"
+    override val callRingingLabel = "Ringing..."
+    override val callRingingIn = "Incoming encrypted voice call"
+    override val callRingingVideoIn = "Incoming encrypted video call"
+    override val callActive = "Encrypted voice call active"
+    override val callVideoActive = "Encrypted video call active"
+    override val answerCall = "Answer"
+    override val endCall = "End Call"
+    override val muteMic = "Mute"
+    override val speakerOn = "Speaker"
+    override val toggleVideoLabel = "Camera"
+    override val switchCameraLabel = "Switch Camera"
+    override val loveLettersTitle = "Love Letters"
+    override val writeLoveLetter = "Write a Love Letter"
+    override val letterTitleHint = "Letter title"
+    override val letterBodyHint = "Pour your heart out..."
+    override val stationeryLabel = "Stationery Theme"
+    override val backgroundMusicLabel = "Ambient Background Music"
+    override val scheduleDeliveryLabel = "Delivery Schedule"
+    override val deliverNow = "Open Immediately"
+    override val deliverLater1Hr = "In 1 Hour"
+    override val deliverTomorrow = "Tomorrow Morning"
+    override val deliverIn3Days = "In 3 Days"
+    override val deliverIn7Days = "In 7 Days"
+    override val deliverIn10Days = "In 10 Days"
+    override val sendLetterBtn = "Send Love Letter"
+    override val scheduledLockedPrefix = "Scheduled letter — unlocks on"
+    override val emptyLettersBody = "No love letters yet. Surprise your partner with a letter and gentle music!"
+    override val storyTab = "Story"
+    override val albumsTab = "Albums"
+    override val notesTab = "Notes"
+    override val gridViewLabel = "Grid"
+    override val listViewLabel = "List"
+    override val createAlbumBtn = "Create Album"
+    override val editAlbumTitle = "Edit Album"
+    override val deleteAlbumAction = "Delete Album"
+    override val albumCoverLabel = "Change Cover Photo"
+    override val addPhotosToAlbumBtn = "Add Photos to Album"
+    override val removeFromAlbumBtn = "Remove from Album"
+    override val smartFavoritesAlbum = "Favorites"
+    override val smartVideosAlbum = "Videos"
+    override val smartNotesAlbum = "Notes"
+    override val addPhotoBtn = "Add Photo"
+    override val addVideoBtn = "Add Video"
+    override val downloadAllPhotosBtn = "Download All Media"
+    override val albumNameHint = "Album folder (e.g. Dates)"
+    override val photoCaptionHint = "Write a caption..."
+    override val editMemoryTitle = "Edit Memory"
+    override val writeNoteBtn = "New Note"
+    override val editNoteAction = "Edit Note"
+    override val addToFavoritesAction = "Add to Favorites"
+    override val removeFromFavoritesAction = "Remove from Favorites"
+    override val writeAloneMode = "Write Alone (Partner reads only)"
+    override val writeTogetherMode = "Write Together (Shared edits)"
+    override val changeMemoryDateBtn = "Change Memory Date"
+    override val saveDraftBtn = "Save Draft"
+    override val publishNoteBtn = "Save & Share"
+    override val draftBadge = "Draft"
+    override val emptyMemoriesBody = "Your story timeline is ready for its first photo or video."
+    override val emptyNotesBody = "Save shared lists, wishes, or personal thoughts here."
+    override val redoBtn = "Redo"
+    override val locationStickerBtn = "Location"
+    override val brushSizeLabel = "Brush Size"
+    override val fontStyleLabel = "Font Style"
+    override val textOutlineLabel = "Text Outline"
+    override val locationPickerTitle = "Add Location"
+    override val customLocationHint = "Type place or city..."
+    override val eventsTab = "Events"
+    override val specialDaysTab = "Special Days"
+    override val addCalendarItem = "Add Event or Special Day"
+    override val eventTitleHint = "Title (e.g. Anniversary, Coffee Date)"
+    override val eventNotesHint = "Notes..."
+    override val eventTimeLabel = "Event Time"
+    override val todayCountdownLabel = "Today! 🎉"
+    override val countFromDayOneLabel = "Count start date as Day 1"
+    override val repeatAnnuallyLabel = "Repeat every year (Countdown)"
+    override val pinToHomeLabel = "Display on Home Screen"
+    override val alertLabel = "Reminder"
+    override val alertNone = "None"
+    override val alertAtTime = "At time"
+    override val alert1Hour = "1 hour before"
+    override val alert1Day = "1 day before"
+    override val exportToPhoneCal = "Export to Phone Calendar"
+    override val milestone100Days = "100-Day Milestones"
+    override val profileTitle = "My Account & Settings"
+    override val editProfileBtn = "Edit Profile"
+    override val statusMessageLabel = "Status Message"
+    override val statusMessageHint = "Write a short status for your partner..."
+    override val genderLabel = "Gender"
+    override val genderMale = "Male"
+    override val genderFemale = "Female"
+    override val socialLinksTitle = "Social Media Links"
+    override val addSocialLinkBtn = "Add Social Link"
+    override val platformHint = "Select Platform"
+    override val handleUrlHint = "Username or URL"
+    override val themeModeTitle = "Appearance"
+    override val themeAuto = "Auto"
+    override val themeLight = "Calm Light"
+    override val themeDark = "Cozy Dark"
+    override val languageTitle = "Language"
+    override val langAuto = "Auto"
+    override val langArEg = "العامية المصرية"
+    override val langEn = "English"
+    override val securityPrivacyTitle = "Security & Privacy"
+    override val enablePinLock = "App Lock PIN"
+    override val enableBiometric = "Biometric Unlock"
+    override val setPinPrompt = "Set a 4–6 digit PIN"
+    override val deviceInfoBtn = "Paired Device & Key Info"
+    override val backupRestoreTitle = "Offline Backup & Restore"
+    override val exportBackupBtn = "Export Encrypted Backup (.baynana)"
+    override val restoreBackupBtn = "Restore Backup Archive"
+    override val backupPasswordHint = "Backup password"
+    override val confirmPasswordHint = "Confirm backup password"
+    override val passwordsMismatchErr = "Passwords do not match"
+    override val unpairKeepDataBtn = "Disconnect from Partner"
+    override val disconnectDialogBody = "Choose how to disconnect your device from your partner:"
+    override val disconnectKeepDataGoPairingBtn = "Disconnect, Keep Data & Return to Pairing"
+    override val disconnectDeleteAllDataBtn = "Disconnect & Delete All App Data"
+    override val webAccessTitle = "Browser Access (Desktop / Web)"
+    override val webAccessDesc = "Enable this to open Baynana on your PC or any browser over local Wi-Fi or ZeroTier after your approval + a 5-digit one-time code."
+    override val webAccessToggleLabel = "Allow Browser Access"
+    override val webAccessWifiUrlLabel = "Local Wi-Fi URL:"
+    override val webAccessZeroTierUrlLabel = "ZeroTier Remote URL:"
+    override val webAccessOpenBrowserBtn = "Open in Browser"
+    override val webAccessActiveSessionsPrefix = "Active browser sessions:"
+    override val webAccessRevokeBtn = "Revoke All Browser Sessions"
+    override val webAccessApprovalTitle = "Browser Access Request"
+    override val webAccessApprovalBodyPrefix = "A browser is requesting access to Baynana from:"
+    override val webAccessApproveBtn = "Approve & Show Code"
+    override val webAccessRejectBtn = "Reject"
+    override val webAccessCodeTitle = "5-Digit Browser Code"
+    override val webAccessCodeBody = "Enter this one-time code in your browser within 3 minutes:"
+    override val wrongPinLockedPrefix = "Too many tries — wait:"
+    override val saveBtn = "Save"
+    override val cancelBtn = "Cancel"
+    override val closeBtn = "Close"
+    override val deleteBtn = "Delete"
+}

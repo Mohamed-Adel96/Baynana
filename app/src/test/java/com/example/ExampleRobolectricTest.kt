@@ -138,4 +138,85 @@ class ExampleRobolectricTest {
     assertEquals(1.0f, wideVals[android.graphics.Matrix.MSCALE_X], 0.01f)
     assertTrue("Height should scale up to cover wide screen", wideVals[android.graphics.Matrix.MSCALE_Y] > 3.0f)
   }
+
+  @Test
+  fun `intro video playback speed is 1_25x and scales watchdog duration`() {
+    assertEquals(1.25f, com.example.ui.screens.INTRO_PLAYBACK_SPEED, 0.001f)
+    assertEquals(8_000, com.example.ui.screens.computeScaledVideoDurationMs(10_000))
+    assertEquals(5_600, com.example.ui.screens.computeScaledVideoDurationMs(7_000))
+  }
+
+  @Test
+  fun `baynanaDatabase migrates v1 and v2 to v3 cleanly`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "test_migration_${System.nanoTime()}.db"
+    val rawFile = context.getDatabasePath(dbName)
+    rawFile.parentFile?.mkdirs()
+
+    val sqlite = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(rawFile, null)
+    sqlite.execSQL(
+      "CREATE TABLE IF NOT EXISTS chat_messages (id TEXT NOT NULL PRIMARY KEY, senderId TEXT NOT NULL, msgType TEXT NOT NULL, text TEXT NOT NULL, stickerId TEXT, localFilePath TEXT, mediaName TEXT, replyToId TEXT, status TEXT NOT NULL, recalled INTEGER NOT NULL, isFavorite INTEGER NOT NULL, epochDay INTEGER NOT NULL, createdAt INTEGER NOT NULL)"
+    )
+    sqlite.execSQL(
+      "CREATE TABLE IF NOT EXISTS love_letters (id TEXT NOT NULL PRIMARY KEY, senderId TEXT NOT NULL, senderName TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, stationeryId TEXT NOT NULL, musicTrackId TEXT NOT NULL, deliverAt INTEGER NOT NULL, isOpened INTEGER NOT NULL, createdAt INTEGER NOT NULL)"
+    )
+    sqlite.execSQL(
+      "CREATE TABLE IF NOT EXISTS memory_photos (id TEXT NOT NULL PRIMARY KEY, storyDateEpochDay INTEGER NOT NULL, albumName TEXT NOT NULL, caption TEXT NOT NULL, localImagePath TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)"
+    )
+    sqlite.execSQL(
+      "CREATE TABLE IF NOT EXISTS shared_notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL, mode TEXT NOT NULL, authorId TEXT NOT NULL, displayEpochDay INTEGER NOT NULL, updatedAt INTEGER NOT NULL)"
+    )
+    sqlite.execSQL(
+      "CREATE TABLE IF NOT EXISTS calendar_items (id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, epochDay INTEGER NOT NULL, timeMinutes INTEGER NOT NULL, countFromDayOne INTEGER NOT NULL, repeatAnnually INTEGER NOT NULL, showOnHome INTEGER NOT NULL, colorTag TEXT NOT NULL, updatedAt INTEGER NOT NULL)"
+    )
+    sqlite.execSQL(
+      "CREATE TABLE IF NOT EXISTS activity_notifications (id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, titleAr TEXT NOT NULL, titleEn TEXT NOT NULL, bodyAr TEXT NOT NULL, bodyEn TEXT NOT NULL, isRead INTEGER NOT NULL, createdAt INTEGER NOT NULL)"
+    )
+    sqlite.execSQL(
+      "CREATE TABLE IF NOT EXISTS pending_sync_queue (id TEXT NOT NULL PRIMARY KEY, action TEXT NOT NULL, itemId TEXT NOT NULL, jsonBody TEXT NOT NULL, createdAt INTEGER NOT NULL)"
+    )
+    sqlite.execSQL(
+      "INSERT INTO shared_notes (id, title, content, mode, authorId, displayEpochDay, updatedAt) VALUES ('n1', 'Hello', 'World', 'TOGETHER', 'ME', 100, 1000)"
+    )
+    sqlite.version = 1
+    sqlite.close()
+
+    val upgradedDb = androidx.room.Room.databaseBuilder(
+      context,
+      com.example.data.db.BaynanaDatabase::class.java,
+      dbName
+    )
+      .allowMainThreadQueries()
+      .addMigrations(
+        com.example.data.db.BaynanaDatabase.MIGRATION_1_2,
+        com.example.data.db.BaynanaDatabase.MIGRATION_2_3
+      )
+      .fallbackToDestructiveMigration(dropAllTables = true)
+      .build()
+
+    val notes = upgradedDb.sharedNoteDao().getAllNotes()
+    assertEquals(1, notes.size)
+    assertEquals("n1", notes.first().id)
+    upgradedDb.close()
+    rawFile.delete()
+  }
+
+  @Test
+  fun `mainActivity coldLaunch renders without crashing`() {
+    val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    val activity = controller.get()
+    assertNotNull(activity)
+    assertFalse("MainActivity must remain active after launch", activity.isFinishing)
+    assertFalse("MainActivity must not be destroyed after launch", activity.isDestroyed)
+    controller.pause().stop().destroy()
+  }
+
+  @Test
+  fun `walkthrough logo heart path builds expected non-empty bounds`() {
+    val heart = com.example.ui.screens.buildBaynanaLogoHeartPath(width = 154f, height = 146f)
+    val bounds = heart.getBounds()
+    assertTrue("Heart path width must span canvas", bounds.width > 140f)
+    assertTrue("Heart path height must span canvas", bounds.height > 135f)
+  }
 }

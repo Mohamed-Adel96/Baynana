@@ -21,8 +21,8 @@ import android.provider.OpenableColumns
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
+import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,6 +43,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -137,11 +138,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -183,6 +188,14 @@ import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.sin
 
+internal const val INTRO_PLAYBACK_SPEED = 1.25f
+
+internal fun computeScaledVideoDurationMs(rawDurationMs: Int, speed: Float = INTRO_PLAYBACK_SPEED): Int {
+    val safeRaw = rawDurationMs.coerceIn(1_000, 60_000)
+    val safeSpeed = speed.coerceIn(0.5f, 4.0f)
+    return (safeRaw / safeSpeed).toInt().coerceAtLeast(800)
+}
+
 internal fun computeCenterCropMatrix(
     viewWidth: Int,
     viewHeight: Int,
@@ -210,71 +223,79 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
     val view = LocalView.current
     var finished by remember { mutableStateOf(false) }
     var preparedDurationMs by remember { mutableIntStateOf(-1) }
+    var isPrepared by remember { mutableStateOf(false) }
+    var isDisposed by remember { mutableStateOf(false) }
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
     var surfaceRef by remember { mutableStateOf<Surface?>(null) }
 
-    val finishOnce: () -> Unit = remember(onFinished) {
+    val releasePlayerSafely: () -> Unit = remember {
+        {
+            isDisposed = true
+            val mp = mediaPlayerRef
+            mediaPlayerRef = null
+            if (mp != null) {
+                runCatching {
+                    if (isPrepared && mp.isPlaying) {
+                        mp.stop()
+                    }
+                }
+                runCatching { mp.setSurface(null) }
+                runCatching { mp.release() }
+            }
+            isPrepared = false
+            val s = surfaceRef
+            surfaceRef = null
+            runCatching { s?.release() }
+        }
+    }
+
+    val finishOnce: () -> Unit = remember(onFinished, releasePlayerSafely) {
         {
             if (!finished) {
                 finished = true
+                releasePlayerSafely()
                 onFinished()
             }
         }
     }
 
-    // Hide status/navigation bars & extend into notch during intro playback for true full-screen experience
+    // Hide status & navigation bars cleanly without mutating WindowManager attributes mid-compose
     DisposableEffect(view, context) {
         val window = (context as? Activity)?.window
         val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
-        val prevCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
-            window.attributes.layoutInDisplayCutoutMode
-        } else {
-            0
-        }
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
-                val attrs = window.attributes
-                attrs.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                window.attributes = attrs
+        view.post {
+            runCatching {
+                insetsController?.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                insetsController?.hide(WindowInsetsCompat.Type.systemBars())
             }
-            insetsController?.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
-            runCatching {
-                insetsController?.show(WindowInsetsCompat.Type.systemBars())
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
-                    val attrs = window.attributes
-                    attrs.layoutInDisplayCutoutMode = prevCutoutMode
-                    window.attributes = attrs
+            view.post {
+                runCatching {
+                    insetsController?.show(WindowInsetsCompat.Type.systemBars())
                 }
             }
         }
     }
 
-    // Cold-start guard only if the video fails to prepare quickly
+    // Cold-start guard if the device decoder stalls or video fails to prepare quickly
     LaunchedEffect(Unit) {
-        delay(4_000L)
+        delay(3_500L)
         if (preparedDurationMs <= 0) finishOnce()
     }
 
-    // Precision guard matching prepared duration once video starts
+    // Precision guard matching 1.25x scaled duration once video starts
     LaunchedEffect(preparedDurationMs) {
         if (preparedDurationMs > 0) {
-            delay((preparedDurationMs + 1_200L).coerceAtMost(20_000L))
+            delay((preparedDurationMs + 900L).coerceAtMost(18_000L))
             finishOnce()
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { mediaPlayerRef?.stop() }
-            runCatching { mediaPlayerRef?.release() }
-            mediaPlayerRef = null
-            runCatching { surfaceRef?.release() }
-            surfaceRef = null
+            releasePlayerSafely()
         }
     }
 
@@ -282,6 +303,7 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .clickable(enabled = preparedDurationMs > 0) { finishOnce() }
             .testTag("intro_video_splash"),
         contentAlignment = Alignment.Center
     ) {
@@ -298,9 +320,13 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
                     var latestVideoW = 0
                     var latestVideoH = 0
                     fun updateCropTransform(w: Int, h: Int) {
-                        if (w > 0 && h > 0 && latestVideoW > 0 && latestVideoH > 0) {
+                        if (!isDisposed && w > 0 && h > 0 && latestVideoW > 0 && latestVideoH > 0) {
                             tv.setTransform(computeCenterCropMatrix(w, h, latestVideoW, latestVideoH))
                         }
+                    }
+
+                    addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                        updateCropTransform(right - left, bottom - top)
                     }
 
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -309,6 +335,7 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
                             width: Int,
                             height: Int
                         ) {
+                            if (isDisposed || finished) return
                             runCatching {
                                 val s = Surface(st)
                                 surfaceRef = s
@@ -319,24 +346,49 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
                                             .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                                             .build()
                                     )
-                                    val afd = ctx.resources.openRawResourceFd(R.raw.baynana_intro)
-                                    afd.use { fd ->
-                                        setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                                    val afdLoaded = runCatching {
+                                        ctx.resources.openRawResourceFd(R.raw.baynana_intro).use { fd ->
+                                            setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                                            true
+                                        }
+                                    }.getOrDefault(false)
+                                    if (!afdLoaded) {
+                                        val rawUri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.baynana_intro}")
+                                        setDataSource(ctx, rawUri)
                                     }
                                     setSurface(s)
                                     isLooping = false
                                     setOnVideoSizeChangedListener { _, vw, vh ->
+                                        if (isDisposed) return@setOnVideoSizeChangedListener
                                         latestVideoW = vw
                                         latestVideoH = vh
                                         tv.post { updateCropTransform(tv.width, tv.height) }
                                     }
                                     setOnPreparedListener { player ->
+                                        if (isDisposed || finished) {
+                                            runCatching { player.release() }
+                                            return@setOnPreparedListener
+                                        }
                                         runCatching {
+                                            isPrepared = true
                                             latestVideoW = player.videoWidth
                                             latestVideoH = player.videoHeight
                                             tv.post { updateCropTransform(tv.width, tv.height) }
-                                            preparedDurationMs = player.duration.coerceAtLeast(1_000)
                                             player.start()
+                                            var appliedSpeed = 1.0f
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                                val ok = runCatching {
+                                                    val params = player.playbackParams
+                                                    params.speed = INTRO_PLAYBACK_SPEED
+                                                    player.playbackParams = params
+                                                    true
+                                                }.getOrDefault(false)
+                                                if (ok) appliedSpeed = INTRO_PLAYBACK_SPEED
+                                            }
+                                            preparedDurationMs = computeScaledVideoDurationMs(
+                                                rawDurationMs = player.duration,
+                                                speed = appliedSpeed
+                                            )
                                         }.onFailure { finishOnce() }
                                     }
                                     setOnCompletionListener { finishOnce() }
@@ -361,11 +413,7 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
                         }
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            runCatching { mediaPlayerRef?.stop() }
-                            runCatching { mediaPlayerRef?.release() }
-                            mediaPlayerRef = null
-                            runCatching { surfaceRef?.release() }
-                            surfaceRef = null
+                            releasePlayerSafely()
                             return true
                         }
 
@@ -444,8 +492,47 @@ private data class WalkthroughSlide(
     val descEn: String
 )
 
+internal fun buildBaynanaLogoHeartPath(width: Float, height: Float): Path {
+    val path = Path()
+    if (width <= 0f || height <= 0f) return path
+    // Matches the exact normalized bezier silhouette of ic_launcher_foreground.xml
+    path.moveTo(0.500f * width, 1.000f * height)
+    path.cubicTo(
+        0.464f * width, 1.000f * height,
+        0.000f * width, 0.662f * height,
+        0.000f * width, 0.311f * height
+    )
+    path.cubicTo(
+        0.000f * width, 0.130f * height,
+        0.134f * width, 0.000f * height,
+        0.289f * width, 0.000f * height
+    )
+    path.cubicTo(
+        0.381f * width, 0.000f * height,
+        0.456f * width, 0.051f * height,
+        0.500f * width, 0.122f * height
+    )
+    path.cubicTo(
+        0.544f * width, 0.051f * height,
+        0.619f * width, 0.000f * height,
+        0.711f * width, 0.000f * height
+    )
+    path.cubicTo(
+        0.866f * width, 0.000f * height,
+        1.000f * width, 0.130f * height,
+        1.000f * width, 0.311f * height
+    )
+    path.cubicTo(
+        1.000f * width, 0.662f * height,
+        0.536f * width, 1.000f * height,
+        0.500f * width, 1.000f * height
+    )
+    path.close()
+    return path
+}
+
 @Composable
-private fun WalkthroughCircleIllustration(art: WalkthroughArt) {
+private fun WalkthroughHeartLogoIllustration(art: WalkthroughArt) {
     val colors = MaterialTheme.colorScheme
     val (mainIcon, badgeIcon) = when (art) {
         WalkthroughArt.CHAT_CALLS -> Icons.AutoMirrored.Filled.Chat to Icons.Default.Wifi
@@ -456,52 +543,112 @@ private fun WalkthroughCircleIllustration(art: WalkthroughArt) {
 
     Box(
         modifier = Modifier
-            .size(134.dp)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    listOf(
-                        colors.primary.copy(alpha = 0.20f),
-                        colors.primaryContainer
-                    )
-                )
-            )
-            .border(2.dp, colors.primary.copy(alpha = 0.42f), CircleShape),
+            .size(width = 166.dp, height = 156.dp)
+            .testTag("walkthrough_logo_heart_${art.name.lowercase()}"),
         contentAlignment = Alignment.Center
     ) {
+        // Outer signature Baynana heart matching ic_launcher_foreground.xml
         Box(
-            modifier = Modifier
-                .size(92.dp)
-                .clip(CircleShape)
-                .background(colors.surface.copy(alpha = 0.85f))
-                .border(1.5.dp, colors.secondaryContainer, CircleShape),
+            modifier = Modifier.size(width = 154.dp, height = 146.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = mainIcon,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(44.dp)
-            )
-        }
-        Surface(
-            shape = CircleShape,
-            color = colors.secondary,
-            shadowElevation = 4.dp,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(6.dp)
-                .size(38.dp)
-                .border(2.dp, colors.surface, CircleShape)
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = badgeIcon,
-                    contentDescription = null,
-                    tint = colors.onSecondary,
-                    modifier = Modifier.size(20.dp)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val outerHeart = buildBaynanaLogoHeartPath(size.width, size.height)
+                drawPath(
+                    path = outerHeart,
+                    brush = Brush.radialGradient(
+                        listOf(
+                            colors.primary.copy(alpha = 0.22f),
+                            colors.primaryContainer
+                        )
+                    )
+                )
+                drawPath(
+                    path = outerHeart,
+                    color = colors.primary.copy(alpha = 0.48f),
+                    style = Stroke(
+                        width = 2.2.dp.toPx(),
+                        join = StrokeJoin.Round,
+                        cap = StrokeCap.Round
+                    )
                 )
             }
+
+            // Inner themed heart chamber holding the feature icon
+            Box(
+                modifier = Modifier
+                    .offset(y = (-4).dp)
+                    .size(width = 104.dp, height = 98.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val innerHeart = buildBaynanaLogoHeartPath(size.width, size.height)
+                    drawPath(
+                        path = innerHeart,
+                        color = colors.surface.copy(alpha = 0.90f)
+                    )
+                    drawPath(
+                        path = innerHeart,
+                        color = colors.secondaryContainer,
+                        style = Stroke(
+                            width = 1.6.dp.toPx(),
+                            join = StrokeJoin.Round,
+                            cap = StrokeCap.Round
+                        )
+                    )
+                }
+                Icon(
+                    imageVector = mainIcon,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier
+                        .offset(y = (-4).dp)
+                        .size(38.dp)
+                )
+            }
+        }
+
+        // Intertwined second logo heart badge (matching the overlapping right heart in Baynana's logo)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 2.dp, bottom = 4.dp)
+                .size(width = 56.dp, height = 52.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val badgeHeart = buildBaynanaLogoHeartPath(size.width, size.height)
+                drawPath(
+                    path = badgeHeart,
+                    color = colors.secondary.copy(alpha = 0.24f),
+                    style = Stroke(
+                        width = 5.dp.toPx(),
+                        join = StrokeJoin.Round,
+                        cap = StrokeCap.Round
+                    )
+                )
+                drawPath(
+                    path = badgeHeart,
+                    color = colors.secondary
+                )
+                drawPath(
+                    path = badgeHeart,
+                    color = colors.surface,
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        join = StrokeJoin.Round,
+                        cap = StrokeCap.Round
+                    )
+                )
+            }
+            Icon(
+                imageVector = badgeIcon,
+                contentDescription = null,
+                tint = colors.onSecondary,
+                modifier = Modifier
+                    .offset(y = (-2).dp)
+                    .size(19.dp)
+            )
         }
     }
 }
@@ -576,7 +723,7 @@ fun OnboardingWalkthroughScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                WalkthroughCircleIllustration(art = slide.art)
+                WalkthroughHeartLogoIllustration(art = slide.art)
                 Spacer(Modifier.height(28.dp))
                 Text(
                     text = if (isArabic) slide.titleAr else slide.titleEn,
