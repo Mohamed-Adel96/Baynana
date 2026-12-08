@@ -99,6 +99,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -393,6 +394,77 @@ internal object SafeEmojiCatalog {
     val allEmojis: List<String> by lazy {
         categories.flatMap { it.emojis }.filter { !isForbidden(it) }
     }
+}
+
+@Composable
+fun SafeEmojiPickerDialog(
+    isArabic: Boolean,
+    onSelectEmoji: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedCategoryId by remember { mutableStateOf(SafeEmojiCatalog.categories.first().id) }
+    val activeCategory = remember(selectedCategoryId) {
+        SafeEmojiCatalog.categories.firstOrNull { it.id == selectedCategoryId }
+            ?: SafeEmojiCatalog.categories.first()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isArabic) "اختر إيموجي" else "Pick Emoji") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(SafeEmojiCatalog.categories, key = { it.id }) { cat ->
+                        FilterChip(
+                            selected = cat.id == activeCategory.id,
+                            onClick = { selectedCategoryId = cat.id },
+                            label = {
+                                Text(
+                                    "${cat.icon} ${if (isArabic) cat.nameAr else cat.nameEn}",
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                ) {
+                    items(activeCategory.emojis) { emoji ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSelectEmoji(emoji)
+                                    onDismiss()
+                                }
+                        ) {
+                            Text(
+                                text = emoji,
+                                fontSize = 26.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (isArabic) "إغلاق" else "Close")
+            }
+        }
+    )
 }
 
 private enum class EditorTool {

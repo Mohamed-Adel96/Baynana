@@ -3,13 +3,20 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.crypto.CryptoManager
+import com.example.core.crypto.QrCodeUtils
 import com.example.core.p2p.SyncPacket
+import com.example.core.service.BaynanaNotificationHelper
+import com.example.core.time.EpochDayUtils
+import com.example.core.time.HolidayCatalog
 import com.example.core.weather.EgyptWeatherService
+import com.example.core.web.LocalWebPortalServer
+import com.example.data.prefs.AppPreferencesStore
 import com.example.ui.components.SafeEmojiCatalog
 import com.example.ui.screens.formatDetailedWeatherTemp
 import com.example.ui.screens.formatHeaderWeatherRange
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -59,8 +66,9 @@ class ExampleRobolectricTest {
       isDaytime = true,
       isArabic = true
     )!!
-    assertTrue(dayDetailed.contains("العظمى ↑29°C"))
-    assertFalse("Daytime must not show Low simultaneously", dayDetailed.contains("الصغرى"))
+    assertTrue(dayDetailed.contains("↑29°C"))
+    assertFalse("Daytime must not show العظمى label", dayDetailed.contains("العظمى"))
+    assertFalse("Daytime must not show Low simultaneously", dayDetailed.contains("↓"))
 
     val nightDetailed = formatDetailedWeatherTemp(
       tempC = 16.0,
@@ -70,8 +78,9 @@ class ExampleRobolectricTest {
       isDaytime = false,
       isArabic = true
     )!!
-    assertTrue(nightDetailed.contains("الصغرى ↓14°C"))
-    assertFalse("Nighttime must not show High simultaneously", nightDetailed.contains("العظمى"))
+    assertTrue(nightDetailed.contains("↓14°C"))
+    assertFalse("Nighttime must not show الصغرى label", nightDetailed.contains("الصغرى"))
+    assertFalse("Nighttime must not show High simultaneously", nightDetailed.contains("↑"))
   }
 
   @Test
@@ -140,10 +149,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `intro video playback speed is 1_25x and scales watchdog duration`() {
-    assertEquals(1.25f, com.example.ui.screens.INTRO_PLAYBACK_SPEED, 0.001f)
-    assertEquals(8_000, com.example.ui.screens.computeScaledVideoDurationMs(10_000))
-    assertEquals(5_600, com.example.ui.screens.computeScaledVideoDurationMs(7_000))
+  fun `intro video playback speed is 1_37x and scales watchdog duration`() {
+    assertEquals(1.37f, com.example.ui.screens.INTRO_PLAYBACK_SPEED, 0.001f)
+    assertEquals(7_299, com.example.ui.screens.computeScaledVideoDurationMs(10_000))
+    assertEquals(5_109, com.example.ui.screens.computeScaledVideoDurationMs(7_000))
   }
 
   @Test
@@ -218,5 +227,116 @@ class ExampleRobolectricTest {
     val bounds = heart.getBounds()
     assertTrue("Heart path width must span canvas", bounds.width > 140f)
     assertTrue("Heart path height must span canvas", bounds.height > 135f)
+  }
+
+  @Test
+  fun `web portal uses clean default port 7272 and builds valid qr svg`() {
+    assertEquals(7272, LocalWebPortalServer.DEFAULT_WEB_PORT)
+    val svg = QrCodeUtils.generateQrSvg("BAYNANA_WEB:abc123")
+    assertTrue(svg.startsWith("<svg"))
+    assertTrue(svg.contains("<rect"))
+    assertTrue(svg.contains("<path"))
+    assertTrue(svg.endsWith("</svg>"))
+  }
+
+  @Test
+  fun `special day 24h anchor keeps days at 0 across midnight until full 24h elapsed`() {
+    val tz = java.util.TimeZone.getDefault()
+    val cal = java.util.Calendar.getInstance(tz).apply {
+      clear()
+      set(2026, java.util.Calendar.JUNE, 10, 23, 30, 0)
+    }
+    val pairedAtMs = cal.timeInMillis
+    val epochDay = EpochDayUtils.millisToLocalEpochDay(pairedAtMs, tz)
+
+    val afterMidnightMs = pairedAtMs + 35L * 60_000L // 00:05 next day
+    val todayAfterMidnight = EpochDayUtils.millisToLocalEpochDay(afterMidnightMs, tz)
+    val before24h = EpochDayUtils.computeSpecialDayCounter(
+      epochDay = epochDay,
+      countFromDayOne = true,
+      repeatAnnually = false,
+      todayEpochDay = todayAfterMidnight,
+      anchorTimestampMs = pairedAtMs,
+      nowMillis = afterMidnightMs
+    )
+    assertEquals(0L, before24h.days)
+    assertFalse(before24h.isCountdown)
+
+    val afterFullDayMs = pairedAtMs + EpochDayUtils.MILLIS_PER_DAY + 60_000L
+    val todayAfterFullDay = EpochDayUtils.millisToLocalEpochDay(afterFullDayMs, tz)
+    val at24h = EpochDayUtils.computeSpecialDayCounter(
+      epochDay = epochDay,
+      countFromDayOne = true,
+      repeatAnnually = false,
+      todayEpochDay = todayAfterFullDay,
+      anchorTimestampMs = pairedAtMs,
+      nowMillis = afterFullDayMs
+    )
+    assertEquals(1L, at24h.days)
+    assertFalse(at24h.isCountdown)
+  }
+
+  @Test
+  fun `holiday catalog provides preset holidays and enforces max two countries`() {
+    val eg = HolidayCatalog.holidaysForYear(2026, setOf("EG"))
+    assertTrue(eg.any { it.titleEn.contains("Sham El-Nessim") })
+    assertTrue(eg.any { it.titleEn.contains("Armed Forces Day") })
+
+    val intl = HolidayCatalog.holidaysForYear(2026, setOf("INTL"))
+    assertTrue(intl.any { it.titleEn.contains("Valentine") })
+
+    val capped = HolidayCatalog.holidaysForYear(2026, linkedSetOf("SA", "AE", "EG"))
+    assertTrue("SA National Day should appear", capped.any { it.countryCode == "SA" })
+    assertTrue("AE National Day should appear", capped.any { it.countryCode == "AE" })
+    assertFalse("3rd country must be capped at MAX_SELECTED_COUNTRIES=2", capped.any { it.countryCode == "EG" })
+  }
+
+  @Test
+  fun `preferences store enforces max two holiday countries and persists alert settings`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = AppPreferencesStore(context)
+    prefs.clearAllData()
+
+    prefs.toggleHolidayCountry("SA")
+    prefs.toggleHolidayCountry("AE")
+    val selected = prefs.settingsFlow.first().holidayCountries
+    assertEquals(2, selected.size)
+    assertTrue("SA" in selected)
+    assertTrue("AE" in selected)
+
+    prefs.setAlertSettings(
+      notifyChat = false,
+      notifyCalls = true,
+      notifyCalendar = false,
+      notifyHeartPulse = true,
+      loginAlertEnabled = false
+    )
+    val settings = prefs.settingsFlow.first()
+    assertFalse(settings.notifyChat)
+    assertTrue(settings.notifyCalls)
+    assertFalse(settings.notifyCalendar)
+    assertTrue(settings.notifyHeartPulse)
+    assertFalse(settings.loginAlertEnabled)
+  }
+
+  @Test
+  fun `foreground notification includes browser portal url and day counter summary`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val helper = BaynanaNotificationHelper(context)
+    val notif = helper.buildForegroundServiceNotification(
+      isArabic = true,
+      isPartnerConnected = true,
+      webAccessEnabled = true,
+      webUrl = "http://192.168.1.10:7272",
+      dayCounterSummary = "مع بعض بقالنا 12 يوم"
+    )
+    val title = notif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+    val text = notif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+    val bigText = notif.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+    assertTrue("Notification title should include day counter summary", title.contains("12 يوم"))
+    assertTrue(
+      "Notification text should include active web URL",
+      text.contains("http://192.168.1.10:7272") || bigText.contains("http://192.168.1.10:7272")
+    )
   }
 }

@@ -5,17 +5,23 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.util.Base64
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +41,15 @@ class VoiceCallEngine(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var autoGainControl: AutomaticGainControl? = null
     private var captureJob: Job? = null
+    private var playbackJob: Job? = null
+    private var playbackChannel: Channel<Pair<Long, ByteArray>>? = null
+    @Volatile private var lastPlayedSeq: Long = -1L
+    private var toneJob: Job? = null
+    private var toneTrack: AudioTrack? = null
 
     private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
@@ -43,24 +57,157 @@ class VoiceCallEngine(
     private val _isSpeakerOn = MutableStateFlow(false)
     val isSpeakerOn: StateFlow<Boolean> = _isSpeakerOn.asStateFlow()
 
+    fun startOutgoingRingback() {
+        stopCallTones()
+        toneJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                val sr = 22_050
+                val burstSamples = (sr * 0.90).toInt()
+                val pcm = ShortArray(burstSamples)
+                for (i in 0 until burstSamples) {
+                    val t = i.toDouble() / sr
+                    val fadeIn = (t / 0.04).coerceIn(0.0, 1.0)
+                    val fadeOut = ((0.90 - t) / 0.08).coerceIn(0.0, 1.0)
+                    val env = fadeIn * fadeOut
+                    val wave = 0.55 * sin(2.0 * PI * 440.0 * t) + 0.45 * sin(2.0 * PI * 480.0 * t)
+                    pcm[i] = (wave * env * 6500.0).toInt().coerceIn(-32767, 32767).toShort()
+                }
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(burstSamples * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                if (track.state != AudioTrack.STATE_INITIALIZED) {
+                    runCatching { track.release() }
+                    return@runCatching
+                }
+                toneTrack = track
+                track.play()
+                while (isActive) {
+                    track.write(pcm, 0, pcm.size)
+                    delay(2200)
+                }
+            }
+        }
+    }
+
+    fun startIncomingRingtone() {
+        stopCallTones()
+        toneJob = scope.launch(Dispatchers.IO) {
+            val sr = 22_050
+            val notesHz = doubleArrayOf(523.25, 659.25, 783.99, 1046.50, 783.99)
+            val noteSamples = (sr * 0.24).toInt()
+            val totalSamples = noteSamples * notesHz.size
+            val melody = ShortArray(totalSamples)
+            notesHz.forEachIndexed { idx, freq ->
+                val base = idx * noteSamples
+                for (i in 0 until noteSamples) {
+                    val t = i.toDouble() / sr
+                    val env = exp(-4.8 * t) * (1.0 - exp(-65.0 * t))
+                    val wave = sin(2.0 * PI * freq * t) + 0.35 * sin(4.0 * PI * freq * t)
+                    melody[base + i] = (wave * env * 12500.0).toInt().coerceIn(-32767, 32767).toShort()
+                }
+            }
+            val vibrator = obtainVibrator()
+            runCatching {
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(totalSamples * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                if (track.state != AudioTrack.STATE_INITIALIZED) {
+                    runCatching { track.release() }
+                    return@runCatching
+                }
+                toneTrack = track
+                track.play()
+                while (isActive) {
+                    triggerRingVibration(vibrator)
+                    track.write(melody, 0, melody.size)
+                    delay(1450)
+                }
+            }
+        }
+    }
+
+    fun stopCallTones() {
+        toneJob?.cancel()
+        toneJob = null
+        runCatching { toneTrack?.stop() }
+        runCatching { toneTrack?.release() }
+        toneTrack = null
+        runCatching { obtainVibrator()?.cancel() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun obtainVibrator(): android.os.Vibrator? {
+        return runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+            } else {
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun triggerRingVibration(vibrator: android.os.Vibrator?) {
+        if (vibrator == null || !vibrator.hasVibrator()) return
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                vibrator.vibrate(
+                    android.os.VibrationEffect.createWaveform(longArrayOf(0, 320, 180, 320), -1)
+                )
+            } else {
+                vibrator.vibrate(longArrayOf(0, 320, 180, 320), -1)
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun startAudioStream() {
+        stopCallTones()
         stopAudioStream()
+        lastPlayedSeq = -1L
         runCatching { audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION }
         val minRecBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(FRAME_BYTES * 2)
+        ).coerceAtLeast(FRAME_BYTES * 3)
 
         val minPlayBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(FRAME_BYTES * 2)
+        ).coerceAtLeast(FRAME_BYTES * 3)
 
         runCatching {
-            val builtTrack = AudioTrack.Builder()
+            val builder = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -76,12 +223,34 @@ class VoiceCallEngine(
                 )
                 .setBufferSizeInBytes(minPlayBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            val builtTrack = builder.build()
             if (builtTrack.state == AudioTrack.STATE_INITIALIZED) {
                 audioTrack = builtTrack
                 builtTrack.play()
             } else {
                 runCatching { builtTrack.release() }
+            }
+        }
+
+        val ch = Channel<Pair<Long, ByteArray>>(
+            capacity = 8,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
+        )
+        playbackChannel = ch
+        playbackJob = scope.launch(Dispatchers.IO) {
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            for ((seq, bytes) in ch) {
+                if (seq >= 0L && lastPlayedSeq >= 0L && seq <= lastPlayedSeq && (lastPlayedSeq - seq) < 120L) {
+                    continue
+                }
+                if (seq >= 0L) lastPlayedSeq = seq
+                val track = audioTrack ?: continue
+                runCatching {
+                    track.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+                }
             }
         }
 
@@ -101,6 +270,7 @@ class VoiceCallEngine(
                 )
                 if (builtRec.state == AudioRecord.STATE_INITIALIZED) {
                     audioRecord = builtRec
+                    attachHardwareDspEffects(builtRec.audioSessionId)
                     builtRec.startRecording()
                 } else {
                     runCatching { builtRec.release() }
@@ -109,6 +279,7 @@ class VoiceCallEngine(
         }
 
         captureJob = scope.launch(Dispatchers.IO) {
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val buffer = ByteArray(FRAME_BYTES)
             var seq = 0L
             while (isActive) {
@@ -122,17 +293,38 @@ class VoiceCallEngine(
                     val encoded = Base64.encodeToString(buffer.copyOf(read), Base64.NO_WRAP)
                     onOutgoingAudioFrame(encoded, seq++)
                 } else {
-                    delay(20)
+                    delay(10)
                 }
             }
         }
     }
 
-    fun playIncomingAudioFrame(base64Pcm: String) {
-        val track = audioTrack ?: return
+    private fun attachHardwareDspEffects(audioSessionId: Int) {
+        if (audioSessionId == AudioManager.ERROR || audioSessionId <= 0) return
+        runCatching {
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(audioSessionId)?.apply { enabled = true }
+            }
+        }
+        runCatching {
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(audioSessionId)?.apply { enabled = true }
+            }
+        }
+        runCatching {
+            if (AutomaticGainControl.isAvailable()) {
+                autoGainControl = AutomaticGainControl.create(audioSessionId)?.apply { enabled = true }
+            }
+        }
+    }
+
+    fun playIncomingAudioFrame(base64Pcm: String, sequence: Long = -1L) {
+        val ch = playbackChannel ?: return
         runCatching {
             val bytes = Base64.decode(base64Pcm, Base64.NO_WRAP)
-            track.write(bytes, 0, bytes.size)
+            if (bytes.isNotEmpty()) {
+                ch.trySend(sequence to bytes)
+            }
         }
     }
 
@@ -143,13 +335,39 @@ class VoiceCallEngine(
     fun toggleSpeaker() {
         val next = !_isSpeakerOn.value
         _isSpeakerOn.value = next
-        @Suppress("DEPRECATION")
-        runCatching { audioManager?.isSpeakerphoneOn = next }
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val am = audioManager ?: return@runCatching
+                if (next) {
+                    val speaker = am.availableCommunicationDevices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
+                    if (speaker != null) am.setCommunicationDevice(speaker)
+                } else {
+                    am.clearCommunicationDevice()
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.isSpeakerphoneOn = next
+            }
+        }
     }
 
     fun stopAudioStream() {
+        stopCallTones()
         captureJob?.cancel()
         captureJob = null
+        playbackJob?.cancel()
+        playbackJob = null
+        runCatching { playbackChannel?.close() }
+        playbackChannel = null
+        lastPlayedSeq = -1L
+        runCatching { echoCanceler?.release() }
+        echoCanceler = null
+        runCatching { noiseSuppressor?.release() }
+        noiseSuppressor = null
+        runCatching { autoGainControl?.release() }
+        autoGainControl = null
         runCatching { audioRecord?.stop() }
         runCatching { audioRecord?.release() }
         audioRecord = null
@@ -157,8 +375,12 @@ class VoiceCallEngine(
         runCatching { audioTrack?.release() }
         audioTrack = null
         runCatching {
-            @Suppress("DEPRECATION")
-            audioManager?.isSpeakerphoneOn = false
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                audioManager?.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.isSpeakerphoneOn = false
+            }
             audioManager?.mode = AudioManager.MODE_NORMAL
         }
         _isMuted.value = false
@@ -166,8 +388,8 @@ class VoiceCallEngine(
     }
 
     companion object {
-        private const val SAMPLE_RATE = 16_000
-        private const val FRAME_BYTES = 1280
+        const val SAMPLE_RATE = 24_000
+        const val FRAME_BYTES = 960
     }
 }
 

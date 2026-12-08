@@ -1,15 +1,18 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -57,6 +60,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
@@ -88,6 +92,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,16 +124,21 @@ import coil.compose.AsyncImage
 import com.example.core.p2p.P2pUiState
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
+import com.example.core.web.LocalWebPortalServer
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.SocialLinkItem
+import com.example.data.prefs.TrustedWebDevice
 import com.example.data.prefs.formatNameWithNickname
+import com.example.ui.components.SafeEmojiPickerDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import com.example.ui.theme.ThemeMode
 import java.io.File
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -163,6 +173,7 @@ fun ProfileAndSettingsScreen(
     p2pState: P2pUiState,
     myPublicKeyBase64: String,
     partnerPublicKeyBase64: String?,
+    openEditProfileTrigger: Int = 0,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectLanguageMode: (LanguageMode) -> Unit,
     onSaveProfile: (
@@ -175,25 +186,32 @@ fun ProfileAndSettingsScreen(
         weather: String,
         locationLabel: String,
         statusMessage: String,
+        statusEmoji: String,
         gender: String,
+        partnerCustomNickname: String,
         birthdayEpochDay: Long?,
         socialLinks: List<SocialLinkItem>,
         avatarUri: Uri?
     ) -> Unit,
     onUpdateSecurityLocks: (pin: String?, pinEnabled: Boolean, biometricEnabled: Boolean) -> Unit,
     onUpdateExtraSettings: (tempUnit: String, photoQuality: String, previewDayCount: Boolean) -> Unit,
+    onUpdateAlertSettings: (notifyChat: Boolean, notifyCalls: Boolean, notifyCalendar: Boolean, notifyHeartPulse: Boolean, loginAlertEnabled: Boolean) -> Unit = { _, _, _, _, _ -> },
     onToggleStickerSuggestions: (Boolean) -> Unit = {},
     onExportEncryptedBackup: (Uri, String) -> Unit,
     onRestoreEncryptedBackup: (Uri, String) -> Unit,
+    onExportChatTxt: (Uri) -> Unit = {},
+    onImportExternalChat: (Uri) -> Unit = {},
     onUnpairKeepLocalData: () -> Unit,
     onUnpairAndWipeAllData: () -> Unit,
     onOpenPairing: () -> Unit,
     webServerRunning: Boolean = false,
-    webServerPort: Int = 8787,
+    webServerPort: Int = LocalWebPortalServer.DEFAULT_WEB_PORT,
     webSessionCount: Int = 0,
     webWifiUrl: String? = null,
     webZeroTierUrl: String? = null,
     onToggleWebAccess: (Boolean) -> Unit = {},
+    onScanBrowserQr: (String) -> Boolean = { false },
+    onRemoveTrustedBrowserDevice: (String) -> Unit = {},
     onRevokeWebSessions: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -203,7 +221,15 @@ fun ProfileAndSettingsScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showDeviceInfoDialog by remember { mutableStateOf(false) }
     var showUnpairConfirmDialog by remember { mutableStateOf(false) }
+    var showBrowserQrScanner by remember { mutableStateOf(false) }
+    var pendingRemoveTrustedDevice by remember { mutableStateOf<TrustedWebDevice?>(null) }
     var zoomPhotoModel by remember { mutableStateOf<Any?>(null) }
+
+    LaunchedEffect(openEditProfileTrigger) {
+        if (openEditProfileTrigger > 0) {
+            showProfileDialog = true
+        }
+    }
 
     var pendingBackupMode by remember { mutableStateOf<String?>(null) } // "EXPORT" or "RESTORE"
     var pendingBackupUri by remember { mutableStateOf<Uri?>(null) }
@@ -224,6 +250,24 @@ fun ProfileAndSettingsScreen(
             pendingBackupUri = uri
             pendingBackupMode = "RESTORE"
         }
+    }
+
+    val exportChatTxtLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) onExportChatTxt(uri)
+    }
+
+    val importChatTxtLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportExternalChat(uri)
+    }
+
+    val qrCameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showBrowserQrScanner = true
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -247,11 +291,13 @@ fun ProfileAndSettingsScreen(
                     settings.myNickname,
                     if (isArabic) "أنا" else "Me"
                 )
-                val partnerLabel = formatNameWithNickname(
-                    settings.partnerName,
-                    settings.partnerNickname,
-                    if (isArabic) "الشريك" else "Partner"
-                )
+                val partnerLabel = settings.partnerCustomNickname.ifBlank {
+                    formatNameWithNickname(
+                        settings.partnerName,
+                        settings.partnerNickname,
+                        if (isArabic) "الشريك" else "Partner"
+                    )
+                }
                 Card(
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -364,9 +410,9 @@ fun ProfileAndSettingsScreen(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                if (settings.myStatusMessage.isNotBlank()) {
+                                if (settings.myStatusMessage.isNotBlank() || settings.myStatusEmoji.isNotBlank()) {
                                     Text(
-                                        text = "💬 ${settings.myStatusMessage}",
+                                        text = "${settings.myStatusEmoji.ifBlank { "💬" }} ${settings.myStatusMessage}".trim(),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -656,6 +702,96 @@ fun ProfileAndSettingsScreen(
                 }
             }
 
+            // Granular Alert & Notification Settings Card (matching Between Alert Settings)
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.alertSettingsTitle, style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(strings.notifyChatLabel, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = settings.notifyChat,
+                                onCheckedChange = {
+                                    onUpdateAlertSettings(it, settings.notifyCalls, settings.notifyCalendar, settings.notifyHeartPulse, settings.loginAlertEnabled)
+                                },
+                                modifier = Modifier.testTag("settings_notify_chat_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(strings.notifyCallsLabel, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = settings.notifyCalls,
+                                onCheckedChange = {
+                                    onUpdateAlertSettings(settings.notifyChat, it, settings.notifyCalendar, settings.notifyHeartPulse, settings.loginAlertEnabled)
+                                },
+                                modifier = Modifier.testTag("settings_notify_calls_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(strings.notifyCalendarLabel, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = settings.notifyCalendar,
+                                onCheckedChange = {
+                                    onUpdateAlertSettings(settings.notifyChat, settings.notifyCalls, it, settings.notifyHeartPulse, settings.loginAlertEnabled)
+                                },
+                                modifier = Modifier.testTag("settings_notify_calendar_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(strings.notifyHeartLabel, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = settings.notifyHeartPulse,
+                                onCheckedChange = {
+                                    onUpdateAlertSettings(settings.notifyChat, settings.notifyCalls, settings.notifyCalendar, it, settings.loginAlertEnabled)
+                                },
+                                modifier = Modifier.testTag("settings_notify_heart_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(strings.enableLoginAlertLabel)
+                                Text(
+                                    text = strings.enableLoginAlertDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = settings.loginAlertEnabled,
+                                onCheckedChange = {
+                                    onUpdateAlertSettings(settings.notifyChat, settings.notifyCalls, settings.notifyCalendar, settings.notifyHeartPulse, it)
+                                },
+                                modifier = Modifier.testTag("settings_login_alert_switch")
+                            )
+                        }
+                    }
+                }
+            }
+
             // Browser Access (Web & Desktop / Computer Mode)
             item {
                 Card(
@@ -784,7 +920,7 @@ fun ProfileAndSettingsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (webSessionCount > 0) {
+                                if (webSessionCount > 0 || settings.trustedWebDevices.isNotEmpty()) {
                                     TextButton(
                                         onClick = onRevokeWebSessions,
                                         modifier = Modifier.testTag("web_revoke_sessions_btn")
@@ -793,6 +929,127 @@ fun ProfileAndSettingsScreen(
                                     }
                                 }
                             }
+                            OutlinedButton(
+                                onClick = {
+                                    val camOk = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (camOk) {
+                                        showBrowserQrScanner = true
+                                    } else {
+                                        qrCameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scan_browser_qr_button")
+                            ) {
+                                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.scanBrowserQrBtn)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = strings.trustedBrowsersTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (settings.trustedWebDevices.isEmpty()) {
+                                Text(
+                                    text = strings.noTrustedBrowsersMsg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                val fmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    settings.trustedWebDevices.forEach { dev ->
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("trusted_browser_item_${dev.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Devices,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "${dev.deviceName} • ${dev.browserName}",
+                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${dev.clientIp} • ${fmt.format(Date(dev.lastSeenAt))}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { pendingRemoveTrustedDevice = dev },
+                                                    modifier = Modifier.testTag("remove_trusted_browser_${dev.id}")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Delete,
+                                                        contentDescription = strings.deleteBtn,
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Chat Export & Import Card (moved here from Chat overflow menu)
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(strings.chatBackupTitle, style = MaterialTheme.typography.titleMedium)
+                        Button(
+                            onClick = {
+                                val safeName = settings.myDisplayName
+                                    .ifBlank { "Baynana" }
+                                    .replace(Regex("[^a-zA-Z0-9_\\u0600-\\u06FF-]"), "_")
+                                exportChatTxtLauncher.launch("${safeName}_chat.txt")
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_export_chat_button")
+                        ) {
+                            Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.exportChatBtn)
+                        }
+                        OutlinedButton(
+                            onClick = { importChatTxtLauncher.launch(arrayOf("text/plain", "*/*")) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_import_chat_button")
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.importChatBtn)
                         }
                     }
                 }
@@ -904,9 +1161,9 @@ fun ProfileAndSettingsScreen(
                         "MALE" -> Text("${strings.genderLabel}: ♂ ${strings.genderMale}", style = MaterialTheme.typography.bodyLarge)
                         "FEMALE" -> Text("${strings.genderLabel}: ♀ ${strings.genderFemale}", style = MaterialTheme.typography.bodyLarge)
                     }
-                    if (settings.myStatusMessage.isNotBlank()) {
+                    if (settings.myStatusMessage.isNotBlank() || settings.myStatusEmoji.isNotBlank()) {
                         Text(
-                            text = "${strings.statusMessageLabel}: ${settings.myStatusMessage}",
+                            text = "${strings.statusMessageLabel}: ${settings.myStatusEmoji} ${settings.myStatusMessage}".trim(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1003,16 +1260,48 @@ fun ProfileAndSettingsScreen(
         val partnerFingerprint = remember(partnerPublicKeyBase64) {
             partnerPublicKeyBase64?.let { keyFingerprint(it) } ?: "—"
         }
+        val tsFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+        val regText = settings.firstRegisteredAt.takeIf { it > 0L }?.let { tsFmt.format(Date(it)) } ?: "—"
+        val lastText = settings.lastAccessAt.takeIf { it > 0L }?.let { tsFmt.format(Date(it)) } ?: "—"
         AlertDialog(
             onDismissRequest = { showDeviceInfoDialog = false },
             title = { Text(strings.deviceInfoBtn) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (isArabic) "جهازي: ${Build.MODEL} (${settings.myDeviceId})"
-                        else "This device: ${Build.MODEL} (${settings.myDeviceId})",
+                        if (isArabic) "جهازي: ${Build.MANUFACTURER} ${Build.MODEL} (${settings.myDeviceId})"
+                        else "This device: ${Build.MANUFACTURER} ${Build.MODEL} (${settings.myDeviceId})",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    Text(
+                        text = "${strings.registeredDateLabel}: $regText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${strings.lastAccessDateLabel}: $lastText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.enableLoginAlertLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = settings.loginAlertEnabled,
+                            onCheckedChange = {
+                                onUpdateAlertSettings(
+                                    settings.notifyChat,
+                                    settings.notifyCalls,
+                                    settings.notifyCalendar,
+                                    settings.notifyHeartPulse,
+                                    it
+                                )
+                            }
+                        )
+                    }
                     Text(
                         if (isArabic) "خوارزمية التشفير: Paranoia C4 (2048-bit)\nبصمة المفتاح:\n$myFingerprint"
                         else "Cipher: Paranoia C4 (2048-bit)\nKey Fingerprint:\n$myFingerprint",
@@ -1144,6 +1433,50 @@ fun ProfileAndSettingsScreen(
         )
     }
 
+    if (showBrowserQrScanner) {
+        AlertDialog(
+            onDismissRequest = { showBrowserQrScanner = false },
+            title = { Text(strings.scanBrowserQrBtn) },
+            text = {
+                QrCameraScannerBox(
+                    onQrDetected = { raw ->
+                        if (onScanBrowserQr(raw)) {
+                            showBrowserQrScanner = false
+                        }
+                    },
+                    onCancel = { showBrowserQrScanner = false },
+                    cancelText = strings.cancelBtn
+                )
+            },
+            confirmButton = {}
+        )
+    }
+
+    pendingRemoveTrustedDevice?.let { dev ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveTrustedDevice = null },
+            title = { Text("${dev.deviceName} • ${dev.browserName}") },
+            text = { Text(strings.removeTrustedBrowserConfirm) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onRemoveTrustedBrowserDevice(dev.id)
+                        pendingRemoveTrustedDevice = null
+                    },
+                    modifier = Modifier.testTag("confirm_remove_trusted_browser_btn")
+                ) {
+                    Text(strings.deleteBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveTrustedDevice = null }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
+
     zoomPhotoModel?.let { model ->
         ZoomableImageDialog(
             imageModel = model,
@@ -1177,7 +1510,9 @@ fun EditProfileDialog(
         weather: String,
         locationLabel: String,
         statusMessage: String,
+        statusEmoji: String,
         gender: String,
+        partnerCustomNickname: String,
         birthdayEpochDay: Long?,
         socialLinks: List<SocialLinkItem>,
         avatarUri: Uri?
@@ -1188,7 +1523,10 @@ fun EditProfileDialog(
 
     var name by remember { mutableStateOf(settings.myDisplayName) }
     var myNick by remember { mutableStateOf(settings.myNickname) }
+    var partnerCustomNick by remember { mutableStateOf(settings.partnerCustomNickname) }
     var statusMsg by remember { mutableStateOf(settings.myStatusMessage) }
+    var statusEmoji by remember { mutableStateOf(settings.myStatusEmoji) }
+    var showStatusEmojiPicker by remember { mutableStateOf(false) }
     var gender by remember { mutableStateOf(settings.myGender) }
     var bdayEpoch by remember { mutableStateOf(settings.myBirthdayEpochDay) }
     val calculatedAge = remember(bdayEpoch, settings.myAge) {
@@ -1314,15 +1652,47 @@ fun EditProfileDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = statusMsg,
-                    onValueChange = { statusMsg = it },
-                    label = { Text(strings.statusMessageLabel) },
-                    placeholder = { Text(strings.statusMessageHint) },
+                    value = partnerCustomNick,
+                    onValueChange = { partnerCustomNick = it },
+                    label = { Text(strings.partnerCustomNicknameLabel) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("edit_profile_status_input")
+                        .testTag("edit_profile_partner_custom_nickname_input")
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = statusMsg,
+                        onValueChange = { statusMsg = it },
+                        label = { Text(strings.statusMessageLabel) },
+                        placeholder = { Text(strings.statusMessageHint) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_profile_status_input")
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(role = Role.Button) { showStatusEmojiPicker = true }
+                            .testTag("edit_profile_status_emoji_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = statusEmoji.ifBlank { "😊" },
+                                fontSize = 24.sp
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1538,7 +1908,9 @@ fun EditProfileDialog(
                         settings.myWeather,
                         "$cityStr، $govStr",
                         statusMsg.trim(),
+                        statusEmoji.trim(),
                         gender,
+                        partnerCustomNick.trim(),
                         bdayEpoch,
                         draftSocialLinks,
                         pickedAvatarUri
@@ -1551,6 +1923,17 @@ fun EditProfileDialog(
             TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
         }
     )
+
+    if (showStatusEmojiPicker) {
+        SafeEmojiPickerDialog(
+            isArabic = isArabic,
+            onSelectEmoji = { emoji ->
+                statusEmoji = emoji
+                showStatusEmojiPicker = false
+            },
+            onDismiss = { showStatusEmojiPicker = false }
+        )
+    }
 
     if (showBdayPicker) {
         val nowMillis = remember { System.currentTimeMillis() }

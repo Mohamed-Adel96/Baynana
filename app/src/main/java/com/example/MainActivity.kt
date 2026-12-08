@@ -6,11 +6,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -73,6 +76,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,6 +115,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.p2p.VoiceCallStatus
+import com.example.core.service.BaynanaBackgroundService
+import com.example.core.service.BaynanaNotificationHelper
 import com.example.core.time.EpochDayUtils
 import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.LanguageMode
@@ -173,18 +180,52 @@ private data class SkyHeartParticle(
 )
 
 class MainActivity : FragmentActivity() {
+    private var intentRouteState by mutableStateOf<String?>(null)
+    private var intentIncomingCallState by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleLaunchIntent(intent)
         setContent {
-            BaynanaRootApp()
+            BaynanaRootApp(
+                pendingOpenRoute = intentRouteState,
+                pendingIncomingCall = intentIncomingCallState,
+                onConsumeOpenRoute = {
+                    intentRouteState = null
+                    intentIncomingCallState = false
+                }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        val route = intent.getStringExtra(BaynanaNotificationHelper.EXTRA_OPEN_ROUTE)
+        val incoming = intent.getBooleanExtra(BaynanaNotificationHelper.EXTRA_INCOMING_CALL, false)
+        if (!route.isNullOrBlank()) {
+            intentRouteState = route
+        }
+        if (incoming) {
+            intentIncomingCallState = true
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
+fun BaynanaRootApp(
+    vm: BaynanaViewModel = viewModel(),
+    pendingOpenRoute: String? = null,
+    pendingIncomingCall: Boolean = false,
+    onConsumeOpenRoute: () -> Unit = {}
+) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
@@ -234,18 +275,49 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
     var showExitConfirmDialog by remember { mutableStateOf(false) }
     var wasInPairingUi by remember { mutableStateOf(false) }
     var activeHeartBurstId by remember { mutableLongStateOf(0L) }
+    var openEditProfileTrigger by remember { mutableIntStateOf(0) }
 
     val mustPairNow = showInitialPairingFlow ||
         (settings.onboardingCompleted && !settings.isPaired && !p2pState.isVerifiedSession && !showPairingSuccessScreen)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                vm.p2p.onAppForegrounded()
+            when (event) {
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> {
+                    vm.setAppForeground(true)
+                    vm.p2p.onAppForegrounded()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    vm.setAppForeground(false)
+                }
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isCallActiveOrRinging = p2pState.callStatus == VoiceCallStatus.INCOMING_RINGING ||
+        p2pState.callStatus == VoiceCallStatus.OUTGOING_RINGING ||
+        p2pState.callStatus == VoiceCallStatus.ACTIVE
+
+    LaunchedEffect(isCallActiveOrRinging) {
+        val act = context as? android.app.Activity ?: return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            act.setShowWhenLocked(isCallActiveOrRinging)
+            act.setTurnScreenOn(isCallActiveOrRinging)
+        }
+        @Suppress("DEPRECATION")
+        val flags = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            } else 0
+        if (isCallActiveOrRinging) {
+            act.window.addFlags(flags)
+        } else {
+            act.window.clearFlags(flags)
+        }
     }
 
     val isPairingUiVisible = !showSplash && settings.onboardingCompleted && !isLocked && (mustPairNow || showPairingSheet)
@@ -291,6 +363,12 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        vm.p2p.callEndedEvents.collect {
+            snackbarHostState.showSnackbar(strings.callEndedMsg)
+        }
+    }
+
     LaunchedEffect(statusBanner) {
         val msg = statusBanner
         if (!msg.isNullOrBlank()) {
@@ -304,12 +382,15 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
         ActivityResultContracts.RequestPermission()
     ) { }
     LaunchedEffect(settings.onboardingCompleted) {
-        if (settings.onboardingCompleted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context, Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (settings.onboardingCompleted) {
+            BaynanaBackgroundService.ensureStarted(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
     }
@@ -452,9 +533,10 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                 ProfileSetupScreen(
                                     strings = strings,
                                     isArabic = isArabic,
-                                    onDone = { myName, age, birthdayEpochDay, governorate, city, avatarUri ->
+                                    onDone = { myName, gender, age, birthdayEpochDay, governorate, city, avatarUri ->
                                         vm.completeProfileSetup(
                                             myName = myName,
+                                            gender = gender,
                                             age = age,
                                             birthdayEpochDay = birthdayEpochDay,
                                             governorate = governorate,
@@ -541,6 +623,21 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                 }
                                 launchSingleTop = true
                                 restoreState = true
+                            }
+                        }
+
+                        LaunchedEffect(pendingOpenRoute, pendingIncomingCall) {
+                            val reqRoute = pendingOpenRoute ?: if (pendingIncomingCall) ROUTE_HOME else null
+                            if (!reqRoute.isNullOrBlank()) {
+                                when (reqRoute.lowercase(Locale.US)) {
+                                    "love_letters", "letter" -> navController.navigate(ROUTE_LOVE_LETTERS)
+                                    "chat" -> navigateToTab(ROUTE_CHAT)
+                                    "memories", "notes" -> navigateToTab(ROUTE_MEMORIES)
+                                    "calendar" -> navigateToTab(ROUTE_CALENDAR)
+                                    "profile" -> navigateToTab(ROUTE_PROFILE)
+                                    else -> navigateToTab(ROUTE_HOME)
+                                }
+                                onConsumeOpenRoute()
                             }
                         }
 
@@ -663,6 +760,10 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                     NavHost(
                                         navController = navController,
                                         startDestination = ROUTE_HOME,
+                                        enterTransition = { fadeIn(animationSpec = tween(140)) },
+                                        exitTransition = { fadeOut(animationSpec = tween(110)) },
+                                        popEnterTransition = { fadeIn(animationSpec = tween(140)) },
+                                        popExitTransition = { fadeOut(animationSpec = tween(110)) },
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         composable(ROUTE_HOME) {
@@ -690,12 +791,16 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 onStartVoiceCall = triggerVoiceCall,
                                                 onStartVideoCall = triggerVideoCall,
                                                 onOpenCalendarTab = { navigateToTab(ROUTE_CALENDAR) },
+                                                onPinSpecialDay = vm::pinSpecialDayToHome,
                                                 onAddCoverPhotos = vm::addHomeCoverUris,
                                                 onSaveEditedCover = vm::saveEditedHomeCover,
                                                 onRemoveCoverPhoto = vm::removeHomeCover,
                                                 onSetCoverMode = vm::setHomeCoverMode,
                                                 onResetCover = vm::resetHomeCover,
-                                                onSaveProfile = vm::updateProfileAndSync,
+                                                onRequestOpenEditProfile = {
+                                                    openEditProfileTrigger++
+                                                    navigateToTab(ROUTE_PROFILE)
+                                                },
                                                 onClearNotifications = vm::clearNotifications,
                                                 onMarkNotificationsRead = vm::markNotificationsRead,
                                                 onOpenNotification = { notif ->
@@ -759,19 +864,7 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 onDeleteLocal = vm::deleteMessageLocally,
                                                 onToggleFavorite = vm::toggleMessageFavorite,
                                                 onUpdateChatToggles = vm::setChatToggles,
-                                                onToggleStickerPack = vm::toggleStickerPack,
-                                                onExportChatTxt = { uri ->
-                                                    vm.exportChatTxt(
-                                                        uri,
-                                                        if (isArabic) "تم تصدير الشات بنجاح" else "Chat exported"
-                                                    )
-                                                },
-                                                onImportChatTxt = { uri ->
-                                                    vm.importExternalChat(
-                                                        uri,
-                                                        if (isArabic) "تم استيراد رسائل:" else "Imported messages:"
-                                                    )
-                                                }
+                                                onToggleStickerPack = vm::toggleStickerPack
                                             )
                                         }
 
@@ -809,7 +902,9 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 onDeleteItem = vm::deleteCalendarItem,
                                                 onExportToSystemCalendar = { item ->
                                                     exportItemToSystemCalendar(context, item)
-                                                }
+                                                },
+                                                holidayCountries = settings.holidayCountries,
+                                                onToggleHolidayCountry = vm::toggleHolidayCountry
                                             )
                                         }
 
@@ -821,11 +916,13 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 p2pState = p2pState,
                                                 myPublicKeyBase64 = myPublicKeyBase64,
                                                 partnerPublicKeyBase64 = vm.crypto.getSavedPartnerPublicKey(),
+                                                openEditProfileTrigger = openEditProfileTrigger,
                                                 onSelectThemeMode = vm::setThemeMode,
                                                 onSelectLanguageMode = vm::setLanguageMode,
                                                 onSaveProfile = vm::updateProfileAndSync,
                                                 onUpdateSecurityLocks = vm::updateSecurityLocks,
                                                 onUpdateExtraSettings = vm::setExtraSettings,
+                                                onUpdateAlertSettings = vm::setAlertSettings,
                                                 onToggleStickerSuggestions = { enabled ->
                                                     vm.setChatToggles(settings.walkieTalkieMode, enabled)
                                                 },
@@ -843,6 +940,18 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                         password = pass,
                                                         donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
                                                         errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file"
+                                                    )
+                                                },
+                                                onExportChatTxt = { uri ->
+                                                    vm.exportChatTxt(
+                                                        uri,
+                                                        if (isArabic) "تم تصدير الشات بنجاح" else "Chat exported"
+                                                    )
+                                                },
+                                                onImportExternalChat = { uri ->
+                                                    vm.importExternalChat(
+                                                        uri,
+                                                        if (isArabic) "تم استيراد رسائل:" else "Imported messages:"
                                                     )
                                                 },
                                                 onUnpairKeepLocalData = {
@@ -864,6 +973,18 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                                                 webWifiUrl = webWifiUrl,
                                                 webZeroTierUrl = webZeroTierUrl,
                                                 onToggleWebAccess = vm::setWebAccessEnabled,
+                                                onScanBrowserQr = { raw ->
+                                                    val ok = vm.authorizeWebViaQr(raw)
+                                                    vm.showBanner(
+                                                        if (ok) {
+                                                            if (isArabic) "تم فتح التطبيق على المتصفح بنجاح" else "Browser authorized"
+                                                        } else {
+                                                            if (isArabic) "كود QR غير صالح أو منتهي" else "Invalid or expired QR"
+                                                        }
+                                                    )
+                                                    ok
+                                                },
+                                                onRemoveTrustedBrowserDevice = vm::removeTrustedWebDevice,
                                                 onRevokeWebSessions = vm::revokeWebSessions
                                             )
                                         }
@@ -890,14 +1011,17 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                 // Full-screen encrypted voice & video call overlay
                 VoiceCallOverlay(
                     strings = strings,
-                    partnerName = formatNameWithNickname(
-                        settings.partnerName,
-                        settings.partnerNickname,
-                        if (isArabic) "شريكي" else "Partner"
-                    ),
+                    partnerName = settings.partnerCustomNickname.ifBlank {
+                        formatNameWithNickname(
+                            settings.partnerName,
+                            settings.partnerNickname,
+                            if (isArabic) "شريكي" else "Partner"
+                        )
+                    },
                     partnerAvatarPath = settings.partnerAvatarPath,
                     isPartnerOnline = p2pState.isConnected,
                     callStatus = p2pState.callStatus,
+                    callStartedAtMs = p2pState.callStartedAtMs,
                     isVideoCall = p2pState.isVideoCall,
                     isLocalVideoEnabled = p2pState.isLocalVideoEnabled,
                     isRemoteVideoEnabled = p2pState.isRemoteVideoEnabled,
@@ -1048,7 +1172,43 @@ fun BaynanaRootApp(vm: BaynanaViewModel = viewModel()) {
                             },
                             confirmButton = {
                                 Button(
-                                    onClick = { vm.approveWebRequest(req.requestId) },
+                                    onClick = {
+                                        val act = context as? FragmentActivity
+                                        if (settings.biometricLockEnabled && act != null) {
+                                            val bm = BiometricManager.from(act)
+                                            val canAuth = bm.canAuthenticate(
+                                                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                            )
+                                            if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
+                                                val executor = ContextCompat.getMainExecutor(act)
+                                                val prompt = BiometricPrompt(
+                                                    act,
+                                                    executor,
+                                                    object : BiometricPrompt.AuthenticationCallback() {
+                                                        override fun onAuthenticationSucceeded(
+                                                            result: BiometricPrompt.AuthenticationResult
+                                                        ) {
+                                                            vm.approveWebRequest(req.requestId)
+                                                        }
+                                                    }
+                                                )
+                                                val info = BiometricPrompt.PromptInfo.Builder()
+                                                    .setTitle(strings.webAccessApprovalTitle)
+                                                    .setSubtitle("${req.browserLabel} (${req.clientIp})")
+                                                    .setAllowedAuthenticators(
+                                                        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                                            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                                    )
+                                                    .build()
+                                                prompt.authenticate(info)
+                                            } else {
+                                                vm.approveWebRequest(req.requestId)
+                                            }
+                                        } else {
+                                            vm.approveWebRequest(req.requestId)
+                                        }
+                                    },
                                     modifier = Modifier.testTag("web_approve_btn")
                                 ) {
                                     Text(strings.webAccessApproveBtn)

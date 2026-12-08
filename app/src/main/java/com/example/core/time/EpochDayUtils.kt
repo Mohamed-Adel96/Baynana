@@ -70,6 +70,14 @@ object EpochDayUtils {
         return if (rawDiff >= 0L) rawDiff + offset else rawDiff
     }
 
+    fun computeElapsedFullDays24h(
+        startTimestampMs: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long {
+        if (startTimestampMs <= 0L) return 0L
+        return ((nowMillis - startTimestampMs).coerceAtLeast(0L)) / MILLIS_PER_DAY
+    }
+
     fun computeDaysUntilAnnual(
         baseEpochDay: Long,
         todayEpochDay: Long = localTodayEpochDay()
@@ -131,7 +139,9 @@ object EpochDayUtils {
         epochDay: Long,
         countFromDayOne: Boolean,
         repeatAnnually: Boolean,
-        todayEpochDay: Long = localTodayEpochDay()
+        todayEpochDay: Long = localTodayEpochDay(),
+        anchorTimestampMs: Long = 0L,
+        nowMillis: Long = System.currentTimeMillis()
     ): SpecialDayCounterState {
         if (repeatAnnually) {
             val delta = computeDaysUntilAnnual(epochDay, todayEpochDay)
@@ -146,6 +156,14 @@ object EpochDayUtils {
                 days = epochDay - todayEpochDay,
                 isCountdown = true,
                 isToday = false
+            )
+        }
+        if (anchorTimestampMs > 0L && epochDay == millisToLocalEpochDay(anchorTimestampMs)) {
+            val fullDays = computeElapsedFullDays24h(anchorTimestampMs, nowMillis)
+            return SpecialDayCounterState(
+                days = fullDays,
+                isCountdown = false,
+                isToday = epochDay == todayEpochDay
             )
         }
         val elapsed = computeElapsedDays(

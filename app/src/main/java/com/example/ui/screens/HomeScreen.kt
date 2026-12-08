@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -98,7 +99,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,7 +110,6 @@ import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.HomeCoverEntry
-import com.example.data.prefs.SocialLinkItem
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZoomableImageDialog
@@ -143,26 +142,13 @@ fun HomeScreen(
     onStartVoiceCall: () -> Unit,
     onStartVideoCall: () -> Unit = {},
     onOpenCalendarTab: () -> Unit = {},
+    onPinSpecialDay: (String) -> Unit = {},
     onAddCoverPhotos: (List<Uri>) -> Unit = {},
     onSaveEditedCover: (coverId: String?, editedPath: String) -> Unit = { _, _ -> },
     onRemoveCoverPhoto: (String) -> Unit = {},
     onSetCoverMode: (String) -> Unit = {},
     onResetCover: () -> Unit,
-    onSaveProfile: (
-        displayName: String,
-        myNickname: String,
-        age: Int?,
-        governorate: String?,
-        city: String?,
-        mood: String,
-        weather: String,
-        locationLabel: String,
-        statusMessage: String,
-        gender: String,
-        birthdayEpochDay: Long?,
-        socialLinks: List<SocialLinkItem>,
-        avatarUri: Uri?
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onRequestOpenEditProfile: () -> Unit = {},
     onClearNotifications: () -> Unit,
     onMarkNotificationsRead: () -> Unit,
     onOpenNotification: (ActivityNotificationEntity) -> Unit = {},
@@ -171,8 +157,8 @@ fun HomeScreen(
 ) {
     var showDecorateDialog by remember { mutableStateOf(false) }
     var editingCoverEntry by remember { mutableStateOf<HomeCoverEntry?>(null) }
-    var showEditProfileDialog by remember { mutableStateOf(false) }
     var showNotifDialog by remember { mutableStateOf(false) }
+    var showSpecialDayPicker by remember { mutableStateOf(false) }
     var showMyMiniProfile by remember { mutableStateOf(false) }
     var showPartnerMiniProfile by remember { mutableStateOf(false) }
     var showDisconnectChoiceDialog by remember { mutableStateOf(false) }
@@ -191,19 +177,31 @@ fun HomeScreen(
     }
 
     val todayEpoch = EpochDayUtils.localTodayEpochDay()
-    val counterText = remember(mainSpecial, todayEpoch, strings) {
+    val counterText = remember(mainSpecial, settings.lastPairedAt, todayEpoch, strings) {
         if (mainSpecial == null) {
-            "1 ${strings.dayLabel}"
+            "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
         } else {
+            val rawAnchor = if (mainSpecial.id == "special_first_day") {
+                settings.lastPairedAt.takeIf { it > 0L } ?: mainSpecial.updatedAt
+            } else {
+                0L
+            }
+            val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == mainSpecial.epochDay) {
+                rawAnchor
+            } else {
+                0L
+            }
             val state = EpochDayUtils.computeSpecialDayCounter(
                 epochDay = mainSpecial.epochDay,
                 countFromDayOne = mainSpecial.countFromDayOne,
                 repeatAnnually = mainSpecial.repeatAnnually,
-                todayEpochDay = todayEpoch
+                todayEpochDay = todayEpoch,
+                anchorTimestampMs = anchorMs
             )
             when {
                 state.isCountdown && state.isToday -> strings.todayCountdownLabel
                 state.isCountdown -> "${strings.daysLeftPrefix} ${state.days} ${strings.dayLabel}"
+                state.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
                 else -> "${strings.togetherForDays} ${state.days} ${strings.dayLabel}"
             }
         }
@@ -236,7 +234,7 @@ fun HomeScreen(
     )
     val partnerDisplay = formatNameWithNickname(
         settings.partnerName,
-        settings.partnerNickname,
+        settings.partnerCustomNickname.ifBlank { settings.partnerNickname },
         if (isArabic) "شريك حياتي" else "Partner"
     )
 
@@ -363,16 +361,40 @@ fun HomeScreen(
                         )
                     }
                     Column(
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 28.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable {
+                                multiCoverPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .padding(16.dp)
+                            .testTag("empty_home_cover_prompt"),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text("💞", fontSize = 68.sp, modifier = Modifier.scale(pulseScale))
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = strings.homeGreetingDefault,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White.copy(alpha = 0.92f)
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White.copy(alpha = 0.95f),
+                            textAlign = TextAlign.Center
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.25f)
+                        ) {
+                            Text(
+                                text = strings.emptyHomeCoverPrompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -445,7 +467,8 @@ fun HomeScreen(
                                 name = myDisplay,
                                 avatarPath = settings.myAvatarPath,
                                 isOnline = true,
-                                showOnlineDot = false
+                                showOnlineDot = false,
+                                isPartnerBorder = false
                             )
                             Spacer(Modifier.width(6.dp))
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -468,8 +491,9 @@ fun HomeScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { onOpenCalendarTab() }
+                                .clickable { showSpecialDayPicker = true }
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .testTag("home_day_counter_header")
                         ) {
                             Text(
                                 text = mainSpecial?.title ?: strings.homeGreetingDefault,
@@ -553,7 +577,8 @@ fun HomeScreen(
                                 name = partnerDisplay,
                                 avatarPath = settings.partnerAvatarPath,
                                 isOnline = p2pState.isConnected,
-                                showOnlineDot = true
+                                showOnlineDot = false,
+                                isPartnerBorder = true
                             )
                         }
                     }
@@ -680,8 +705,8 @@ fun HomeScreen(
             weatherEmoji = weatherToEmoji(settings.myWeather),
             tempText = myDetailedTempText,
             conditionText = settings.myWeatherCondition,
-            moodEmoji = moodToEmoji(settings.myMood),
             statusMessage = settings.myStatusMessage,
+            statusEmoji = settings.myStatusEmoji,
             gender = settings.myGender,
             isPartner = false,
             isPartnerOnline = true,
@@ -695,7 +720,7 @@ fun HomeScreen(
             },
             onPrimaryAction = {
                 showMyMiniProfile = false
-                showEditProfileDialog = true
+                onRequestOpenEditProfile()
             },
             onDismiss = { showMyMiniProfile = false }
         )
@@ -714,8 +739,8 @@ fun HomeScreen(
             weatherEmoji = weatherToEmoji(settings.partnerWeather),
             tempText = partnerDetailedTempText,
             conditionText = settings.partnerWeatherCondition,
-            moodEmoji = moodToEmoji(settings.partnerMood),
             statusMessage = settings.partnerStatusMessage,
+            statusEmoji = settings.partnerStatusEmoji,
             gender = settings.partnerGender,
             isPartner = true,
             isPartnerOnline = p2pState.isConnected,
@@ -955,16 +980,6 @@ fun HomeScreen(
         }
     }
 
-    if (showEditProfileDialog) {
-        EditProfileDialog(
-            settings = settings,
-            strings = strings,
-            isArabic = isArabic,
-            onSaveProfile = onSaveProfile,
-            onDismiss = { showEditProfileDialog = false }
-        )
-    }
-
     if (showNotifDialog) {
         val sdf = remember { SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()) }
         AlertDialog(
@@ -1041,6 +1056,113 @@ fun HomeScreen(
         )
     }
 
+    if (showSpecialDayPicker) {
+        val specialDays = remember(calendarItems) {
+            calendarItems.filter { it.kind == "SPECIAL_DAY" }
+        }
+        AlertDialog(
+            onDismissRequest = { showSpecialDayPicker = false },
+            title = { Text(strings.homeSpecialDayPickerTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.homeSpecialDayPickerSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (specialDays.isEmpty()) {
+                        Text(
+                            text = strings.addCalendarItem,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        specialDays.take(8).forEach { sp ->
+                            val rawAnchor = if (sp.id == "special_first_day") {
+                                settings.lastPairedAt.takeIf { it > 0L } ?: sp.updatedAt
+                            } else {
+                                0L
+                            }
+                            val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == sp.epochDay) {
+                                rawAnchor
+                            } else {
+                                0L
+                            }
+                            val cs = EpochDayUtils.computeSpecialDayCounter(
+                                epochDay = sp.epochDay,
+                                countFromDayOne = sp.countFromDayOne,
+                                repeatAnnually = sp.repeatAnnually,
+                                todayEpochDay = todayEpoch,
+                                anchorTimestampMs = anchorMs
+                            )
+                            val countLabel = when {
+                                cs.isCountdown && cs.isToday -> strings.todayCountdownLabel
+                                cs.isCountdown -> "${strings.daysLeftPrefix} ${cs.days} ${strings.dayLabel}"
+                                cs.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                                else -> "${strings.togetherForDays} ${cs.days} ${strings.dayLabel}"
+                            }
+                            val isPinned = mainSpecial?.id == sp.id
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isPinned) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        onPinSpecialDay(sp.id)
+                                        showSpecialDayPicker = false
+                                    }
+                                    .testTag("home_pick_special_day_${sp.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sp.title,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = "$countLabel • ${EpochDayUtils.formatEpochDayUtc(sp.epochDay)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = strings.pinSpecialDayForHomeBtn,
+                                        tint = if (isPinned) HeartGlow else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSpecialDayPicker = false
+                        onOpenCalendarTab()
+                    }
+                ) {
+                    Text(strings.openFullCalendarBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSpecialDayPicker = false }) {
+                    Text(strings.closeBtn)
+                }
+            }
+        )
+    }
+
     zoomImageModel?.let { model ->
         ZoomableImageDialog(
             imageModel = model,
@@ -1068,8 +1190,8 @@ private fun MiniProfilePopupDialog(
     weatherEmoji: String,
     tempText: String?,
     conditionText: String,
-    moodEmoji: String,
     statusMessage: String = "",
+    statusEmoji: String = "",
     gender: String = "",
     isPartner: Boolean,
     isPartnerOnline: Boolean,
@@ -1082,189 +1204,146 @@ private fun MiniProfilePopupDialog(
     onDismiss: () -> Unit
 ) {
     val avatarFile = avatarPath?.let { File(it) }?.takeIf { it.exists() }
+    val avatarBorderColor = if (isPartner) {
+        if (isPartnerOnline) Color(0xFF22C55E) else Color.White
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
     Dialog(onDismissRequest = onDismiss) {
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(110.dp)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primaryContainer,
-                                    MaterialTheme.colorScheme.tertiaryContainer
-                                )
-                            )
-                        ),
+                        .size(92.dp)
+                        .shadow(6.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .border(3.dp, avatarBorderColor, CircleShape)
+                        .clickable(enabled = avatarFile != null) { onTapPhotoZoom() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(
-                            Color.White.copy(alpha = 0.25f),
-                            radius = size.height * 0.45f,
-                            center = Offset(size.width * 0.2f, size.height * 0.3f)
+                    if (avatarFile != null) {
+                        AsyncImage(
+                            model = avatarFile,
+                            contentDescription = name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
                         )
-                        drawCircle(
-                            Color.White.copy(alpha = 0.20f),
-                            radius = size.height * 0.50f,
-                            center = Offset(size.width * 0.85f, size.height * 0.7f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("$weatherEmoji ${tempText ?: ""} $moodEmoji", style = MaterialTheme.typography.titleMedium)
-                    }
-                }
-
-                // Overlapping Avatar + unclipped green/gray connection badge for partner
-                Box(
-                    modifier = Modifier
-                        .offset(y = (-42).dp)
-                        .size(94.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(86.dp)
-                            .align(Alignment.Center)
-                            .shadow(6.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .border(3.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                            .clickable(enabled = avatarFile != null) { onTapPhotoZoom() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (avatarFile != null) {
-                            AsyncImage(
-                                model = avatarFile,
-                                contentDescription = name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = name.trim().take(1).uppercase(Locale.getDefault()),
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    if (isPartner) {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .align(Alignment.BottomEnd)
-                                .padding(1.dp)
-                                .clip(CircleShape)
-                                .background(if (isPartnerOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF))
-                                .border(2.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                                .testTag("partner_mini_profile_online_dot")
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .offset(y = (-28).dp)
-                        .padding(horizontal = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
-                    val genderLabel = when (gender.uppercase(Locale.US)) {
-                        "MALE" -> "♂ ${strings.genderMale}"
-                        "FEMALE" -> "♀ ${strings.genderFemale}"
-                        else -> null
-                    }
-                    val infoLine = listOfNotNull(
-                        genderLabel,
-                        age?.let { if (isArabic) "$it سنة" else "Age $it" },
-                        birthdayText
-                    ).joinToString(" • ")
-                    if (infoLine.isNotBlank()) {
+                    } else {
                         Text(
-                            text = infoLine,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            text = name.trim().take(1).uppercase(Locale.getDefault()),
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    if (statusMessage.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "💬 $statusMessage",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
+                }
+
+                Text(name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
+                val genderLabel = when (gender.uppercase(Locale.US)) {
+                    "MALE" -> "♂ ${strings.genderMale}"
+                    "FEMALE" -> "♀ ${strings.genderFemale}"
+                    else -> null
+                }
+                val infoLine = listOfNotNull(
+                    genderLabel,
+                    age?.let { if (isArabic) "$it سنة" else "Age $it" },
+                    birthdayText
+                ).joinToString(" • ")
+                if (infoLine.isNotBlank()) {
+                    Text(
+                        text = infoLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                if (statusMessage.isNotBlank() || statusEmoji.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "${statusEmoji.ifBlank { "💬" }} $statusMessage".trim(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.LocationOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = locationText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (conditionText.isNotBlank() || tempText != null) {
+                    Text(
+                        text = "$weatherEmoji ${tempText ?: ""} $conditionText".trim(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = onPrimaryAction,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Icon(
-                            Icons.Default.LocationOn,
+                            if (isPartner) Icons.Default.Call else Icons.Default.Edit,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = locationText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (isPartner) strings.freeVoiceCallBtn else strings.editProfileBtn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (conditionText.isNotBlank() || tempText != null) {
-                        Text(
-                            text = "$weatherEmoji ${tempText ?: ""} ${conditionText}".trim(),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center
-                        )
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.closeBtn, maxLines = 1)
                     }
+                }
 
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = onPrimaryAction,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                if (isPartner) Icons.Default.Call else Icons.Default.Edit,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isPartner) strings.freeVoiceCallBtn else strings.editProfileBtn, maxLines = 1)
-                        }
-                        TextButton(onClick = onDismiss) {
-                            Text(strings.closeBtn)
-                        }
-                    }
-
-                    if (isPartner && showDisconnectAction) {
-                        OutlinedButton(
-                            onClick = onDisconnectPartner,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.disconnectPartnerBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                if (isPartner && showDisconnectAction) {
+                    OutlinedButton(
+                        onClick = onDisconnectPartner,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.disconnectPartnerBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1341,8 +1420,8 @@ private fun FloatingHeartLoveButton(
 private data class CurtainHeartSpec(
     val xFraction: Float,
     val yOffsetFraction: Float,
-    val emoji: String,
-    val sizeSp: Float,
+    val radiusDp: Float,
+    val color: Color,
     val speedMult: Float,
     val swayPx: Float
 )
@@ -1356,18 +1435,35 @@ private fun HeartCurtainTransitionOverlay(
     if (direction == null) return
     val progress = remember(direction) { androidx.compose.animation.core.Animatable(0f) }
     val specs = remember {
-        val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷", "💓", "💘")
-        List(140) { idx ->
-            val col = idx % 10
-            val row = idx / 10
+        val palette = listOf(
+            Color(0xFFFF6B95),
+            Color(0xFFFF93B2),
+            Color(0xFFFFCAD9),
+            Color(0xFFE11D48),
+            Color(0xFFF43F5E),
+            Color(0xFFFFE4EC)
+        )
+        List(72) { idx ->
+            val col = idx % 8
+            val row = idx / 8
             CurtainHeartSpec(
-                xFraction = ((col * 0.105f) - 0.03f + ((row % 3) * 0.025f)).coerceIn(-0.04f, 0.96f),
-                yOffsetFraction = (row / 13f) * 0.96f,
-                emoji = emojis[idx % emojis.size],
-                sizeSp = 38f + ((idx * 19) % 34),
-                speedMult = 1.05f + (idx % 4) * 0.14f,
-                swayPx = 14f + (idx % 5) * 5f
+                xFraction = ((col * 0.125f) + ((row % 3) * 0.032f)).coerceIn(0.02f, 0.96f),
+                yOffsetFraction = (row / 8f) * 0.95f,
+                radiusDp = 24f + ((idx * 11) % 28),
+                color = palette[idx % palette.size],
+                speedMult = 1.10f + (idx % 4) * 0.16f,
+                swayPx = 12f + (idx % 5) * 4f
             )
+        }
+    }
+    val unitHeartPath = remember {
+        Path().apply {
+            moveTo(0f, -0.35f)
+            cubicTo(-0.32f, -0.95f, -1.15f, -0.68f, -1.0f, 0.08f)
+            cubicTo(-0.85f, 0.68f, -0.22f, 0.95f, 0f, 1.15f)
+            cubicTo(0.22f, 0.95f, 0.85f, 0.68f, 1.0f, 0.08f)
+            cubicTo(1.15f, -0.68f, 0.32f, -0.95f, 0f, -0.35f)
+            close()
         }
     }
 
@@ -1375,45 +1471,48 @@ private fun HeartCurtainTransitionOverlay(
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 0.50f,
-            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
         )
         onHalfway()
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
         )
         onFinished()
     }
 
-    val p = progress.value
-    val curtainAlpha = when {
-        p < 0.24f -> p / 0.24f
-        p > 0.72f -> (1f - p) / 0.28f
-        else -> 1f
-    }.coerceIn(0f, 1f)
-
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(
+        Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFFD83B66).copy(alpha = 0.97f * curtainAlpha))
                 .pointerInput(Unit) {}
                 .testTag("home_heart_curtain_overlay")
         ) {
-            val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-            val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val p = progress.value
+            val curtainAlpha = when {
+                p < 0.22f -> p / 0.22f
+                p > 0.72f -> (1f - p) / 0.28f
+                else -> 1f
+            }.coerceIn(0f, 1f)
+
+            drawRect(color = Color(0xFFD83B66).copy(alpha = 0.96f * curtainAlpha))
+
+            val wPx = size.width.coerceAtLeast(1f)
+            val hPx = size.height.coerceAtLeast(1f)
             specs.forEachIndexed { idx, spec ->
                 val travel = (p * spec.speedMult).coerceIn(0f, 1.35f)
-                val baseY = hPx * (0.98f + spec.yOffsetFraction * 0.72f - travel * 1.48f)
-                val xPx = wPx * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
-                val heartAlpha = (curtainAlpha * 1.0f).coerceIn(0f, 1f)
-                Text(
-                    text = spec.emoji,
-                    fontSize = spec.sizeSp.sp,
-                    modifier = Modifier
-                        .offset { IntOffset(xPx.toInt(), baseY.toInt()) }
-                        .alpha(heartAlpha)
-                )
+                val cy = hPx * (0.98f + spec.yOffsetFraction * 0.72f - travel * 1.48f)
+                val cx = wPx * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
+                val scalePx = spec.radiusDp.dp.toPx()
+                withTransform({
+                    translate(left = cx, top = cy)
+                    scale(scaleX = scalePx, scaleY = scalePx, pivot = Offset.Zero)
+                }) {
+                    drawPath(
+                        path = unitHeartPath,
+                        color = spec.color.copy(alpha = curtainAlpha)
+                    )
+                }
             }
         }
     }
@@ -1424,8 +1523,14 @@ private fun CoupleCircleAvatar(
     name: String,
     avatarPath: String?,
     isOnline: Boolean,
-    showOnlineDot: Boolean
+    showOnlineDot: Boolean,
+    isPartnerBorder: Boolean = false
 ) {
+    val borderColor = if (isPartnerBorder) {
+        if (isOnline) Color(0xFF22C55E) else Color.White
+    } else {
+        Color.White
+    }
     Box(modifier = Modifier.size(52.dp)) {
         val avatarFile = avatarPath?.let { File(it) }?.takeIf { it.exists() }
         Box(
@@ -1435,7 +1540,7 @@ private fun CoupleCircleAvatar(
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primaryContainer)
-                .border(2.dp, Color.White, CircleShape),
+                .border(if (isPartnerBorder) 2.5.dp else 2.dp, borderColor, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (avatarFile != null) {
@@ -1540,7 +1645,7 @@ internal fun formatDetailedWeatherTemp(
     minC: Double?,
     unit: String,
     isDaytime: Boolean,
-    isArabic: Boolean
+    @Suppress("UNUSED_PARAMETER") isArabic: Boolean
 ): String? {
     val cur = formatTemperature(tempC, unit)
     val selectedExt = if (isDaytime) maxC else minC
@@ -1551,11 +1656,8 @@ internal fun formatDetailedWeatherTemp(
             c.roundToInt()
         }
         val u = if (unit.equals("F", ignoreCase = true)) "°F" else "°C"
-        if (isDaytime) {
-            if (isArabic) "العظمى ↑$value$u" else "High ↑$value$u"
-        } else {
-            if (isArabic) "الصغرى ↓$value$u" else "Low ↓$value$u"
-        }
+        val arrow = if (isDaytime) "↑" else "↓"
+        "$arrow$value$u"
     }
     return listOfNotNull(cur, extLabel).joinToString(" • ").ifBlank { null }
 }

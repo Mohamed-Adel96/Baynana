@@ -31,6 +31,31 @@ object QrCodeUtils {
         return bitmap
     }
 
+    fun generateQrSvg(content: String, sizePx: Int = 360): String {
+        val hints = mapOf(
+            EncodeHintType.CHARACTER_SET to "UTF-8",
+            EncodeHintType.MARGIN to 2
+        )
+        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, hints)
+        val w = matrix.width
+        val h = matrix.height
+        val sb = StringBuilder(w * h * 8)
+        sb.append(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$sizePx\" height=\"$sizePx\" viewBox=\"0 0 $w $h\" shape-rendering=\"crispEdges\">"
+        )
+        sb.append("<rect width=\"$w\" height=\"$h\" fill=\"#FFFDFC\" rx=\"2\"/>")
+        sb.append("<path fill=\"#5C1F2E\" d=\"")
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                if (matrix.get(x, y)) {
+                    sb.append("M$x,${y}h1v1h-1z")
+                }
+            }
+        }
+        sb.append("\"/></svg>")
+        return sb.toString()
+    }
+
     fun decodeQrFromBitmap(bitmap: Bitmap): String? {
         val maxDim = 1024
         val scaled = if (bitmap.width > maxDim || bitmap.height > maxDim) {

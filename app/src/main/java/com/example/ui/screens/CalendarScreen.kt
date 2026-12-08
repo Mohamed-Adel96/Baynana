@@ -75,6 +75,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.core.time.EpochDayUtils
+import com.example.core.time.HolidayCatalog
+import com.example.core.time.HolidayEntry
 import com.example.data.db.CalendarItemEntity
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
@@ -102,10 +104,13 @@ fun CalendarScreen(
         colorTag: String
     ) -> Unit,
     onDeleteItem: (String) -> Unit,
-    onExportToSystemCalendar: (CalendarItemEntity) -> Unit
+    onExportToSystemCalendar: (CalendarItemEntity) -> Unit,
+    holidayCountries: Set<String> = setOf("EG"),
+    onToggleHolidayCountry: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditor by remember { mutableStateOf(false) }
+    var showHolidayDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<CalendarItemEntity?>(null) }
 
     val todayEpoch = EpochDayUtils.localTodayEpochDay()
@@ -113,6 +118,14 @@ fun CalendarScreen(
     var displayedYear by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
     var displayedMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH)) }
     var selectedEpochFilter by remember { mutableStateOf<Long?>(null) }
+
+    val monthHolidays = remember(displayedYear, displayedMonth, holidayCountries) {
+        HolidayCatalog.holidaysForMonth(displayedYear, displayedMonth, holidayCountries)
+    }
+    val visibleHolidays = remember(monthHolidays, selectedEpochFilter) {
+        val all = monthHolidays.values.flatten()
+        if (selectedEpochFilter != null) all.filter { it.epochDay == selectedEpochFilter } else all
+    }
 
     val filtered = remember(items, selectedTab, selectedEpochFilter) {
         val targetKind = if (selectedTab == 0) "EVENT" else "SPECIAL_DAY"
@@ -156,6 +169,9 @@ fun CalendarScreen(
                             todayEpoch = todayEpoch,
                             selectedEpochDay = selectedEpochFilter,
                             eventEpochDays = remember(items) { items.map { it.epochDay }.toSet() },
+                            holidayEpochDays = monthHolidays.keys,
+                            holidaysBtnLabel = strings.setHolidaysBtn,
+                            onOpenHolidaysSettings = { showHolidayDialog = true },
                             isArabic = isArabic,
                             onPrevMonth = {
                                 if (displayedMonth == 0) {
@@ -173,6 +189,33 @@ fun CalendarScreen(
                                 selectedEpochFilter = if (selectedEpochFilter == epochDay) null else epochDay
                             }
                         )
+                    }
+                    if (visibleHolidays.isNotEmpty()) {
+                        item(key = "holidays_card") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "🎉 ${strings.setHolidaysBtn}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    visibleHolidays.take(5).forEach { h ->
+                                        Text(
+                                            text = "${EpochDayUtils.formatEpochDayUtc(h.epochDay)} • ${if (isArabic) h.titleAr else h.titleEn}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -522,6 +565,39 @@ fun CalendarScreen(
             )
         }
     }
+
+    if (showHolidayDialog) {
+        AlertDialog(
+            onDismissRequest = { showHolidayDialog = false },
+            title = { Text(strings.setHolidaysBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.holidaysDialogDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HolidayCatalog.availableCountries.forEach { preset ->
+                            val selected = preset.code in holidayCountries
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onToggleHolidayCountry(preset.code) },
+                                label = { Text(if (isArabic) preset.nameAr else preset.nameEn) },
+                                modifier = Modifier.testTag("holiday_country_chip_${preset.code}")
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHolidayDialog = false }) { Text(strings.closeBtn) }
+            }
+        )
+    }
 }
 
 @Composable
@@ -531,6 +607,9 @@ private fun MonthlyCalendarGridCard(
     todayEpoch: Long,
     selectedEpochDay: Long?,
     eventEpochDays: Set<Long>,
+    holidayEpochDays: Set<Long>,
+    holidaysBtnLabel: String,
+    onOpenHolidaysSettings: () -> Unit,
     isArabic: Boolean,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
@@ -561,6 +640,17 @@ private fun MonthlyCalendarGridCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = onOpenHolidaysSettings,
+                    modifier = Modifier.testTag("calendar_set_holidays_button")
+                ) {
+                    Text("🎉 $holidaysBtnLabel", style = MaterialTheme.typography.labelMedium)
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -606,6 +696,7 @@ private fun MonthlyCalendarGridCard(
                             val isSelected = selectedEpochDay == epoch
                             val isToday = todayEpoch == epoch
                             val hasEvent = epoch in eventEpochDays
+                            val hasHoliday = epoch in holidayEpochDays
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -631,18 +722,33 @@ private fun MonthlyCalendarGridCard(
                                     Text(
                                         text = "$dayNum",
                                         style = MaterialTheme.typography.bodySmall.copy(
-                                            fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal
+                                            fontWeight = if (isToday || isSelected || hasHoliday) FontWeight.Bold else FontWeight.Normal
                                         ),
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurface
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                                            hasHoliday -> HeartGlow
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
                                     )
-                                    if (hasEvent) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(5.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isSelected) MaterialTheme.colorScheme.onPrimary else HeartGlow)
-                                        )
+                                    if (hasEvent || hasHoliday) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            if (hasEvent) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary)
+                                                )
+                                            }
+                                            if (hasHoliday) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isSelected) MaterialTheme.colorScheme.onPrimary else HeartGlow)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

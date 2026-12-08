@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.MediaController
+import android.widget.Toast
 import android.widget.VideoView
 import com.example.core.time.EpochDayUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +44,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,10 +55,12 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Favorite
@@ -66,12 +75,12 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Undo
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -93,6 +102,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,12 +111,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -128,6 +140,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -154,9 +167,7 @@ fun ChatScreen(
     onDeleteLocal: (String) -> Unit,
     onToggleFavorite: (ChatMessageEntity) -> Unit,
     onUpdateChatToggles: (Boolean, Boolean) -> Unit,
-    onToggleStickerPack: (String) -> Unit,
-    onExportChatTxt: (Uri) -> Unit,
-    onImportChatTxt: (Uri) -> Unit
+    onToggleStickerPack: (String) -> Unit
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -173,6 +184,9 @@ fun ChatScreen(
     var showGifSelfieModal by remember { mutableStateOf(false) }
     var replyingTo by remember { mutableStateOf<ChatMessageEntity?>(null) }
     var selectedMessageForMenu by remember { mutableStateOf<ChatMessageEntity?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedMsgIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
     var dismissedSuggestionForText by remember { mutableStateOf<String?>(null) }
     var revealedDateMsgIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var playingMsgId by remember { mutableStateOf<String?>(null) }
@@ -180,6 +194,18 @@ fun ChatScreen(
     var playingVideoPath by remember { mutableStateOf<String?>(null) }
 
     val listState = rememberLazyListState()
+
+    val copyToClipboard: (String) -> Unit = { txt ->
+        if (txt.isNotBlank()) {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("baynana_chat", txt))
+            Toast.makeText(
+                context,
+                if (isArabic) "تم النسخ ✓" else "Copied ✓",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -193,14 +219,6 @@ fun ChatScreen(
             onSendFile(it, name)
         }
     }
-
-    val exportTxtLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri -> uri?.let { onExportChatTxt(it) } }
-
-    val importTxtLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { onImportChatTxt(it) } }
 
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -248,14 +266,93 @@ fun ChatScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Chat Top Bar
+        // Chat Top Bar (or Multi-Select Action Bar)
         val partnerDisplayName = formatNameWithNickname(
             settings.partnerName,
-            settings.partnerNickname,
+            settings.partnerCustomNickname.ifBlank { settings.partnerNickname },
             if (isArabic) "شريكك" else "Partner"
         )
         val partnerAvatarFile = settings.partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
-        Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+        if (isSelectionMode) {
+            Surface(
+                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("chat_selection_top_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            isSelectionMode = false
+                            selectedMsgIds = emptySet()
+                        },
+                        modifier = Modifier.testTag("chat_selection_close_btn")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = strings.closeBtn)
+                    }
+                    Text(
+                        text = "${selectedMsgIds.size}",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            selectedMsgIds = if (selectedMsgIds.size == filteredMessages.size && filteredMessages.isNotEmpty()) {
+                                emptySet()
+                            } else {
+                                filteredMessages.map { it.id }.toSet()
+                            }
+                        },
+                        modifier = Modifier.testTag("chat_select_all_btn")
+                    ) {
+                        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.selectAllAction)
+                    }
+                    IconButton(
+                        enabled = selectedMsgIds.isNotEmpty(),
+                        onClick = {
+                            val combined = filteredMessages
+                                .filter { it.id in selectedMsgIds && !it.recalled }
+                                .joinToString("\n") { it.text.ifBlank { it.mediaName ?: it.msgType } }
+                            copyToClipboard(combined)
+                            isSelectionMode = false
+                            selectedMsgIds = emptySet()
+                        },
+                        modifier = Modifier.testTag("chat_copy_selected_btn")
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = strings.copySelectedAction)
+                    }
+                    if (selectedMsgIds.size == 1) {
+                        IconButton(
+                            onClick = {
+                                val target = filteredMessages.firstOrNull { it.id == selectedMsgIds.first() }
+                                if (target != null && !target.recalled) replyingTo = target
+                                isSelectionMode = false
+                                selectedMsgIds = emptySet()
+                            },
+                            modifier = Modifier.testTag("chat_reply_selected_btn")
+                        ) {
+                            Icon(Icons.Default.Reply, contentDescription = strings.replyAction)
+                        }
+                    }
+                    IconButton(
+                        enabled = selectedMsgIds.isNotEmpty(),
+                        onClick = { showBulkDeleteDialog = true },
+                        modifier = Modifier.testTag("chat_delete_selected_btn")
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = strings.deleteForMe)
+                    }
+                }
+            }
+        } else {
+            Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -373,27 +470,20 @@ fun ChatScreen(
                     }
                     DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                         DropdownMenuItem(
+                            text = { Text(strings.selectMessageAction) },
+                            leadingIcon = { Icon(Icons.Default.CheckCircle, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                isSelectionMode = true
+                            },
+                            modifier = Modifier.testTag("chat_menu_select_messages_item")
+                        )
+                        DropdownMenuItem(
                             text = { Text(strings.searchByDate) },
                             leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
                             onClick = {
                                 showMoreMenu = false
                                 showDatePicker = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(strings.exportChatBtn) },
-                            leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
-                            onClick = {
-                                showMoreMenu = false
-                                exportTxtLauncher.launch("Baynana_Chat_History.txt")
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(strings.importChatBtn) },
-                            leadingIcon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
-                            onClick = {
-                                showMoreMenu = false
-                                importTxtLauncher.launch(arrayOf("text/plain", "*/*"))
                             }
                         )
                         DropdownMenuItem(
@@ -417,6 +507,7 @@ fun ChatScreen(
                     }
                 }
             }
+        }
         }
 
         // Search & Date Filter Bar
@@ -484,18 +575,73 @@ fun ChatScreen(
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filteredMessages, key = { it.id }) { msg ->
+                itemsIndexed(filteredMessages, key = { _, m -> m.id }) { index, msg ->
+                    val prevMsg = filteredMessages.getOrNull(index - 1)
+                    val showSeparatorPill = prevMsg == null ||
+                        msg.epochDay != prevMsg.epochDay ||
+                        (msg.createdAt - prevMsg.createdAt) >= 5 * 60_000L
+                    if (showSeparatorPill) {
+                        val sepLabel = remember(msg.createdAt) {
+                            SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault()).format(Date(msg.createdAt))
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .testTag("chat_time_separator_${msg.id}")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                            ) {
+                                Text(
+                                    text = sepLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    val replyTarget = remember(msg.replyToId, messages) {
+                        msg.replyToId?.let { rid -> messages.firstOrNull { it.id == rid } }
+                    }
+
                     ChatBubbleRow(
                         msg = msg,
+                        replyTarget = replyTarget,
+                        partnerName = partnerDisplayName,
                         isArabic = isArabic,
                         strings = strings,
                         isPlayingAudio = playingMsgId == msg.id,
                         showDate = msg.id in revealedDateMsgIds,
-                        onToggleDate = {
-                            revealedDateMsgIds = if (msg.id in revealedDateMsgIds) {
-                                revealedDateMsgIds - msg.id
+                        isSelectionMode = isSelectionMode,
+                        isSelected = msg.id in selectedMsgIds,
+                        onToggleSelect = {
+                            selectedMsgIds = if (msg.id in selectedMsgIds) {
+                                selectedMsgIds - msg.id
                             } else {
-                                revealedDateMsgIds + msg.id
+                                selectedMsgIds + msg.id
+                            }
+                        },
+                        onSwipeReply = {
+                            if (!msg.recalled) replyingTo = msg
+                        },
+                        onToggleDate = {
+                            if (isSelectionMode) {
+                                selectedMsgIds = if (msg.id in selectedMsgIds) {
+                                    selectedMsgIds - msg.id
+                                } else {
+                                    selectedMsgIds + msg.id
+                                }
+                            } else {
+                                revealedDateMsgIds = if (msg.id in revealedDateMsgIds) {
+                                    revealedDateMsgIds - msg.id
+                                } else {
+                                    revealedDateMsgIds + msg.id
+                                }
                             }
                         },
                         onPlayAudio = { path ->
@@ -509,6 +655,9 @@ fun ChatScreen(
                         },
                         onZoomImage = { path -> zoomImagePath = path },
                         onPlayVideo = { path -> playingVideoPath = path },
+                        onRedialCall = { isVideo ->
+                            if (isVideo) onStartVideoCall() else onStartVoiceCall()
+                        },
                         onOpenMenu = { selectedMessageForMenu = msg }
                     )
                 }
@@ -1061,6 +1210,51 @@ fun ChatScreen(
         }
     }
 
+    if (showBulkDeleteDialog) {
+        val selectedList = filteredMessages.filter { it.id in selectedMsgIds }
+        val hasRecallableMine = selectedList.any { it.senderId == "ME" && !it.recalled }
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteDialog = false },
+            title = { Text("${strings.deleteBtn} (${selectedList.size})") },
+            text = {
+                Column {
+                    if (hasRecallableMine) {
+                        TextButton(
+                            onClick = {
+                                selectedList.filter { it.senderId == "ME" && !it.recalled }
+                                    .forEach { onRecallMessage(it.id) }
+                                showBulkDeleteDialog = false
+                                isSelectionMode = false
+                                selectedMsgIds = emptySet()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Undo, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.recallForBoth)
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            selectedList.forEach { onDeleteLocal(it.id) }
+                            showBulkDeleteDialog = false
+                            isSelectionMode = false
+                            selectedMsgIds = emptySet()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.deleteForMe)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBulkDeleteDialog = false }) { Text(strings.cancelBtn) }
+            }
+        )
+    }
+
     selectedMessageForMenu?.let { msg ->
         AlertDialog(
             onDismissRequest = { selectedMessageForMenu = null },
@@ -1069,14 +1263,39 @@ fun ChatScreen(
                 Column {
                     TextButton(
                         onClick = {
-                            replyingTo = msg
+                            isSelectionMode = true
+                            selectedMsgIds = selectedMsgIds + msg.id
                             selectedMessageForMenu = null
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Reply, contentDescription = null)
+                        Icon(Icons.Default.CheckCircle, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(strings.replyAction)
+                        Text(strings.selectMessageAction)
+                    }
+                    if (!msg.recalled) {
+                        TextButton(
+                            onClick = {
+                                copyToClipboard(msg.text.ifBlank { msg.mediaName ?: msg.msgType })
+                                selectedMessageForMenu = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.copyAction)
+                        }
+                        TextButton(
+                            onClick = {
+                                replyingTo = msg
+                                selectedMessageForMenu = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Reply, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.replyAction)
+                        }
                     }
                     TextButton(
                         onClick = {
@@ -1225,25 +1444,58 @@ fun VideoPlayerDialog(
 @Composable
 private fun ChatBubbleRow(
     msg: ChatMessageEntity,
+    replyTarget: ChatMessageEntity?,
+    partnerName: String,
     isArabic: Boolean,
     strings: AppStrings,
     isPlayingAudio: Boolean,
     showDate: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onSwipeReply: () -> Unit,
     onToggleDate: () -> Unit,
     onPlayAudio: (String) -> Unit,
     onZoomImage: (String) -> Unit,
     onPlayVideo: (String) -> Unit,
+    onRedialCall: (Boolean) -> Unit,
     onOpenMenu: () -> Unit
 ) {
     val isMe = msg.senderId == "ME"
     val timeText = remember(msg.createdAt) {
-        SimpleDateFormat("yyyy-MM-dd • HH:mm", Locale.getDefault()).format(Date(msg.createdAt))
+        SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault()).format(Date(msg.createdAt))
     }
+    var swipeOffsetX by remember(msg.id) { mutableFloatStateOf(0f) }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(swipeOffsetX.roundToInt(), 0) }
+            .pointerInput(msg.id, msg.recalled, isSelectionMode) {
+                if (!msg.recalled && !isSelectionMode) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (swipeOffsetX > 70f) onSwipeReply()
+                            swipeOffsetX = 0f
+                        },
+                        onDragCancel = { swipeOffsetX = 0f }
+                    ) { _, dragAmount ->
+                        if (dragAmount > 0f || swipeOffsetX > 0f) {
+                            swipeOffsetX = (swipeOffsetX + dragAmount).coerceIn(0f, 110f)
+                        }
+                    }
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
     ) {
+        if (isSelectionMode && !isMe) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onToggleSelect() },
+                modifier = Modifier.padding(end = 4.dp)
+            )
+        }
         Column(horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
             val sticker = RomanticStickerCatalog.findById(msg.stickerId)
             if (!msg.recalled && (msg.msgType == "STICKER" || msg.msgType == "ANIMATED_EMOJI" || msg.msgType == "HEART_BURST") && sticker != null) {
@@ -1270,11 +1522,42 @@ private fun ChatBubbleRow(
                         bottomEnd = if (isMe) 6.dp else 20.dp
                     ),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isMe) MaterialTheme.colorScheme.primaryContainer
+                        containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                        else if (isMe) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceVariant
                     )
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
+                        if (!msg.recalled && replyTarget != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    Text(
+                                        text = if (replyTarget.senderId == "ME") {
+                                            if (isArabic) "أنت" else "You"
+                                        } else {
+                                            partnerName
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = if (replyTarget.recalled) strings.recalledPlaceholder
+                                        else replyTarget.text.ifBlank { replyTarget.mediaName ?: replyTarget.msgType },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                         if (msg.recalled) {
                             Text(
                                 text = strings.recalledPlaceholder,
@@ -1361,6 +1644,57 @@ private fun ChatBubbleRow(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
+                        } else if (msg.msgType == "CALL") {
+                            val parts = msg.text.split("|")
+                            val outcome = parts.getOrElse(0) { "ANSWERED" }
+                            val dur = parts.getOrElse(1) { "00:00" }
+                            val isVid = parts.getOrElse(2) { "VOICE" }.equals("VIDEO", ignoreCase = true)
+                            val labelText = when (outcome) {
+                                "ANSWERED" -> {
+                                    val base = if (isVid) strings.callVideoAnsweredLabel else strings.callVoiceAnsweredLabel
+                                    "$base • $dur"
+                                }
+                                "CANCELED" -> strings.callCanceledLabel
+                                "MISSED" -> strings.callMissedLabel
+                                else -> strings.callNoAnswerLabel
+                            }
+                            val isBadOutcome = outcome == "MISSED" || outcome == "NO_ANSWER"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = { onRedialCall(isVid) },
+                                        onLongClick = onOpenMenu
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("chat_call_history_${msg.id}")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isBadOutcome) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isVid) Icons.Default.Videocam else Icons.Default.Call,
+                                            contentDescription = labelText,
+                                            tint = if (isBadOutcome) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = labelText,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isBadOutcome) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         } else if (msg.msgType == "FILE") {
                             Text("📎 ${msg.mediaName ?: msg.text}", style = MaterialTheme.typography.bodyMedium)
                         } else {
@@ -1381,6 +1715,13 @@ private fun ChatBubbleRow(
             if (isMe && !msg.recalled) {
                 MessageStatusHearts(status = msg.status)
             }
+        }
+        if (isSelectionMode && isMe) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onToggleSelect() },
+                modifier = Modifier.padding(start = 4.dp)
+            )
         }
     }
 }

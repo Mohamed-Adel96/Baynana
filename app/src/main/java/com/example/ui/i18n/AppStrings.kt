@@ -134,8 +134,13 @@ interface AppStrings {
     val recallForBoth: String
     val deleteForMe: String
     val replyAction: String
+    val selectMessageAction: String
+    val selectAllAction: String
+    val copyAction: String
+    val copySelectedAction: String
     val saveFavorite: String
     val removeFavorite: String
+    val chatBackupTitle: String
     val noFavoritesChatMsg: String
     val emptyChatTitle: String
     val emptyChatBody: String
@@ -277,7 +282,36 @@ interface AppStrings {
     val webAccessRejectBtn: String
     val webAccessCodeTitle: String
     val webAccessCodeBody: String
+    val trustedBrowsersTitle: String
+    val removeTrustedBrowserConfirm: String
+    val scanBrowserQrBtn: String
+    val noTrustedBrowsersMsg: String
+    val lessThanOneDayLabel: String
+    val callEndedMsg: String
+    val partnerCustomNicknameLabel: String
+    val statusEmojiLabel: String
     val wrongPinLockedPrefix: String
+    val emptyHomeCoverPrompt: String
+    val homeSpecialDayPickerTitle: String
+    val homeSpecialDayPickerSubtitle: String
+    val pinSpecialDayForHomeBtn: String
+    val openFullCalendarBtn: String
+    val setHolidaysBtn: String
+    val holidaysDialogDesc: String
+    val callVoiceAnsweredLabel: String
+    val callVideoAnsweredLabel: String
+    val callCanceledLabel: String
+    val callNoAnswerLabel: String
+    val callMissedLabel: String
+    val alertSettingsTitle: String
+    val notifyChatLabel: String
+    val notifyCallsLabel: String
+    val notifyCalendarLabel: String
+    val notifyHeartLabel: String
+    val enableLoginAlertLabel: String
+    val enableLoginAlertDesc: String
+    val registeredDateLabel: String
+    val lastAccessDateLabel: String
     val saveBtn: String
     val cancelBtn: String
     val closeBtn: String
@@ -407,12 +441,17 @@ object EgyptianArabicStrings : AppStrings {
     override val stickerSuggestionsDesc = "اقترح ملصقات مناسبة تلقائياً أثناء الكتابة"
     override val exportChatBtn = "تصدير الشات (TXT)"
     override val importChatBtn = "استيراد الشات"
-    override val recalledPlaceholder = "تم سحب الرسالة دي"
-    override val recallForBoth = "سحب عند الطرفين"
+    override val recalledPlaceholder = "تم مسح الرسالة دي"
+    override val recallForBoth = "مسح من عند الطرفين"
     override val deleteForMe = "مسح من عندي بس"
     override val replyAction = "رد"
+    override val selectMessageAction = "تحديد الرسالة"
+    override val selectAllAction = "تحديد الكل"
+    override val copyAction = "نسخ الرسالة"
+    override val copySelectedAction = "نسخ المحدد"
     override val saveFavorite = "حفظ في المفضلة"
     override val removeFavorite = "إزالة من المفضلة"
+    override val chatBackupTitle = "تصدير واستيراد الشات"
     override val noFavoritesChatMsg = "مفيش رسايل أو وسائط في المفضلة لسه"
     override val emptyChatTitle = "الشات مستني أول كلمة"
     override val emptyChatBody = "ابعت رسالة، ملصق متحرك، سيلفي GIF أو رسالة صوتية — كله مشفر بينكم بس."
@@ -548,7 +587,36 @@ object EgyptianArabicStrings : AppStrings {
     override val webAccessRejectBtn = "رفض"
     override val webAccessCodeTitle = "كود دخول المتصفح (5 أرقام)"
     override val webAccessCodeBody = "اكتب الكود ده في المتصفح خلال 3 دقايق عشان تفتح التطبيق (بيشتغل مرة واحدة بس):"
+    override val trustedBrowsersTitle = "الأجهزة والمتصفحات المتصلة"
+    override val removeTrustedBrowserConfirm = "هل متأكد إنك عايز تفصل الجهاز والمتصفح ده؟"
+    override val scanBrowserQrBtn = "مسح QR المتصفح"
+    override val noTrustedBrowsersMsg = "مفيش أجهزة أو متصفحات متصلة لسه"
+    override val lessThanOneDayLabel = "أقل من يوم"
+    override val callEndedMsg = "تم إنهاء المكالمة"
+    override val partnerCustomNicknameLabel = "اسم دلع الشريك (اختياري)"
+    override val statusEmojiLabel = "إيموجي الحالة"
     override val wrongPinLockedPrefix = "جربت كتير — استنى شوية:"
+    override val emptyHomeCoverPrompt = "الشاشة الرئيسية مشتركة بينكم — اضغط لرفع صورة ليكم سوا 💞"
+    override val homeSpecialDayPickerTitle = "اليوم المميز على الرئيسية"
+    override val homeSpecialDayPickerSubtitle = "اختر يوم مميز يظهر عداده في الشاشة الرئيسية أو أضف يوم جديد"
+    override val pinSpecialDayForHomeBtn = "تثبيت على الرئيسية"
+    override val openFullCalendarBtn = "فتح التقويم بالكامل"
+    override val setHolidaysBtn = "الأعياد الرسمية"
+    override val holidaysDialogDesc = "اختر لحد دولتين لعرض الأعياد والمناسبات الرسمية في التقويم"
+    override val callVoiceAnsweredLabel = "مكالمة صوتية"
+    override val callVideoAnsweredLabel = "مكالمة فيديو"
+    override val callCanceledLabel = "تم إلغاء المكالمة"
+    override val callNoAnswerLabel = "مفيش رد"
+    override val callMissedLabel = "مكالمة فائتة"
+    override val alertSettingsTitle = "إعدادات التنبيهات والإشعارات"
+    override val notifyChatLabel = "إشعارات الرسائل والجوابات"
+    override val notifyCallsLabel = "تنبيهات المكالمات الواردة"
+    override val notifyCalendarLabel = "تذكير المواعيد والأيام المميزة"
+    override val notifyHeartLabel = "تنبيهات نبضة القلب والشريك"
+    override val enableLoginAlertLabel = "تنبيه دخول المتصفح"
+    override val enableLoginAlertDesc = "يبعتلك إشعار فوراً لو في متصفح أو جهاز جديد فتح حسابك"
+    override val registeredDateLabel = "تاريخ التسجيل"
+    override val lastAccessDateLabel = "آخر دخول"
     override val saveBtn = "حفظ"
     override val cancelBtn = "إلغاء"
     override val closeBtn = "إغلاق"
@@ -678,12 +746,17 @@ object EnglishStrings : AppStrings {
     override val stickerSuggestionsDesc = "Suggest matching stickers automatically while typing"
     override val exportChatBtn = "Export Chat (.txt)"
     override val importChatBtn = "Import Chat"
-    override val recalledPlaceholder = "This message was recalled"
-    override val recallForBoth = "Recall for Both"
+    override val recalledPlaceholder = "This message was deleted"
+    override val recallForBoth = "Delete for Both"
     override val deleteForMe = "Delete for Me"
     override val replyAction = "Reply"
+    override val selectMessageAction = "Select Message"
+    override val selectAllAction = "Select All"
+    override val copyAction = "Copy Message"
+    override val copySelectedAction = "Copy Selected"
     override val saveFavorite = "Add to Favorites"
     override val removeFavorite = "Remove from Favorites"
+    override val chatBackupTitle = "Export & Import Chat"
     override val noFavoritesChatMsg = "No favorite messages yet"
     override val emptyChatTitle = "Your private chat awaits"
     override val emptyChatBody = "Send an encrypted message, animated sticker, GIF selfie, or voice note."
@@ -819,7 +892,36 @@ object EnglishStrings : AppStrings {
     override val webAccessRejectBtn = "Reject"
     override val webAccessCodeTitle = "5-Digit Browser Code"
     override val webAccessCodeBody = "Enter this one-time code in your browser within 3 minutes:"
+    override val trustedBrowsersTitle = "Connected Browsers & Devices"
+    override val removeTrustedBrowserConfirm = "Disconnect this browser device?"
+    override val scanBrowserQrBtn = "Scan Browser QR"
+    override val noTrustedBrowsersMsg = "No connected browsers yet"
+    override val lessThanOneDayLabel = "Less than a day"
+    override val callEndedMsg = "Call ended"
+    override val partnerCustomNicknameLabel = "Partner's Nickname (optional)"
+    override val statusEmojiLabel = "Status Emoji"
     override val wrongPinLockedPrefix = "Too many tries — wait:"
+    override val emptyHomeCoverPrompt = "This Home screen is shared with your partner — tap to add a photo of the two of you 💞"
+    override val homeSpecialDayPickerTitle = "Home Special Day"
+    override val homeSpecialDayPickerSubtitle = "Select a special day to display its counter on Home, or add a new one"
+    override val pinSpecialDayForHomeBtn = "Show on Home"
+    override val openFullCalendarBtn = "Open Full Calendar"
+    override val setHolidaysBtn = "Set Holidays"
+    override val holidaysDialogDesc = "Choose up to 2 holiday calendars to show on your monthly grid"
+    override val callVoiceAnsweredLabel = "Voice Call"
+    override val callVideoAnsweredLabel = "Video Call"
+    override val callCanceledLabel = "Canceled"
+    override val callNoAnswerLabel = "No answer"
+    override val callMissedLabel = "Missed call"
+    override val alertSettingsTitle = "Alert & Notification Settings"
+    override val notifyChatLabel = "Messages & Love Letters"
+    override val notifyCallsLabel = "Incoming Calls"
+    override val notifyCalendarLabel = "Calendar & Special Day Alerts"
+    override val notifyHeartLabel = "Heart Pulse & Partner Activity"
+    override val enableLoginAlertLabel = "Enable Login Alert"
+    override val enableLoginAlertDesc = "Notify me immediately whenever a new browser logs into Baynana"
+    override val registeredDateLabel = "Registered"
+    override val lastAccessDateLabel = "Last Access"
     override val saveBtn = "Save"
     override val cancelBtn = "Cancel"
     override val closeBtn = "Close"

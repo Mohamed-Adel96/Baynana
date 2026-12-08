@@ -2,11 +2,15 @@ package com.example.core.web
 
 import android.content.Context
 import android.util.Base64
+import com.example.core.crypto.QrCodeUtils
 import com.example.core.time.EpochDayUtils
+import com.example.core.time.HolidayCatalog
 import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.db.BaynanaDatabase
 import com.example.data.prefs.AppPreferencesStore
+import com.example.data.prefs.TrustedWebDevice
 import com.example.data.prefs.formatNameWithNickname
+import com.example.ui.components.SafeEmojiCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,7 +47,8 @@ data class WebApprovalRequest(
     val requestId: String,
     val clientIp: String,
     val browserLabel: String,
-    val requestedAt: Long
+    val requestedAt: Long,
+    val deviceName: String = "Browser"
 )
 
 data class WebPinChallenge(
@@ -51,7 +56,8 @@ data class WebPinChallenge(
     val code5: String,
     val clientIp: String,
     val browserLabel: String,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val deviceName: String = "Browser"
 )
 
 private data class ApprovedChallengeState(
@@ -59,14 +65,21 @@ private data class ApprovedChallengeState(
     val code5: String,
     val clientIp: String,
     val browserLabel: String,
+    val deviceName: String,
     val expiresAt: Long,
     var failedAttempts: Int = 0
+)
+
+private data class AuthorizedTokenState(
+    val rawToken: String,
+    val expiresAt: Long
 )
 
 private data class WebSessionState(
     val tokenBytes: ByteArray,
     val clientIp: String,
     val browserLabel: String,
+    val deviceName: String,
     val createdAt: Long,
     @Volatile var expiresAt: Long
 )
@@ -79,6 +92,7 @@ class LocalWebPortalServer(
     private val isAppLockedProvider: () -> Boolean,
     private val isPartnerOnlineProvider: () -> Boolean,
     private val isArabicProvider: () -> Boolean,
+    private val verifyAppPinProvider: (String) -> Boolean = { false },
     private val onSendChatText: (String) -> Unit,
     private val onSendHeartPulse: () -> Unit,
     private val onSaveNote: (title: String, content: String, mode: String) -> Unit,
@@ -120,19 +134,35 @@ class LocalWebPortalServer(
         nickname: String?,
         mood: String?,
         statusMessage: String?,
+        statusEmoji: String?,
         weather: String?,
         governorate: String?,
         city: String?,
         themeMode: String?,
         languageMode: String?
-    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     private val onClearNotifications: () -> Unit = {},
-    private val onMarkNotificationsRead: () -> Unit = {}
+    private val onMarkNotificationsRead: () -> Unit = {},
+    private val onBrowserApprovalRequested: (WebApprovalRequest) -> Unit = {},
+    private val onNewBrowserLogin: (TrustedWebDevice) -> Unit = {},
+    private val onUpdateExtendedProfile: (gender: String?, partnerCustomNickname: String?) -> Unit = { _, _ -> },
+    private val onToggleHolidayCountry: (countryCode: String) -> Unit = {},
+    private val onPinSpecialDay: (itemId: String) -> Unit = {},
+    private val onUpdateAlertSettings: (
+        notifyChat: Boolean,
+        notifyCalls: Boolean,
+        notifyCalendar: Boolean,
+        notifyHeartPulse: Boolean,
+        loginAlertEnabled: Boolean,
+        previewDayCountInNotif: Boolean,
+        tempUnit: String
+    ) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     private val random = SecureRandom()
     private val pendingQueue = ConcurrentHashMap<String, WebApprovalRequest>()
     private val rejectedRequests = ConcurrentHashMap<String, Long>()
     private val challenges = ConcurrentHashMap<String, ApprovedChallengeState>()
+    private val authorizedTokens = ConcurrentHashMap<String, AuthorizedTokenState>()
     private val sessions = ConcurrentHashMap<String, WebSessionState>()
     private val stateLock = Any()
 
@@ -157,7 +187,7 @@ class LocalWebPortalServer(
 
     fun start(preferredPort: Int = DEFAULT_WEB_PORT) {
         if (_isRunning.value && serverSocket?.isClosed == false) return
-        stop()
+        stopTransientOnly()
         val pool = Executors.newFixedThreadPool(MAX_WORKERS)
         workerPool = pool
 
@@ -196,6 +226,10 @@ class LocalWebPortalServer(
     }
 
     fun stop() {
+        stopTransientOnly()
+    }
+
+    private fun stopTransientOnly() {
         _isRunning.value = false
         acceptJob?.cancel()
         acceptJob = null
@@ -203,7 +237,14 @@ class LocalWebPortalServer(
         serverSocket = null
         runCatching { workerPool?.shutdownNow() }
         workerPool = null
-        revokeAllSessionsAndPending()
+        synchronized(stateLock) {
+            pendingQueue.clear()
+            rejectedRequests.clear()
+            challenges.clear()
+            authorizedTokens.clear()
+            _pendingApproval.value = null
+            _activeChallenge.value = null
+        }
     }
 
     fun revokeAllSessionsAndPending() {
@@ -211,10 +252,32 @@ class LocalWebPortalServer(
             pendingQueue.clear()
             rejectedRequests.clear()
             challenges.clear()
+            authorizedTokens.clear()
             sessions.clear()
             _pendingApproval.value = null
             _activeChallenge.value = null
             _activeSessionCount.value = 0
+        }
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                prefs.clearTrustedWebDevices()
+            }
+        }
+    }
+
+    fun revokeTokenHash(tokenHash: String) {
+        if (tokenHash.isBlank()) return
+        synchronized(stateLock) {
+            sessions.remove(tokenHash)
+            _activeSessionCount.value = sessions.size
+        }
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                val devices = prefs.settingsFlow.first().trustedWebDevices
+                devices.filter { it.tokenHash == tokenHash }.forEach { dev ->
+                    prefs.removeTrustedWebDevice(dev.id)
+                }
+            }
         }
     }
 
@@ -228,6 +291,7 @@ class LocalWebPortalServer(
                 code5 = code5,
                 clientIp = req.clientIp,
                 browserLabel = req.browserLabel,
+                deviceName = req.deviceName,
                 expiresAt = expiresAt,
                 failedAttempts = 0
             )
@@ -237,7 +301,8 @@ class LocalWebPortalServer(
                 code5 = code5,
                 clientIp = req.clientIp,
                 browserLabel = req.browserLabel,
-                expiresAt = expiresAt
+                expiresAt = expiresAt,
+                deviceName = req.deviceName
             )
             _activeChallenge.value = uiChallenge
             refreshNextPendingLocked()
@@ -245,10 +310,63 @@ class LocalWebPortalServer(
         }
     }
 
+    fun authorizeRequestDirectly(requestId: String): Boolean {
+        val cleanId = requestId.trim()
+        if (cleanId.isBlank()) return false
+        val now = System.currentTimeMillis()
+        var registeredDevice: TrustedWebDevice? = null
+        synchronized(stateLock) {
+            pruneExpiredLocked(now)
+            val fromPending = pendingQueue.remove(cleanId)
+            val fromChallenge = challenges.remove(cleanId)
+            if (fromPending == null && fromChallenge == null) {
+                return false
+            }
+            val clientIp = fromPending?.clientIp ?: fromChallenge!!.clientIp
+            val browserLabel = fromPending?.browserLabel ?: fromChallenge!!.browserLabel
+            val deviceName = fromPending?.deviceName ?: fromChallenge!!.deviceName
+            val rawToken = randomHex(32)
+            val tokenKey = sha256Hex(rawToken)
+            sessions[tokenKey] = WebSessionState(
+                tokenBytes = rawToken.toByteArray(Charsets.US_ASCII),
+                clientIp = clientIp,
+                browserLabel = browserLabel,
+                deviceName = deviceName,
+                createdAt = now,
+                expiresAt = now + SESSION_TTL_MS
+            )
+            authorizedTokens[cleanId] = AuthorizedTokenState(
+                rawToken = rawToken,
+                expiresAt = now + CHALLENGE_TTL_MS
+            )
+            if (_activeChallenge.value?.requestId == cleanId) {
+                _activeChallenge.value = null
+            }
+            refreshNextPendingLocked()
+            _activeSessionCount.value = sessions.size
+            registeredDevice = TrustedWebDevice(
+                deviceName = deviceName,
+                browserName = browserLabel,
+                clientIp = clientIp,
+                tokenHash = tokenKey,
+                pairedAt = now,
+                lastSeenAt = now
+            )
+        }
+        registeredDevice?.let { dev ->
+            scope.launch(Dispatchers.IO) {
+                prefs.addOrUpdateTrustedWebDevice(dev)
+                onNewBrowserLogin(dev)
+            }
+        }
+        return true
+    }
+
     fun rejectPendingRequest(requestId: String) {
         synchronized(stateLock) {
             pendingQueue.remove(requestId)
             challenges.remove(requestId)
+            authorizedTokens.remove(requestId)
             rejectedRequests[requestId] = System.currentTimeMillis() + 5 * 60_000L
             if (_activeChallenge.value?.requestId == requestId) {
                 _activeChallenge.value = null
@@ -362,14 +480,23 @@ class LocalWebPortalServer(
             req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> {
                 writeHtmlResponse(out, 200, buildWebPortalHtml())
             }
+            req.method == "GET" && (req.path == "/logo.svg" || req.path == "/favicon.ico") -> {
+                writeBytesResponse(out, 200, "image/svg+xml; charset=utf-8", BAYNANA_LOGO_SVG.toByteArray(Charsets.UTF_8))
+            }
             req.method == "POST" && req.path == "/api/auth/request" -> {
                 handleAuthRequest(req, out)
             }
             req.method == "GET" && req.path == "/api/auth/status" -> {
                 handleAuthStatus(req, out)
             }
+            req.method == "GET" && req.path == "/api/auth/qr.svg" -> {
+                handleAuthQrSvg(req, out)
+            }
             req.method == "POST" && req.path == "/api/auth/verify" -> {
                 handleAuthVerify(req, out)
+            }
+            req.method == "POST" && req.path == "/api/auth/resume" -> {
+                handleAuthResume(req, out)
             }
             req.method == "POST" && req.path == "/api/auth/logout" -> {
                 val sessionKey = authenticateRequest(req)
@@ -385,10 +512,6 @@ class LocalWebPortalServer(
                 val sessionKey = authenticateRequest(req)
                 if (sessionKey == null) {
                     writeJsonResponse(out, 401, JSONObject().put("error", "Unauthorized"))
-                    return
-                }
-                if (isAppLockedProvider()) {
-                    writeJsonResponse(out, 423, JSONObject().put("error", "Phone app locked"))
                     return
                 }
                 when {
@@ -409,9 +532,12 @@ class LocalWebPortalServer(
                     req.method == "POST" && req.path == "/api/note/action" -> handlePostNoteAction(req, out)
                     req.method == "POST" && req.path == "/api/calendar/save" -> handlePostCalendar(req, out)
                     req.method == "POST" && req.path == "/api/calendar/delete" -> handlePostCalendarDelete(req, out)
+                    req.method == "POST" && req.path == "/api/calendar/pin" -> handlePostCalendarPin(req, out)
+                    req.method == "POST" && req.path == "/api/calendar/holidays" -> handlePostHolidayToggle(req, out)
                     req.method == "POST" && req.path == "/api/letter/send" -> handlePostLetterSend(req, out)
                     req.method == "POST" && req.path == "/api/letter/open" -> handlePostLetterOpen(req, out)
                     req.method == "POST" && req.path == "/api/profile/update" -> handlePostProfileUpdate(req, out)
+                    req.method == "POST" && req.path == "/api/settings/update" -> handlePostAlertSettingsUpdate(req, out)
                     req.method == "POST" && req.path == "/api/notifications/clear" -> {
                         onClearNotifications()
                         writeJsonResponse(out, 200, JSONObject().put("ok", true))
@@ -428,11 +554,9 @@ class LocalWebPortalServer(
     }
 
     private fun handleAuthRequest(req: ParsedHttpRequest, out: OutputStream) {
-        if (isAppLockedProvider()) {
-            writeJsonResponse(out, 423, JSONObject().put("error", "Unlock Baynana on your phone first"))
-            return
-        }
-        val ua = sanitizeBrowserLabel(req.headers["user-agent"].orEmpty())
+        val rawUa = req.headers["user-agent"].orEmpty()
+        val ua = sanitizeBrowserLabel(rawUa)
+        val devName = parseDeviceName(rawUa)
         val now = System.currentTimeMillis()
         synchronized(stateLock) {
             pruneExpiredLocked(now)
@@ -458,10 +582,12 @@ class LocalWebPortalServer(
                 requestId = requestId,
                 clientIp = req.remoteIp,
                 browserLabel = ua,
-                requestedAt = now
+                requestedAt = now,
+                deviceName = devName
             )
             pendingQueue[requestId] = approval
             refreshNextPendingLocked()
+            onBrowserApprovalRequested(approval)
             writeJsonResponse(
                 out,
                 200,
@@ -472,6 +598,17 @@ class LocalWebPortalServer(
         }
     }
 
+    private fun handleAuthQrSvg(req: ParsedHttpRequest, out: OutputStream) {
+        val requestId = req.query["requestId"].orEmpty().trim()
+        val safeId = requestId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        if (safeId.isBlank()) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Missing requestId"))
+            return
+        }
+        val svg = QrCodeUtils.generateQrSvg("BAYNANA_WEB:$safeId", sizePx = 240)
+        writeBytesResponse(out, 200, "image/svg+xml; charset=utf-8", svg.toByteArray(Charsets.UTF_8))
+    }
+
     private fun handleAuthStatus(req: ParsedHttpRequest, out: OutputStream) {
         val requestId = req.query["requestId"].orEmpty()
         if (requestId.isBlank()) {
@@ -479,33 +616,69 @@ class LocalWebPortalServer(
             return
         }
         val now = System.currentTimeMillis()
-        val status = synchronized(stateLock) {
+        val pinRequired = runCatching {
+            runBlocking(Dispatchers.IO) { prefs.settingsFlow.first().pinLockEnabled }
+        }.getOrDefault(false)
+
+        val payload = synchronized(stateLock) {
             pruneExpiredLocked(now)
+            val authEntry = authorizedTokens[requestId]
             when {
-                pendingQueue.containsKey(requestId) -> "PENDING"
-                challenges.containsKey(requestId) -> "AWAITING_CODE"
-                rejectedRequests.containsKey(requestId) -> "REJECTED"
-                else -> "EXPIRED"
+                authEntry != null && now <= authEntry.expiresAt -> {
+                    authorizedTokens[requestId] = authEntry.copy(
+                        expiresAt = minOf(authEntry.expiresAt, now + 15_000L)
+                    )
+                    JSONObject()
+                        .put("status", "AUTHORIZED")
+                        .put("token", authEntry.rawToken)
+                }
+                pendingQueue.containsKey(requestId) -> JSONObject().put("status", "PENDING")
+                challenges.containsKey(requestId) -> JSONObject()
+                    .put("status", "AWAITING_CODE")
+                    .put("requirePin", pinRequired)
+                rejectedRequests.containsKey(requestId) -> JSONObject().put("status", "REJECTED")
+                else -> JSONObject().put("status", "EXPIRED")
             }
         }
-        writeJsonResponse(out, 200, JSONObject().put("status", status))
+        writeJsonResponse(out, 200, payload)
+    }
+
+    private fun handleAuthResume(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val bodyToken = json?.optString("token", "")?.trim().orEmpty()
+        val headerAuth = req.headers["authorization"].orEmpty()
+        val rawToken = when {
+            bodyToken.length >= 32 -> bodyToken
+            headerAuth.startsWith("Bearer ", ignoreCase = true) -> headerAuth.substring(7).trim()
+            else -> ""
+        }
+        val sessionKey = authenticateToken(rawToken, req.remoteIp, req.headers["user-agent"].orEmpty())
+        if (sessionKey != null) {
+            writeJsonResponse(out, 200, JSONObject().put("ok", true))
+        } else {
+            writeJsonResponse(out, 401, JSONObject().put("ok", false))
+        }
     }
 
     private fun handleAuthVerify(req: ParsedHttpRequest, out: OutputStream) {
-        if (isAppLockedProvider()) {
-            writeJsonResponse(out, 423, JSONObject().put("error", "App locked"))
-            return
-        }
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val requestId = json?.optString("requestId", "").orEmpty()
         val rawCode = json?.optString("code", "").orEmpty()
+        val appPin = json?.optString("appPin", "")?.trim().orEmpty()
         val code5 = rawCode.filter { it.isDigit() }
         if (requestId.isBlank() || code5.length != 5) {
             writeJsonResponse(out, 400, JSONObject().put("ok", false).put("error", "Invalid code format"))
             return
         }
 
+        val pinRequired = runCatching {
+            runBlocking(Dispatchers.IO) { prefs.settingsFlow.first().pinLockEnabled }
+        }.getOrDefault(false)
+
         val now = System.currentTimeMillis()
+        var registeredDevice: TrustedWebDevice? = null
+        var rawTokenIssued = ""
+
         synchronized(stateLock) {
             pruneExpiredLocked(now)
             val ch = challenges[requestId]
@@ -513,6 +686,15 @@ class LocalWebPortalServer(
                 challenges.remove(requestId)
                 if (_activeChallenge.value?.requestId == requestId) _activeChallenge.value = null
                 writeJsonResponse(out, 403, JSONObject().put("ok", false).put("error", "EXPIRED"))
+                return
+            }
+
+            if (pinRequired && !verifyAppPinProvider(appPin)) {
+                writeJsonResponse(
+                    out,
+                    401,
+                    JSONObject().put("ok", false).put("error", "WRONG_APP_PIN")
+                )
                 return
             }
 
@@ -546,24 +728,40 @@ class LocalWebPortalServer(
 
             challenges.remove(requestId)
             if (_activeChallenge.value?.requestId == requestId) _activeChallenge.value = null
-            val rawToken = randomHex(32)
-            val tokenKey = sha256Hex(rawToken)
+            rawTokenIssued = randomHex(32)
+            val tokenKey = sha256Hex(rawTokenIssued)
             sessions[tokenKey] = WebSessionState(
-                tokenBytes = rawToken.toByteArray(Charsets.US_ASCII),
+                tokenBytes = rawTokenIssued.toByteArray(Charsets.US_ASCII),
                 clientIp = req.remoteIp,
                 browserLabel = ch.browserLabel,
+                deviceName = ch.deviceName,
                 createdAt = now,
                 expiresAt = now + SESSION_TTL_MS
             )
             _activeSessionCount.value = sessions.size
-            writeJsonResponse(
-                out,
-                200,
-                JSONObject()
-                    .put("ok", true)
-                    .put("token", rawToken)
+            registeredDevice = TrustedWebDevice(
+                deviceName = ch.deviceName,
+                browserName = ch.browserLabel,
+                clientIp = req.remoteIp,
+                tokenHash = tokenKey,
+                pairedAt = now,
+                lastSeenAt = now
             )
         }
+
+        registeredDevice?.let { dev ->
+            scope.launch(Dispatchers.IO) {
+                prefs.addOrUpdateTrustedWebDevice(dev)
+                onNewBrowserLogin(dev)
+            }
+        }
+        writeJsonResponse(
+            out,
+            200,
+            JSONObject()
+                .put("ok", true)
+                .put("token", rawTokenIssued)
+        )
     }
 
     private fun formatDayOrNightTempLabel(
@@ -571,8 +769,7 @@ class LocalWebPortalServer(
         maxC: Double?,
         minC: Double?,
         unit: String,
-        isDaytime: Boolean,
-        isArabic: Boolean
+        isDaytime: Boolean
     ): String {
         val conv: (Double) -> Int = { c ->
             if (unit.equals("F", ignoreCase = true)) ((c * 9.0 / 5.0) + 32.0).roundToInt()
@@ -582,11 +779,7 @@ class LocalWebPortalServer(
         val cur = tempC?.let { "${conv(it)}$u" }
         val ext = if (isDaytime) maxC else minC
         val extLabel = ext?.let {
-            if (isDaytime) {
-                if (isArabic) "العظمى ↑${conv(it)}$u" else "High ↑${conv(it)}$u"
-            } else {
-                if (isArabic) "الصغرى ↓${conv(it)}$u" else "Low ↓${conv(it)}$u"
-            }
+            if (isDaytime) "↑${conv(it)}$u" else "↓${conv(it)}$u"
         }
         return listOfNotNull(cur, extLabel).joinToString(" • ")
     }
@@ -602,17 +795,30 @@ class LocalWebPortalServer(
             val pinnedSpecial = calList.firstOrNull { it.kind == "SPECIAL_DAY" && it.showOnHome }
                 ?: calList.firstOrNull { it.kind == "SPECIAL_DAY" }
             val pinnedText = pinnedSpecial?.let { item ->
+                val rawAnchor = if (item.id == "special_first_day") {
+                    s.lastPairedAt.takeIf { it > 0L } ?: item.updatedAt
+                } else {
+                    0L
+                }
+                val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == item.epochDay) {
+                    rawAnchor
+                } else {
+                    0L
+                }
                 val state = EpochDayUtils.computeSpecialDayCounter(
                     epochDay = item.epochDay,
                     countFromDayOne = item.countFromDayOne,
                     repeatAnnually = item.repeatAnnually,
-                    todayEpochDay = todayEpoch
+                    todayEpochDay = todayEpoch,
+                    anchorTimestampMs = anchorMs,
+                    nowMillis = now
                 )
                 JSONObject()
                     .put("title", item.title)
                     .put("days", state.days)
                     .put("isCountdown", state.isCountdown)
                     .put("isToday", state.isToday)
+                    .put("lessThanDay", !state.isCountdown && state.days == 0L)
             }
 
             val coversJson = JSONArray()
@@ -628,7 +834,8 @@ class LocalWebPortalServer(
 
             val allMessages = db.chatDao().getAllMessages().takeLast(140)
             val msgsJson = JSONArray()
-            val sdfTime = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+            val sdfTime = SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault())
+            val sdfShortTime = SimpleDateFormat("HH:mm", Locale.getDefault())
             for (m in allMessages) {
                 val hasMedia = !m.localFilePath.isNullOrBlank() && File(m.localFilePath).exists()
                 val obj = JSONObject()
@@ -643,7 +850,9 @@ class LocalWebPortalServer(
                     .put("isFavorite", m.isFavorite)
                     .put("status", m.status)
                     .put("recalled", m.recalled)
-                    .put("timeText", sdfTime.format(Date(m.createdAt)))
+                    .put("createdAt", m.createdAt)
+                    .put("timeText", sdfShortTime.format(Date(m.createdAt)))
+                    .put("dateGroupText", sdfTime.format(Date(m.createdAt)))
                 msgsJson.put(obj)
             }
 
@@ -756,8 +965,55 @@ class LocalWebPortalServer(
                 )
             }
 
+            val emojiCatsJson = JSONArray()
+            for (cat in SafeEmojiCatalog.categories) {
+                val arr = JSONArray()
+                for (em in cat.emojis) arr.put(em)
+                emojiCatsJson.put(
+                    JSONObject()
+                        .put("id", cat.id)
+                        .put("icon", cat.icon)
+                        .put("nameAr", cat.nameAr)
+                        .put("nameEn", cat.nameEn)
+                        .put("emojis", arr)
+                )
+            }
+
+            val curYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            val holCountriesJson = JSONArray()
+            for (c in s.holidayCountries) holCountriesJson.put(c)
+
+            val availCountriesJson = JSONArray()
+            for (opt in HolidayCatalog.availableCountries) {
+                availCountriesJson.put(
+                    JSONObject()
+                        .put("code", opt.code)
+                        .put("nameAr", opt.nameAr)
+                        .put("nameEn", opt.nameEn)
+                )
+            }
+
+            val holidaysList = (HolidayCatalog.holidaysForYear(curYear, s.holidayCountries) +
+                HolidayCatalog.holidaysForYear(curYear + 1, s.holidayCountries))
+                .filter { it.epochDay >= todayEpoch }
+                .take(24)
+            val holidaysJson = JSONArray()
+            for (h in holidaysList) {
+                holidaysJson.put(
+                    JSONObject()
+                        .put("countryCode", h.countryCode)
+                        .put("title", if (isAr) h.titleAr else h.titleEn)
+                        .put("dateText", EpochDayUtils.formatEpochDayUtc(h.epochDay))
+                        .put("isToday", h.epochDay == todayEpoch)
+                )
+            }
+
+            val partnerBaseName = s.partnerCustomNickname.trim().ifBlank { s.partnerName }
+            val partnerNicknameArg = if (s.partnerCustomNickname.isNotBlank()) "" else s.partnerNickname
+
             JSONObject()
                 .put("isArabic", isAr)
+                .put("appTitle", if (isAr) "بيننا" else "Baynana")
                 .put("isDaytime", isDaytime)
                 .put("partnerOnline", isPartnerOnlineProvider())
                 .put("themeMode", s.themeMode.name)
@@ -771,8 +1027,10 @@ class LocalWebPortalServer(
                         .put("displayName", s.myDisplayName)
                         .put("nickname", s.myNickname)
                         .put("name", formatNameWithNickname(s.myDisplayName, s.myNickname, "Me"))
+                        .put("gender", s.myGender)
                         .put("mood", s.myMood)
                         .put("statusMessage", s.myStatusMessage)
+                        .put("statusEmoji", s.myStatusEmoji)
                         .put("weather", s.myWeather)
                         .put("tempC", s.myWeatherTempC)
                         .put("maxC", s.myWeatherMaxC)
@@ -784,8 +1042,7 @@ class LocalWebPortalServer(
                                 s.myWeatherMaxC,
                                 s.myWeatherMinC,
                                 s.temperatureUnit,
-                                isDaytime,
-                                isAr
+                                isDaytime
                             )
                         )
                         .put("condition", s.myWeatherCondition)
@@ -797,9 +1054,12 @@ class LocalWebPortalServer(
                 .put(
                     "partner",
                     JSONObject()
-                        .put("name", formatNameWithNickname(s.partnerName, s.partnerNickname, "Partner"))
+                        .put("name", formatNameWithNickname(partnerBaseName, partnerNicknameArg, "Partner"))
+                        .put("customNickname", s.partnerCustomNickname)
+                        .put("gender", s.partnerGender)
                         .put("mood", s.partnerMood)
                         .put("statusMessage", s.partnerStatusMessage)
+                        .put("statusEmoji", s.partnerStatusEmoji)
                         .put("weather", s.partnerWeather)
                         .put("tempC", s.partnerWeatherTempC)
                         .put("maxC", s.partnerWeatherMaxC)
@@ -811,8 +1071,7 @@ class LocalWebPortalServer(
                                 s.partnerWeatherMaxC,
                                 s.partnerWeatherMinC,
                                 s.temperatureUnit,
-                                isDaytime,
-                                isAr
+                                isDaytime
                             )
                         )
                         .put("condition", s.partnerWeatherCondition)
@@ -825,9 +1084,30 @@ class LocalWebPortalServer(
                 .put("albums", albumsJson)
                 .put("notes", notesJson)
                 .put("calendar", calJson)
+                .put("holidayCountries", holCountriesJson)
+                .put("availableHolidayCountries", availCountriesJson)
+                .put("holidays", holidaysJson)
                 .put("letters", lettersJson)
                 .put("notifications", notifsJson)
+                .put(
+                    "alertSettings",
+                    JSONObject()
+                        .put("notifyChat", s.notifyChat)
+                        .put("notifyCalls", s.notifyCalls)
+                        .put("notifyCalendar", s.notifyCalendar)
+                        .put("notifyHeartPulse", s.notifyHeartPulse)
+                        .put("loginAlertEnabled", s.loginAlertEnabled)
+                        .put("previewDayCountInNotif", s.previewDayCountInNotif)
+                        .put("temperatureUnit", s.temperatureUnit)
+                )
+                .put(
+                    "deviceInfo",
+                    JSONObject()
+                        .put("registeredText", if (s.firstRegisteredAt > 0L) sdfTime.format(Date(s.firstRegisteredAt)) else "—")
+                        .put("lastAccessText", if (s.lastAccessAt > 0L) sdfTime.format(Date(s.lastAccessAt)) else "—")
+                )
                 .put("governorates", govJson)
+                .put("emojiCategories", emojiCatsJson)
         }
         writeJsonResponse(out, 200, snapshot)
     }
@@ -920,15 +1200,24 @@ class LocalWebPortalServer(
     private fun handlePostChatAction(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val action = json?.optString("action", "").orEmpty()
-        val id = json?.optString("id", "").orEmpty()
-        if (id.isBlank()) {
+        val ids = ArrayList<String>()
+        val singleId = json?.optString("id", "")?.trim().orEmpty()
+        if (singleId.isNotBlank()) ids.add(singleId)
+        val arr = json?.optJSONArray("ids")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotBlank() && !ids.contains(item)) ids.add(item)
+            }
+        }
+        if (ids.isEmpty()) {
             writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
             return
         }
         when (action) {
-            "recall" -> onRecallChatMessage(id)
-            "favorite" -> onToggleChatFavorite(id)
-            "delete" -> onDeleteChatLocal(id)
+            "recall" -> ids.forEach { onRecallChatMessage(it) }
+            "favorite" -> ids.forEach { onToggleChatFavorite(it) }
+            "delete" -> ids.forEach { onDeleteChatLocal(it) }
             else -> {
                 writeJsonResponse(out, 400, JSONObject().put("error", "Unknown action"))
                 return
@@ -1103,6 +1392,28 @@ class LocalWebPortalServer(
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
+    private fun handlePostCalendarPin(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val id = json?.optString("id", "")?.trim().orEmpty()
+        if (id.isBlank()) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
+            return
+        }
+        onPinSpecialDay(id)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handlePostHolidayToggle(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val code = json?.optString("countryCode", "")?.trim()?.uppercase(Locale.US).orEmpty()
+        if (HolidayCatalog.availableCountries.none { it.code == code }) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Unknown countryCode"))
+            return
+        }
+        onToggleHolidayCountry(code)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
     private fun handlePostProfileUpdate(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull() ?: run {
             writeJsonResponse(out, 400, JSONObject().put("error", "Bad JSON"))
@@ -1116,12 +1427,36 @@ class LocalWebPortalServer(
             optNullable("nickname")?.take(40),
             optNullable("mood")?.take(30),
             optNullable("statusMessage")?.take(140),
+            optNullable("statusEmoji")?.take(24),
             optNullable("weather")?.take(30),
             optNullable("governorate")?.take(60),
             optNullable("city")?.take(60),
             optNullable("themeMode")?.take(20),
             optNullable("languageMode")?.take(20)
         )
+        val gender = optNullable("gender")?.take(20)
+        val partnerNick = optNullable("partnerCustomNickname")?.take(40)
+        if (gender != null || partnerNick != null) {
+            onUpdateExtendedProfile(gender, partnerNick)
+        }
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handlePostAlertSettingsUpdate(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull() ?: run {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Bad JSON"))
+            return
+        }
+        val current = runBlocking(Dispatchers.IO) { prefs.settingsFlow.first() }
+        val notifyChat = if (json.has("notifyChat")) json.optBoolean("notifyChat", current.notifyChat) else current.notifyChat
+        val notifyCalls = if (json.has("notifyCalls")) json.optBoolean("notifyCalls", current.notifyCalls) else current.notifyCalls
+        val notifyCal = if (json.has("notifyCalendar")) json.optBoolean("notifyCalendar", current.notifyCalendar) else current.notifyCalendar
+        val notifyHeart = if (json.has("notifyHeartPulse")) json.optBoolean("notifyHeartPulse", current.notifyHeartPulse) else current.notifyHeartPulse
+        val loginAlert = if (json.has("loginAlertEnabled")) json.optBoolean("loginAlertEnabled", current.loginAlertEnabled) else current.loginAlertEnabled
+        val previewDay = if (json.has("previewDayCountInNotif")) json.optBoolean("previewDayCountInNotif", current.previewDayCountInNotif) else current.previewDayCountInNotif
+        val tempUnitRaw = json.optString("temperatureUnit", current.temperatureUnit).uppercase(Locale.US)
+        val tempUnit = if (tempUnitRaw == "F") "F" else "C"
+        onUpdateAlertSettings(notifyChat, notifyCalls, notifyCal, notifyHeart, loginAlert, previewDay, tempUnit)
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
@@ -1149,29 +1484,56 @@ class LocalWebPortalServer(
         val auth = req.headers["authorization"] ?: return null
         if (!auth.startsWith("Bearer ", ignoreCase = true)) return null
         val rawToken = auth.substring(7).trim()
+        return authenticateToken(rawToken, req.remoteIp, req.headers["user-agent"].orEmpty())
+    }
+
+    private fun authenticateToken(rawToken: String, remoteIp: String, rawUa: String): String? {
         if (rawToken.length < 32) return null
         val key = sha256Hex(rawToken)
         val now = System.currentTimeMillis()
         synchronized(stateLock) {
             pruneExpiredLocked(now)
-            val s = sessions[key] ?: return null
-            if (now > s.expiresAt) {
-                sessions.remove(key)
-                _activeSessionCount.value = sessions.size
-                return null
+            val s = sessions[key]
+            if (s != null) {
+                if (now > s.expiresAt) {
+                    sessions.remove(key)
+                    _activeSessionCount.value = sessions.size
+                    return null
+                }
+                if (!MessageDigest.isEqual(s.tokenBytes, rawToken.toByteArray(Charsets.US_ASCII))) {
+                    return null
+                }
+                s.expiresAt = now + SESSION_TTL_MS
+                scope.launch(Dispatchers.IO) { prefs.touchTrustedWebDevice(key, now) }
+                return key
             }
-            if (!MessageDigest.isEqual(s.tokenBytes, rawToken.toByteArray(Charsets.US_ASCII))) {
-                return null
-            }
-            s.expiresAt = now + SESSION_TTL_MS
-            return key
         }
+        val persisted = runCatching {
+            runBlocking(Dispatchers.IO) {
+                prefs.settingsFlow.first().trustedWebDevices.firstOrNull { it.tokenHash == key }
+            }
+        }.getOrNull() ?: return null
+
+        synchronized(stateLock) {
+            sessions[key] = WebSessionState(
+                tokenBytes = rawToken.toByteArray(Charsets.US_ASCII),
+                clientIp = remoteIp.ifBlank { persisted.clientIp },
+                browserLabel = sanitizeBrowserLabel(rawUa).ifBlank { persisted.browserName },
+                deviceName = parseDeviceName(rawUa).ifBlank { persisted.deviceName },
+                createdAt = persisted.pairedAt,
+                expiresAt = now + SESSION_TTL_MS
+            )
+            _activeSessionCount.value = sessions.size
+        }
+        scope.launch(Dispatchers.IO) { prefs.touchTrustedWebDevice(key, now) }
+        return key
     }
 
     private fun pruneExpiredLocked(now: Long) {
         pendingQueue.entries.removeIf { now - it.value.requestedAt > PENDING_TTL_MS }
         rejectedRequests.entries.removeIf { now > it.value }
         challenges.entries.removeIf { now > it.value.expiresAt }
+        authorizedTokens.entries.removeIf { now > it.value.expiresAt }
         sessions.entries.removeIf { now > it.value.expiresAt }
         _activeChallenge.value?.let { ch ->
             if (!challenges.containsKey(ch.requestId)) {
@@ -1186,11 +1548,26 @@ class LocalWebPortalServer(
         val clean = rawUa.replace(Regex("[\\r\\n\\t<>]"), " ").trim()
         return when {
             clean.contains("Edg/", true) -> "Microsoft Edge"
+            clean.contains("OPR/", true) || clean.contains("Opera", true) -> "Opera"
             clean.contains("Chrome/", true) -> "Google Chrome"
             clean.contains("Firefox/", true) -> "Mozilla Firefox"
             clean.contains("Safari/", true) -> "Safari"
             clean.isNotBlank() -> clean.take(40)
             else -> "Web Browser"
+        }
+    }
+
+    private fun parseDeviceName(rawUa: String): String {
+        val clean = rawUa.replace(Regex("[\\r\\n\\t<>]"), " ").trim()
+        return when {
+            clean.contains("Windows", true) -> "Windows PC"
+            clean.contains("iPad", true) -> "iPad"
+            clean.contains("iPhone", true) -> "iPhone"
+            clean.contains("Macintosh", true) || clean.contains("Mac OS", true) -> "Mac"
+            clean.contains("Android", true) -> "Android Device"
+            clean.contains("CrOS", true) -> "Chromebook"
+            clean.contains("Linux", true) -> "Linux PC"
+            else -> "Desktop / Browser"
         }
     }
 
@@ -1266,12 +1643,15 @@ class LocalWebPortalServer(
         val arabicDefault = isArabicProvider()
         val langAttr = if (arabicDefault) "ar" else "en"
         val dirAttr = if (arabicDefault) "rtl" else "ltr"
+        val initialTitle = if (arabicDefault) "بيننا" else "Baynana"
         return """<!DOCTYPE html>
 <html lang="$langAttr" dir="$dirAttr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Baynana — بيننا</title>
+<title>$initialTitle</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="alternate icon" href="/favicon.ico">
 <style>
   :root {
     --bg: #FFF9F5;
@@ -1283,7 +1663,7 @@ class LocalWebPortalServer(
     --muted: #6E5860;
     --border: #EED5DC;
     --online: #22C55E;
-    --offline: #9CA3AF;
+    --offline: #FFFFFF;
     --me-bubble: #FADCE3;
   }
   body.theme-dark {
@@ -1301,8 +1681,14 @@ class LocalWebPortalServer(
   body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; transition: background .2s, color .2s; }
   .center-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 24px; padding: 20px; box-shadow: 0 10px 30px rgba(200,75,110,0.08); }
-  .auth-card { max-width: 440px; width: 100%; text-align: center; }
-  .badge-circle { width: 78px; height: 78px; border-radius: 50%; background: var(--surface-var); color: var(--primary); display: flex; align-items: center; justify-content: center; margin: 0 auto 14px; font-size: 34px; border: 2px solid var(--primary); }
+  .auth-card { max-width: 480px; width: 100%; text-align: center; }
+  .badge-circle { width: 78px; height: 78px; border-radius: 24px; overflow: hidden; display: flex; align-items: center; justify-content: center; margin: 0 auto 14px; box-shadow: 0 8px 22px rgba(164,74,92,0.28); }
+  .badge-circle img { width: 100%; height: 100%; display: block; }
+  .brand-logo { width: 42px; height: 42px; border-radius: 14px; flex-shrink: 0; box-shadow: 0 4px 12px rgba(164,74,92,0.22); }
+  .intro-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin: 10px 0 14px; }
+  .intro-chip { background: var(--surface-var); color: var(--primary-dark); padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .qr-box { margin: 12px auto; padding: 12px; background: #FFFDFC; border: 1.5px solid var(--border); border-radius: 18px; display: inline-flex; flex-direction: column; align-items: center; gap: 8px; }
+  .qr-box img { width: 176px; height: 176px; display: block; border-radius: 8px; }
   h1, h2, h3, h4 { margin: 0 0 8px; color: var(--primary-dark); }
   p { margin: 4px 0 10px; color: var(--muted); line-height: 1.45; }
   .pin-input { width: 100%; max-width: 240px; font-size: 28px; letter-spacing: 8px; text-align: center; padding: 12px; border-radius: 16px; border: 2px solid var(--border); outline: none; margin: 10px auto; display: block; background: var(--bg); color: var(--text); }
@@ -1315,11 +1701,12 @@ class LocalWebPortalServer(
   .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 10px; }
   .err { color: #EF4444; font-size: 14px; margin-top: 8px; font-weight: 600; }
   .hidden { display: none !important; }
-  .shell { max-width: 1020px; margin: 0 auto; padding: 14px; }
+  .shell { max-width: 1040px; margin: 0 auto; padding: 14px; }
   .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
   .couple-pill { display: flex; align-items: center; gap: 10px; }
-  .avatar { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; border: 2px solid var(--primary); background: var(--surface-var); }
-  .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; margin-inline-end: 6px; }
+  .avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 2.5px solid var(--primary); background: var(--surface-var); }
+  .avatar.partner-ring-online { border: 3px solid var(--online); }
+  .avatar.partner-ring-offline { border: 3px solid var(--border); }
   .workspace { display: block; }
   .sidebar-nav { display: none; }
   .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -1328,16 +1715,26 @@ class LocalWebPortalServer(
   .main-pane { min-width: 0; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
   .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-  .hero-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 12px; }
-  .hero-img { height: 180px; min-width: 240px; border-radius: 18px; object-fit: cover; cursor: zoom-in; border: 1px solid var(--border); }
+  .hero-stage { position: relative; background: #140B0E; border-radius: 20px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 260px; max-height: 480px; margin: 8px 0 10px; border: 1px solid var(--border); }
+  .hero-main-img { width: 100%; max-height: 480px; object-fit: contain; display: block; cursor: zoom-in; }
+  .hero-nav-btn { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(20, 11, 14, 0.72); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 999px; width: 44px; height: 44px; font-size: 24px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 3; }
+  .hero-nav-btn:hover { background: var(--primary); }
+  .hero-nav-prev { left: 12px; }
+  .hero-nav-next { right: 12px; }
+  .hero-counter { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,11,14,0.75); color: #fff; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .hero-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+  .hero-thumb { height: 74px; min-width: 96px; border-radius: 12px; object-fit: cover; cursor: pointer; border: 2px solid transparent; opacity: 0.72; }
+  .hero-thumb.active { border-color: var(--primary); opacity: 1; }
   .chip-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .pill { background: var(--surface-var); color: var(--primary-dark); padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
-  .chat-box { max-height: 440px; min-height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--bg); border-radius: 18px; border: 1px solid var(--border); }
-  .bubble { max-width: 82%; padding: 10px 14px; border-radius: 18px; word-break: break-word; position: relative; }
+  .chat-box { max-height: 62vh; min-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--bg); border-radius: 18px; border: 1px solid var(--border); }
+  .date-pill { align-self: center; background: var(--surface-var); color: var(--primary-dark); padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; margin: 4px 0; }
+  .bubble { max-width: 82%; padding: 10px 14px; border-radius: 18px; word-break: break-word; position: relative; transition: outline .12s; }
   .bubble.me { align-self: flex-end; background: var(--me-bubble); }
   .bubble.partner { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); }
+  .bubble.selected { outline: 2.5px solid var(--primary); }
   .bubble-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); margin-top: 5px; }
-  .bubble-actions { display: flex; gap: 4px; margin-top: 4px; }
+  .bubble-actions { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
   .chat-form { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
   .input-field, select.input-field, textarea.input-field { flex: 1; padding: 10px 13px; border-radius: 14px; border: 1.5px solid var(--border); font-size: 14px; outline: none; background: var(--surface); color: var(--text); min-width: 140px; }
   .input-field:focus { border-color: var(--primary); }
@@ -1351,10 +1748,22 @@ class LocalWebPortalServer(
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
   .home-desktop-dock { display: none; margin-top: 16px; }
-  .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.92); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 999; }
-  .lightbox img { max-width: 94vw; max-height: 88vh; border-radius: 18px; object-fit: contain; }
-  .lightbox-close { position: fixed; top: 18px; inset-inline-end: 22px; background: var(--primary); color: #fff; border: none; border-radius: 999px; width: 42px; height: 42px; font-size: 20px; font-weight: 700; cursor: pointer; }
+  .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 999; }
+  .lightbox-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  .lightbox img { max-width: 96vw; max-height: 88vh; width: auto; height: auto; border-radius: 14px; object-fit: contain; }
+  .lightbox-close { position: fixed; top: 18px; inset-inline-end: 22px; background: var(--primary); color: #fff; border: none; border-radius: 999px; width: 44px; height: 44px; font-size: 20px; font-weight: 700; cursor: pointer; z-index: 1001; }
+  .lightbox-nav { position: fixed; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 999px; width: 52px; height: 52px; font-size: 28px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1001; }
+  .lightbox-nav:hover { background: var(--primary); }
+  .lightbox-prev { left: 18px; }
+  .lightbox-next { right: 18px; }
+  .lightbox-counter { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(255,255,255,0.16); color: #fff; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; z-index: 1001; }
   .heart-toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; padding: 12px 22px; border-radius: 999px; font-weight: 700; z-index: 998; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
+  .emoji-drawer { margin-top: 10px; padding: 12px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 18px; }
+  .emoji-cats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 4px; max-height: 190px; overflow-y: auto; }
+  .emoji-cell { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; font-size: 20px; padding: 4px; cursor: pointer; text-align: center; }
+  .emoji-cell:hover { background: var(--surface-var); }
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 
   /* Computer / Desktop Mode (وضع الكمبيوتر) */
   body.desktop-mode { overflow-x: auto; }
@@ -1366,7 +1775,7 @@ class LocalWebPortalServer(
   body.desktop-mode .side-btn { width: 100%; text-align: start; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 16px; border-radius: 16px; font-size: 15px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
   body.desktop-mode .side-btn:hover { background: var(--surface-var); }
   body.desktop-mode .side-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-  body.desktop-mode .chat-box { max-height: calc(100vh - 320px); min-height: 430px; }
+  body.desktop-mode .chat-box { max-height: calc(100vh - 280px); min-height: 480px; }
   body.desktop-mode .mem-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; }
   body.desktop-mode .mem-card img { height: 185px; }
   body.desktop-mode .split-2col { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -1377,11 +1786,24 @@ class LocalWebPortalServer(
 <body>
 <div id="authScreen" class="center-wrap">
   <div class="card auth-card">
-    <div class="badge-circle">💖</div>
+    <div class="badge-circle"><img src="/logo.svg" alt="Baynana Logo"></div>
     <h1 id="authTitle">بيننا — المتصفح</h1>
+    <div id="authIntroPills" class="intro-pills">
+      <span class="intro-chip" id="introChip1">💬 شات مشفر</span>
+      <span class="intro-chip" id="introChip2">📸 ذكريات مشتركة</span>
+      <span class="intro-chip" id="introChip3">📅 تقويم وجوابات</span>
+    </div>
     <p id="authSubtitle">جاري إرسال طلب تأكيد لموبايلك...</p>
+    <div id="qrSection" class="qr-box hidden">
+      <img id="authQrImg" alt="QR Code">
+      <div id="qrHintText" style="font-size:12px;color:var(--muted);">أو افتح التطبيق > حسابي > ربط المتصفح بـ QR وامسح الكود</div>
+    </div>
     <div id="codeSection" class="hidden">
       <input id="codeInput" class="pin-input" type="text" inputmode="numeric" maxlength="5" placeholder="•••••" autocomplete="one-time-code">
+      <div id="pinInputWrap" class="hidden">
+        <p id="appPinPrompt" style="font-size:13px;margin:6px 0 2px;">أدخل رمز قفل التطبيق كمان:</p>
+        <input id="appPinInput" class="pin-input" type="password" inputmode="numeric" maxlength="8" placeholder="PIN">
+      </div>
       <button id="verifyBtn" class="btn" type="button">دخول</button>
     </div>
     <button id="retryReqBtn" class="btn-outline hidden" style="margin-top:10px;" type="button">إرسال طلب جديد</button>
@@ -1392,19 +1814,19 @@ class LocalWebPortalServer(
 <div id="appScreen" class="shell hidden">
   <div class="card topbar">
     <div class="couple-pill">
+      <img src="/logo.svg" class="brand-logo" alt="Baynana Logo">
       <img id="myAvatar" class="avatar hidden" alt="">
-      <img id="partnerAvatar" class="avatar hidden" alt="">
+      <img id="partnerAvatar" class="avatar partner-ring-offline hidden" alt="">
       <div>
         <div id="coupleNames" style="font-weight:700;font-size:17px;"></div>
         <div id="onlineStatus" style="font-size:13px;color:var(--muted);"></div>
       </div>
     </div>
     <div class="row-wrap">
+      <button id="homePhotosTopBtn" class="btn-outline" type="button">🖼️ صور الشاشة الرئيسية</button>
       <button id="layoutToggleBtn" class="btn-outline" type="button">🖥️ وضع الكمبيوتر</button>
-      <button id="pulseBtn" class="btn" type="button">💖 نبضة قلب</button>
-      <button id="loveChatQuickBtn" class="btn-outline" type="button">💞 بحبك موت</button>
+      <button id="pulseBtn" class="btn" type="button">💖 بحبك موت</button>
       <button id="notifTopBtn" class="btn-outline" type="button">🔔 الإشعارات (<span id="notifBadge">0</span>)</button>
-      <button id="logoutBtn" class="btn-outline" type="button">قفل الجلسة</button>
     </div>
   </div>
 
@@ -1432,8 +1854,19 @@ class LocalWebPortalServer(
 
     <main class="main-pane">
       <div id="tabHome" class="stack">
-        <div id="homeCoversBox" class="card hidden">
+        <div id="homeCoversBox" class="card">
+          <div class="row-wrap" style="justify-content:space-between;">
+            <h3 id="homeCoversHeading">🖼️ صور الشاشة الرئيسية</h3>
+            <button id="homePhotosFullBtn" class="btn btn-sm" type="button">⛶ عرض الصور كاملة</button>
+          </div>
+          <div id="homeCoverStage" class="hero-stage hidden" dir="ltr">
+            <button id="homeCoverPrevBtn" class="hero-nav-btn hero-nav-prev" type="button" aria-label="Previous">‹</button>
+            <img id="homeCoverMainImg" class="hero-main-img" alt="">
+            <button id="homeCoverNextBtn" class="hero-nav-btn hero-nav-next" type="button" aria-label="Next">›</button>
+            <div id="homeCoverCounter" class="hero-counter">1 / 1</div>
+          </div>
           <div id="homeCoversStrip" class="hero-strip"></div>
+          <p id="homeCoversEmptyNote" class="hidden" style="margin:6px 0 0;">الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.</p>
         </div>
         <div id="homeCardsGrid" class="grid3"></div>
         <div class="card">
@@ -1444,9 +1877,14 @@ class LocalWebPortalServer(
               <button class="btn-outline btn-sm mood-pick" data-mood="sleepy" type="button">😴 نعسان</button>
             </div>
             <form id="quickStatusForm" class="row-wrap" style="flex:1;min-width:220px;">
+              <button id="quickStatusEmojiBtn" class="btn-outline btn-sm" type="button" title="إيموجي الحالة" style="font-size:18px;min-width:44px;">✨</button>
               <input id="quickStatusInput" class="input-field" placeholder="اكتب حالتك الحالية...">
               <button type="submit" class="btn btn-sm" id="quickStatusSaveBtn">تحديث الحالة</button>
             </form>
+          </div>
+          <div id="webEmojiDrawer" class="emoji-drawer hidden">
+            <div id="webEmojiCats" class="emoji-cats"></div>
+            <div id="webEmojiGrid" class="emoji-grid"></div>
           </div>
         </div>
         <div id="homeNotifCard" class="card hidden">
@@ -1476,6 +1914,16 @@ class LocalWebPortalServer(
         <div class="row-wrap" style="margin-bottom:10px;">
           <input id="chatSearchInput" class="input-field" placeholder="ابحث في الرسايل...">
           <button id="chatFavOnlyBtn" class="btn-outline btn-sm" type="button">★ المفضلة فقط</button>
+          <button id="chatSelectModeBtn" class="btn-outline btn-sm" type="button">☑️ تحديد الرسائل</button>
+        </div>
+        <div id="chatSelectionBar" class="row-wrap card hidden" style="padding:10px 12px;margin-bottom:10px;background:var(--surface-var);">
+          <span id="chatSelectedCount" style="font-weight:700;font-size:13px;">0 محدد</span>
+          <button id="chatSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+          <button id="chatCopySelectedBtn" class="btn-outline btn-sm" type="button">نسخ</button>
+          <button id="chatReplySelectedBtn" class="btn-outline btn-sm" type="button">رد</button>
+          <button id="chatDeleteMeSelectedBtn" class="btn-outline btn-sm" type="button">مسح من عندي</button>
+          <button id="chatRecallBothSelectedBtn" class="btn-outline btn-sm" type="button">مسح من عند الطرفين</button>
+          <button id="chatCancelSelectBtn" class="btn-outline btn-sm" type="button">إلغاء</button>
         </div>
         <div id="chatMessages" class="chat-box"></div>
         <div id="chatReplyBanner" class="pill hidden" style="margin-top:8px;">
@@ -1559,7 +2007,14 @@ class LocalWebPortalServer(
             </div>
             <button type="submit" class="btn" id="saveCalBtn">إضافة للتقويم</button>
           </form>
-          <div id="calendarList" class="stack"></div>
+          <div id="calendarRightCol" class="stack">
+            <div class="card">
+              <h4 id="calHolidayHeading">🎉 الأعياد الرسمية</h4>
+              <div id="calHolidayChips" class="chip-row" style="margin-bottom:8px;"></div>
+              <div id="calHolidayList" class="stack"></div>
+            </div>
+            <div id="calendarList" class="stack"></div>
+          </div>
         </div>
       </div>
 
@@ -1599,6 +2054,14 @@ class LocalWebPortalServer(
               <input id="profNickInput" class="input-field" placeholder="اسم الدلع (اختياري)">
             </div>
             <div class="grid2">
+              <select id="profGenderSelect" class="input-field">
+                <option value="">الجنس: غير محدد</option>
+                <option value="MALE">ذكر</option>
+                <option value="FEMALE">أنثى</option>
+              </select>
+              <input id="profPartnerNickInput" class="input-field" placeholder="اسم دلع شريكك (يظهر لك)">
+            </div>
+            <div class="grid2">
               <select id="profGovSelect" class="input-field"></select>
               <select id="profCitySelect" class="input-field"></select>
             </div>
@@ -1616,20 +2079,51 @@ class LocalWebPortalServer(
             <button type="submit" class="btn" id="saveProfileWebBtn">حفظ ومزامنة</button>
           </form>
         </div>
+        <div class="card">
+          <h3 id="alertSettingsHeading">🔔 إعدادات التنبيهات والطقس</h3>
+          <div class="stack">
+            <div class="row-wrap">
+              <label for="setTempUnitSelect" id="setTempUnitLbl" style="font-weight:600;">وحدة الحرارة:</label>
+              <select id="setTempUnitSelect" class="input-field" style="max-width:180px;">
+                <option value="C">°C مئوية</option>
+                <option value="F">°F فهرنهايت</option>
+              </select>
+            </div>
+            <label class="toggle-row"><span id="setNotifyChatLbl">تنبيهات رسائل الشات</span><input id="setNotifyChat" type="checkbox"></label>
+            <label class="toggle-row"><span id="setNotifyCallsLbl">تنبيهات المكالمات</span><input id="setNotifyCalls" type="checkbox"></label>
+            <label class="toggle-row"><span id="setNotifyCalLbl">تذكيرات التقويم والمناسبات</span><input id="setNotifyCal" type="checkbox"></label>
+            <label class="toggle-row"><span id="setNotifyHeartLbl">تنبيهات نبضة القلب (بحبك موت)</span><input id="setNotifyHeart" type="checkbox"></label>
+            <label class="toggle-row"><span id="setLoginAlertLbl">تنبيه عند تسجيل دخول متصفح جديد</span><input id="setLoginAlert" type="checkbox"></label>
+            <label class="toggle-row"><span id="setPreviewDayNotifLbl">إظهار عداد الأيام في إشعار الخلفية</span><input id="setPreviewDayNotif" type="checkbox"></label>
+            <button type="button" class="btn" id="saveAlertSettingsBtn">حفظ إعدادات التنبيهات</button>
+          </div>
+        </div>
+        <div class="card" id="deviceInfoCard">
+          <h3 id="deviceInfoHeading">📱 معلومات الجهاز والجلسة</h3>
+          <p id="deviceInfoRegistered"></p>
+          <p id="deviceInfoLastAccess"></p>
+          <p id="deviceInfoSessions"></p>
+        </div>
       </div>
     </main>
   </div>
 </div>
 
-<div id="lightbox" class="lightbox hidden">
-  <button id="lightboxClose" class="lightbox-close" type="button">✕</button>
-  <img id="lightboxImg" alt="">
+<div id="lightbox" class="lightbox hidden" dir="ltr">
+  <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Close">✕</button>
+  <button id="lightboxPrevBtn" class="lightbox-nav lightbox-prev hidden" type="button" aria-label="Previous">‹</button>
+  <div class="lightbox-stage">
+    <img id="lightboxImg" alt="">
+  </div>
+  <button id="lightboxNextBtn" class="lightbox-nav lightbox-next hidden" type="button" aria-label="Next">›</button>
+  <div id="lightboxCounter" class="lightbox-counter hidden">1 / 1</div>
 </div>
 
 <div id="heartToast" class="heart-toast hidden"></div>
 
 <script>
 (() => {
+  const STORAGE_TOKEN_KEY = 'baynana_web_token';
   let requestId = null;
   let sessionToken = null;
   let pollTimer = null;
@@ -1638,8 +2132,17 @@ class LocalWebPortalServer(
   let memSubTab = 'story';
   let memGrid = true;
   let chatFavOnly = false;
+  let selectMode = false;
+  const selectedMsgIds = new Set();
   let replyToMsg = null;
   let lastSnapshot = null;
+  let editingNoteId = null;
+  let homeCoverIdx = 0;
+  let lightboxGallery = [];
+  let lightboxIndex = 0;
+  let selectedStatusEmoji = '';
+  let activeEmojiCategoryId = '';
+  let requireAppPin = false;
   const blobCache = new Map();
   let isArabic = ${if (arabicDefault) "true" else "false"};
   let isDesktopMode = window.innerWidth >= 900;
@@ -1647,15 +2150,24 @@ class LocalWebPortalServer(
   const authScreen = document.getElementById('authScreen');
   const appScreen = document.getElementById('appScreen');
   const authSubtitle = document.getElementById('authSubtitle');
+  const qrSection = document.getElementById('qrSection');
+  const authQrImg = document.getElementById('authQrImg');
   const codeSection = document.getElementById('codeSection');
+  const pinInputWrap = document.getElementById('pinInputWrap');
   const codeInput = document.getElementById('codeInput');
+  const appPinInput = document.getElementById('appPinInput');
   const verifyBtn = document.getElementById('verifyBtn');
   const retryReqBtn = document.getElementById('retryReqBtn');
   const authError = document.getElementById('authError');
   const layoutToggleBtn = document.getElementById('layoutToggleBtn');
   const lightbox = document.getElementById('lightbox');
   const lightboxImg = document.getElementById('lightboxImg');
+  const lightboxPrevBtn = document.getElementById('lightboxPrevBtn');
+  const lightboxNextBtn = document.getElementById('lightboxNextBtn');
+  const lightboxCounter = document.getElementById('lightboxCounter');
   const heartToast = document.getElementById('heartToast');
+  const webEmojiDrawer = document.getElementById('webEmojiDrawer');
+  const quickStatusEmojiBtn = document.getElementById('quickStatusEmojiBtn');
 
   function showToast(msg) {
     heartToast.textContent = msg;
@@ -1678,8 +2190,26 @@ class LocalWebPortalServer(
 
   function setLabels(ar) {
     isArabic = !!ar;
+    document.title = ar ? 'بيننا' : 'Baynana';
     document.documentElement.lang = ar ? 'ar' : 'en';
     document.documentElement.dir = ar ? 'rtl' : 'ltr';
+    document.getElementById('authTitle').textContent = ar ? 'بيننا — المتصفح' : 'Baynana — Web';
+    document.getElementById('introChip1').textContent = ar ? '💬 شات مشفر' : '💬 Encrypted Chat';
+    document.getElementById('introChip2').textContent = ar ? '📸 ذكريات مشتركة' : '📸 Shared Memories';
+    document.getElementById('introChip3').textContent = ar ? '📅 تقويم وجوابات' : '📅 Calendar & Letters';
+    document.getElementById('qrHintText').textContent = ar
+      ? 'أو افتح التطبيق > حسابي > ربط المتصفح بـ QR وامسح الكود'
+      : 'Or open Baynana > My Account > Scan Browser QR';
+    document.getElementById('appPinPrompt').textContent = ar
+      ? 'أدخل رمز قفل التطبيق كمان:'
+      : 'Also enter your app lock PIN:';
+    document.getElementById('homePhotosTopBtn').textContent = ar ? '🖼️ صور الشاشة الرئيسية' : '🖼️ Home Photos';
+    document.getElementById('homeCoversHeading').textContent = ar ? '🖼️ صور الشاشة الرئيسية' : '🖼️ Home Photos';
+    document.getElementById('homePhotosFullBtn').textContent = ar ? '⛶ عرض الصور كاملة' : '⛶ View Full Photos';
+    document.getElementById('homeCoversEmptyNote').textContent = ar
+      ? 'الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.'
+      : 'This Home screen is shared — add cover photos from the app to browse them here in full view.';
+    document.getElementById('calHolidayHeading').textContent = ar ? '🎉 الأعياد الرسمية (حتى دولتين)' : '🎉 Official Holidays (up to 2)';
     document.getElementById('tabBtnHome').textContent = ar ? 'الرئيسية' : 'Home';
     document.getElementById('tabBtnChat').textContent = ar ? 'الشات' : 'Chat';
     document.getElementById('tabBtnMemories').textContent = ar ? 'الذكريات والألبومات' : 'Memories';
@@ -1697,27 +2227,45 @@ class LocalWebPortalServer(
     document.getElementById('sideHeading').textContent = ar ? 'وضع الكمبيوتر' : 'Desktop Workspace';
     document.getElementById('dockChatTitle').textContent = ar ? 'الشات السريع' : 'Quick Chat';
     document.getElementById('dockEventsTitle').textContent = ar ? 'آخر المواعيد والملاحظات' : 'Upcoming & Notes';
-    document.getElementById('pulseBtn').textContent = ar ? '💖 نبضة قلب' : '💖 Heart Pulse';
-    document.getElementById('loveChatQuickBtn').textContent = ar ? '💞 بحبك موت' : '💞 Love You Lots';
-    document.getElementById('logoutBtn').textContent = ar ? 'قفل الجلسة' : 'Lock Session';
+    document.getElementById('pulseBtn').textContent = ar ? '💖 بحبك موت' : '💖 Love You Lots';
     document.getElementById('chatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
     document.getElementById('dockChatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
     document.getElementById('sendChatBtn').textContent = ar ? 'إرسال' : 'Send';
     document.getElementById('dockSendBtn').textContent = ar ? 'إرسال' : 'Send';
+    document.getElementById('chatSelectModeBtn').textContent = ar ? '☑️ تحديد الرسائل' : '☑️ Select';
+    document.getElementById('chatSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('chatCopySelectedBtn').textContent = ar ? 'نسخ' : 'Copy';
+    document.getElementById('chatReplySelectedBtn').textContent = ar ? 'رد' : 'Reply';
+    document.getElementById('chatDeleteMeSelectedBtn').textContent = ar ? 'مسح من عندي' : 'Delete for me';
+    document.getElementById('chatRecallBothSelectedBtn').textContent = ar ? 'مسح من عند الطرفين' : 'Recall for both';
+    document.getElementById('chatCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('memSubStoryBtn').textContent = ar ? 'القصة' : 'Story';
     document.getElementById('memSubAlbumsBtn').textContent = ar ? 'الألبومات' : 'Albums';
     document.getElementById('memViewModeBtn').textContent = memGrid ? (ar ? 'عرض قائمة' : 'List View') : (ar ? 'عرض شبكة' : 'Grid View');
     document.getElementById('memPickFileBtn').textContent = ar ? '📸 إضافة صورة / فيديو' : '📸 Add Photo / Video';
     document.getElementById('noteTitle').placeholder = ar ? 'عنوان الملاحظة' : 'Note title';
     document.getElementById('noteContent').placeholder = ar ? 'اكتب ملاحظتك هنا...' : 'Write your note...';
-    document.getElementById('saveNoteBtn').textContent = ar ? 'حفظ ومشاركة' : 'Save & Share';
+    document.getElementById('saveNoteBtn').textContent = editingNoteId
+      ? (ar ? 'تحديث الملاحظة' : 'Update Note')
+      : (ar ? 'حفظ ومشاركة' : 'Save & Share');
     document.getElementById('calTitle').placeholder = ar ? 'عنوان الموعد أو اليوم المميز' : 'Title';
     document.getElementById('calNotes').placeholder = ar ? 'تفاصيل إضافية...' : 'Details...';
     document.getElementById('saveCalBtn').textContent = ar ? 'إضافة للتقويم' : 'Add to Calendar';
     document.getElementById('composeLetterHeading').textContent = ar ? 'اكتب جواب حب جديد 💌' : 'Write a Love Letter 💌';
     document.getElementById('sendLetterWebBtn').textContent = ar ? 'إرسال الجواب' : 'Send Love Letter';
     document.getElementById('profileHeading').textContent = ar ? 'حسابي والإعدادات' : 'Profile & Settings';
+    document.getElementById('profPartnerNickInput').placeholder = ar ? 'اسم دلع شريكك (يظهر لك)' : 'Partner nickname (optional)';
     document.getElementById('saveProfileWebBtn').textContent = ar ? 'حفظ ومزامنة' : 'Save & Sync';
+    document.getElementById('alertSettingsHeading').textContent = ar ? '🔔 إعدادات التنبيهات والطقس' : '🔔 Alert & Weather Settings';
+    document.getElementById('setTempUnitLbl').textContent = ar ? 'وحدة الحرارة:' : 'Temperature Unit:';
+    document.getElementById('setNotifyChatLbl').textContent = ar ? 'تنبيهات رسائل الشات' : 'Chat message alerts';
+    document.getElementById('setNotifyCallsLbl').textContent = ar ? 'تنبيهات المكالمات' : 'Call alerts';
+    document.getElementById('setNotifyCalLbl').textContent = ar ? 'تذكيرات التقويم والمناسبات' : 'Calendar reminders';
+    document.getElementById('setNotifyHeartLbl').textContent = ar ? 'تنبيهات نبضة القلب (بحبك موت)' : 'Heart pulse alerts';
+    document.getElementById('setLoginAlertLbl').textContent = ar ? 'تنبيه عند تسجيل دخول متصفح جديد' : 'New browser login alert';
+    document.getElementById('setPreviewDayNotifLbl').textContent = ar ? 'إظهار عداد الأيام في إشعار الخلفية' : 'Show day count in notification';
+    document.getElementById('saveAlertSettingsBtn').textContent = ar ? 'حفظ إعدادات التنبيهات' : 'Save Alert Settings';
+    document.getElementById('deviceInfoHeading').textContent = ar ? '📱 معلومات الجهاز والجلسة' : '📱 Device & Session Info';
     applyLayoutMode();
   }
   setLabels(isArabic);
@@ -1727,16 +2275,106 @@ class LocalWebPortalServer(
     applyLayoutMode();
   });
 
+  function renderLightboxSlide() {
+    if (!lightboxGallery.length) return;
+    const total = lightboxGallery.length;
+    lightboxIndex = ((lightboxIndex % total) + total) % total;
+    const item = lightboxGallery[lightboxIndex];
+    if (item.url) {
+      loadAuthMedia(lightboxImg, item.url, false);
+    } else if (item.src) {
+      lightboxImg.src = item.src;
+    }
+    const multi = total > 1;
+    lightboxPrevBtn.classList.toggle('hidden', !multi);
+    lightboxNextBtn.classList.toggle('hidden', !multi);
+    lightboxCounter.classList.toggle('hidden', !multi);
+    if (multi) {
+      lightboxCounter.textContent = (lightboxIndex + 1) + ' / ' + total;
+    }
+  }
+
+  function openGalleryLightbox(items, startIndex = 0) {
+    if (!items || !items.length) return;
+    lightboxGallery = items;
+    lightboxIndex = startIndex;
+    renderLightboxSlide();
+    lightbox.classList.remove('hidden');
+  }
+
+  function openSingleLightbox(src) {
+    if (!src) return;
+    openGalleryLightbox([{ src }], 0);
+  }
+
+  function stepLightbox(delta) {
+    if (lightboxGallery.length <= 1) return;
+    lightboxIndex += delta;
+    renderLightboxSlide();
+  }
+
   document.getElementById('lightboxClose').addEventListener('click', () => lightbox.classList.add('hidden'));
-  lightbox.addEventListener('click', (e) => { if (e.target === lightbox) lightbox.classList.add('hidden'); });
+  lightboxPrevBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(-1); });
+  lightboxNextBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(1); });
+  lightbox.addEventListener('click', (e) => { if (e.target === lightbox || e.target.classList.contains('lightbox-stage')) lightbox.classList.add('hidden'); });
+  document.addEventListener('keydown', (e) => {
+    if (lightbox.classList.contains('hidden')) return;
+    if (e.key === 'Escape') lightbox.classList.add('hidden');
+    else if (e.key === 'ArrowLeft') stepLightbox(-1);
+    else if (e.key === 'ArrowRight') stepLightbox(1);
+  });
+
+  async function enterSession(token) {
+    sessionToken = token;
+    try { localStorage.setItem(STORAGE_TOKEN_KEY, token); } catch (_) {}
+    codeInput.value = '';
+    appPinInput.value = '';
+    clearInterval(pollTimer);
+    authScreen.classList.add('hidden');
+    appScreen.classList.remove('hidden');
+    await refreshState(true);
+    clearInterval(stateTimer);
+    stateTimer = setInterval(() => refreshState(false), 3000);
+  }
+
+  async function startupResumeOrRequest() {
+    let saved = null;
+    try { saved = localStorage.getItem(STORAGE_TOKEN_KEY); } catch (_) {}
+    if (saved && saved.length >= 32) {
+      try {
+        const res = await fetch('/api/auth/resume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: saved })
+        });
+        if (res.ok) {
+          await enterSession(saved);
+          return;
+        }
+        if (res.status === 401) {
+          try { localStorage.removeItem(STORAGE_TOKEN_KEY); } catch (_) {}
+        } else if (res.status === 423) {
+          authSubtitle.textContent = isArabic
+            ? 'افتح قفل تطبيق بيننا على الموبايل ثم اضغط إعادة المحاولة.'
+            : 'Unlock Baynana on your phone then retry.';
+          retryReqBtn.classList.remove('hidden');
+          return;
+        }
+      } catch (_) {}
+    }
+    requestAccess();
+  }
 
   async function requestAccess() {
     authError.textContent = '';
     codeSection.classList.add('hidden');
+    pinInputWrap.classList.add('hidden');
+    qrSection.classList.add('hidden');
     retryReqBtn.classList.add('hidden');
+    requireAppPin = false;
     authSubtitle.textContent = isArabic
-      ? 'افتح تطبيق بيننا على موبايلك ووافق على رسالة التأكيد...'
-      : 'Open Baynana on your phone and tap Approve on the confirmation popup...';
+      ? 'افتح تطبيق بيننا على موبايلك ووافق على رسالة التأكيد (أو امسح رمز QR)...'
+      : 'Open Baynana on your phone and approve the popup (or scan the QR code)...';
     try {
       const res = await fetch('/api/auth/request', { method: 'POST' });
       const data = await res.json();
@@ -1746,6 +2384,8 @@ class LocalWebPortalServer(
         return;
       }
       requestId = data.requestId;
+      authQrImg.src = '/api/auth/qr.svg?requestId=' + encodeURIComponent(requestId) + '&t=' + Date.now();
+      qrSection.classList.remove('hidden');
       startStatusPolling();
     } catch (_) {
       authError.textContent = isArabic ? 'فشل الاتصال بالموبايل' : 'Failed to reach phone';
@@ -1760,19 +2400,24 @@ class LocalWebPortalServer(
       try {
         const res = await fetch('/api/auth/status?requestId=' + encodeURIComponent(requestId));
         const data = await res.json();
-        if (data.status === 'AWAITING_CODE') {
+        if (data.status === 'AUTHORIZED' && data.token) {
+          await enterSession(data.token);
+        } else if (data.status === 'AWAITING_CODE') {
+          requireAppPin = !!data.requirePin;
+          pinInputWrap.classList.toggle('hidden', !requireAppPin);
           authSubtitle.textContent = isArabic
             ? 'تمام! اكتب الكود المكوّن من 5 أرقام اللي ظهر على شاشة موبايلك:'
             : 'Approved! Enter the 5-digit code shown on your phone screen:';
           codeSection.classList.remove('hidden');
           codeInput.focus();
-          clearInterval(pollTimer);
         } else if (data.status === 'REJECTED') {
           authSubtitle.textContent = isArabic ? 'تم رفض الطلب من الموبايل.' : 'Request rejected on phone.';
+          qrSection.classList.add('hidden');
           retryReqBtn.classList.remove('hidden');
           clearInterval(pollTimer);
         } else if (data.status === 'EXPIRED') {
           authSubtitle.textContent = isArabic ? 'انتهت صلاحية الطلب.' : 'Request expired.';
+          qrSection.classList.add('hidden');
           retryReqBtn.classList.remove('hidden');
           clearInterval(pollTimer);
         }
@@ -1786,25 +2431,26 @@ class LocalWebPortalServer(
       authError.textContent = isArabic ? 'من فضلك اكتب الـ 5 أرقام كاملة' : 'Please enter all 5 digits';
       return;
     }
+    const appPin = (appPinInput.value || '').trim();
+    if (requireAppPin && !appPin) {
+      authError.textContent = isArabic ? 'من فضلك اكتب رمز قفل التطبيق' : 'Please enter your app lock PIN';
+      return;
+    }
     authError.textContent = '';
     verifyBtn.disabled = true;
     try {
       const res = await fetch('/api/auth/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requestId, code })
+        body: JSON.stringify({ requestId, code, appPin })
       });
       const data = await res.json();
       if (res.ok && data.token) {
-        sessionToken = data.token;
-        codeInput.value = '';
-        authScreen.classList.add('hidden');
-        appScreen.classList.remove('hidden');
-        await refreshState(true);
-        clearInterval(stateTimer);
-        stateTimer = setInterval(() => refreshState(false), 3000);
+        await enterSession(data.token);
       } else {
-        if (data.error === 'TOO_MANY_ATTEMPTS' || data.error === 'EXPIRED') {
+        if (data.error === 'WRONG_APP_PIN') {
+          authError.textContent = isArabic ? 'رمز قفل التطبيق غير صحيح' : 'Incorrect app lock PIN';
+        } else if (data.error === 'TOO_MANY_ATTEMPTS' || data.error === 'EXPIRED') {
           codeSection.classList.add('hidden');
           retryReqBtn.classList.remove('hidden');
           authError.textContent = isArabic ? 'انتهى الكود — ابعت طلب تأكيد جديد من الموبايل' : 'Code expired — request a new approval';
@@ -1824,9 +2470,14 @@ class LocalWebPortalServer(
       'Authorization': 'Bearer ' + sessionToken
     });
     const res = await fetch(url, Object.assign({}, options, { headers }));
-    if (res.status === 401 || res.status === 423) {
+    if (res.status === 401) {
+      try { localStorage.removeItem(STORAGE_TOKEN_KEY); } catch (_) {}
       logoutLocal();
       throw new Error('Unauthorized');
+    }
+    if (res.status === 423) {
+      logoutLocal(true);
+      throw new Error('Locked');
     }
     return res;
   }
@@ -1854,7 +2505,7 @@ class LocalWebPortalServer(
     }).catch(() => {});
   }
 
-  function logoutLocal() {
+  function logoutLocal(lockedOnPhone = false) {
     clearInterval(stateTimer);
     clearInterval(pollTimer);
     sessionToken = null;
@@ -1864,7 +2515,14 @@ class LocalWebPortalServer(
     lightbox.classList.add('hidden');
     appScreen.classList.add('hidden');
     authScreen.classList.remove('hidden');
-    requestAccess();
+    if (lockedOnPhone) {
+      authSubtitle.textContent = isArabic
+        ? 'تم قفل التطبيق على الموبايل — افتحه واضغط إعادة المحاولة.'
+        : 'Baynana is locked on your phone — unlock it and retry.';
+      retryReqBtn.classList.remove('hidden');
+    } else {
+      requestAccess();
+    }
   }
 
   async function refreshState(initProfileFields = false) {
@@ -1882,16 +2540,83 @@ class LocalWebPortalServer(
       renderNotes(d);
       renderCalendar(d);
       renderLetters(d);
+      renderEmojiDrawer(d);
       if (initProfileFields) populateProfileForm(d);
     } catch (_) {}
+  }
+
+  function renderEmojiDrawer(d) {
+    const cats = d.emojiCategories || [];
+    if (!cats.length) return;
+    if (!activeEmojiCategoryId || !cats.some(c => c.id === activeEmojiCategoryId)) {
+      activeEmojiCategoryId = cats[0].id;
+    }
+    const catsEl = document.getElementById('webEmojiCats');
+    const gridEl = document.getElementById('webEmojiGrid');
+    catsEl.textContent = '';
+    for (const c of cats) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = (c.id === activeEmojiCategoryId ? 'btn btn-sm' : 'btn-outline btn-sm');
+      btn.textContent = c.icon + ' ' + (isArabic ? c.nameAr : c.nameEn);
+      btn.onclick = () => {
+        activeEmojiCategoryId = c.id;
+        renderEmojiDrawer(d);
+      };
+      catsEl.appendChild(btn);
+    }
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn-outline btn-sm';
+    clearBtn.textContent = isArabic ? 'مسح' : 'Clear';
+    clearBtn.onclick = () => {
+      selectedStatusEmoji = '';
+      quickStatusEmojiBtn.textContent = '✨';
+      webEmojiDrawer.classList.add('hidden');
+    };
+    catsEl.appendChild(clearBtn);
+
+    const activeCat = cats.find(c => c.id === activeEmojiCategoryId) || cats[0];
+    gridEl.textContent = '';
+    for (const em of (activeCat.emojis || [])) {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'emoji-cell';
+      cell.textContent = em;
+      cell.onclick = () => {
+        selectedStatusEmoji = em;
+        quickStatusEmojiBtn.textContent = em;
+        webEmojiDrawer.classList.add('hidden');
+      };
+      gridEl.appendChild(cell);
+    }
   }
 
   function populateProfileForm(d) {
     document.getElementById('profNameInput').value = d.me.displayName || '';
     document.getElementById('profNickInput').value = d.me.nickname || '';
+    document.getElementById('profGenderSelect').value = d.me.gender || '';
+    document.getElementById('profPartnerNickInput').value = (d.partner && d.partner.customNickname) || '';
     document.getElementById('profThemeSelect').value = d.themeMode || 'AUTO';
     document.getElementById('profLangSelect').value = d.languageMode === 'EN' ? 'EN' : 'AR_EG';
     document.getElementById('quickStatusInput').value = d.me.statusMessage || '';
+    selectedStatusEmoji = d.me.statusEmoji || '';
+    quickStatusEmojiBtn.textContent = selectedStatusEmoji || '✨';
+
+    if (d.alertSettings) {
+      document.getElementById('setTempUnitSelect').value = d.alertSettings.temperatureUnit || 'C';
+      document.getElementById('setNotifyChat').checked = !!d.alertSettings.notifyChat;
+      document.getElementById('setNotifyCalls').checked = !!d.alertSettings.notifyCalls;
+      document.getElementById('setNotifyCal').checked = !!d.alertSettings.notifyCalendar;
+      document.getElementById('setNotifyHeart').checked = !!d.alertSettings.notifyHeartPulse;
+      document.getElementById('setLoginAlert').checked = !!d.alertSettings.loginAlertEnabled;
+      document.getElementById('setPreviewDayNotif').checked = !!d.alertSettings.previewDayCountInNotif;
+    }
+    if (d.deviceInfo) {
+      document.getElementById('deviceInfoRegistered').textContent = (isArabic ? 'تاريخ التسجيل: ' : 'Registered: ') + (d.deviceInfo.registeredText || '—');
+      document.getElementById('deviceInfoLastAccess').textContent = (isArabic ? 'آخر دخول: ' : 'Last Access: ') + (d.deviceInfo.lastAccessText || '—');
+      document.getElementById('deviceInfoSessions').textContent = (isArabic ? 'جلسات المتصفح النشطة: ' : 'Active Browser Sessions: ') + (d.activeSessions || 0);
+    }
 
     const govSel = document.getElementById('profGovSelect');
     const citySel = document.getElementById('profCitySelect');
@@ -1922,18 +2647,14 @@ class LocalWebPortalServer(
   function renderHeader(d) {
     document.getElementById('coupleNames').textContent = d.me.name + ' & ' + d.partner.name;
     const st = document.getElementById('onlineStatus');
-    st.textContent = '';
-    const dot = document.createElement('span');
-    dot.className = 'dot';
-    dot.style.background = d.partnerOnline ? 'var(--online)' : 'var(--offline)';
-    st.appendChild(dot);
-    st.appendChild(document.createTextNode(
-      d.partnerOnline
-        ? (isArabic ? 'شريكك متصل دلوقتي' : 'Partner online now')
-        : (isArabic ? 'شريكك غير متصل حالياً' : 'Partner offline')
-    ));
+    st.textContent = d.partnerOnline
+      ? (isArabic ? 'شريكك متصل دلوقتي' : 'Partner online now')
+      : (isArabic ? 'شريكك غير متصل حالياً' : 'Partner offline');
     loadAuthMedia(document.getElementById('myAvatar'), d.me.avatarUrl, true);
-    loadAuthMedia(document.getElementById('partnerAvatar'), d.partner.avatarUrl, true);
+    const pAv = document.getElementById('partnerAvatar');
+    pAv.classList.toggle('partner-ring-online', !!d.partnerOnline);
+    pAv.classList.toggle('partner-ring-offline', !d.partnerOnline);
+    loadAuthMedia(pAv, d.partner.avatarUrl, true);
     const unreadNotifs = (d.notifications || []).filter(n => !n.isRead).length;
     document.getElementById('notifBadge').textContent = unreadNotifs;
   }
@@ -1954,41 +2675,93 @@ class LocalWebPortalServer(
     return c;
   }
 
-  function renderHome(d) {
-    const coversBox = document.getElementById('homeCoversBox');
-    const coversStrip = document.getElementById('homeCoversStrip');
-    coversStrip.textContent = '';
-    if (d.homeCovers && d.homeCovers.length > 0) {
-      coversBox.classList.remove('hidden');
-      for (const cov of d.homeCovers) {
-        const img = document.createElement('img');
-        img.className = 'hero-img';
-        loadAuthMedia(img, cov.url, true);
-        coversStrip.appendChild(img);
-      }
-    } else {
-      coversBox.classList.add('hidden');
+  function openHomeCoversSlideshow(startIdx = null) {
+    const covers = (lastSnapshot && lastSnapshot.homeCovers) || [];
+    if (!covers.length) {
+      showToast(isArabic ? 'مفيش صور للشاشة الرئيسية لسه' : 'No Home photos yet');
+      return;
     }
+    const idx = startIdx === null ? homeCoverIdx : startIdx;
+    openGalleryLightbox(covers.map(c => ({ url: c.url })), idx);
+  }
+
+  function renderHomeCoverCarousel(covers) {
+    const stage = document.getElementById('homeCoverStage');
+    const mainImg = document.getElementById('homeCoverMainImg');
+    const prevBtn = document.getElementById('homeCoverPrevBtn');
+    const nextBtn = document.getElementById('homeCoverNextBtn');
+    const counterEl = document.getElementById('homeCoverCounter');
+    const coversStrip = document.getElementById('homeCoversStrip');
+    const emptyNote = document.getElementById('homeCoversEmptyNote');
+    const fullBtn = document.getElementById('homePhotosFullBtn');
+    coversStrip.textContent = '';
+
+    if (!covers || !covers.length) {
+      stage.classList.add('hidden');
+      fullBtn.classList.add('hidden');
+      emptyNote.classList.remove('hidden');
+      return;
+    }
+    emptyNote.classList.add('hidden');
+    fullBtn.classList.remove('hidden');
+    stage.classList.remove('hidden');
+    if (homeCoverIdx >= covers.length) homeCoverIdx = 0;
+    if (homeCoverIdx < 0) homeCoverIdx = covers.length - 1;
+
+    const active = covers[homeCoverIdx];
+    loadAuthMedia(mainImg, active.url, false);
+    mainImg.onclick = () => openHomeCoversSlideshow(homeCoverIdx);
+    const hasMulti = covers.length > 1;
+    prevBtn.classList.toggle('hidden', !hasMulti);
+    nextBtn.classList.toggle('hidden', !hasMulti);
+    counterEl.textContent = (homeCoverIdx + 1) + ' / ' + covers.length;
+
+    covers.forEach((cov, idx) => {
+      const thumb = document.createElement('img');
+      thumb.className = 'hero-thumb' + (idx === homeCoverIdx ? ' active' : '');
+      loadAuthMedia(thumb, cov.url, false);
+      thumb.onclick = () => {
+        homeCoverIdx = idx;
+        renderHomeCoverCarousel(covers);
+      };
+      coversStrip.appendChild(thumb);
+    });
+  }
+
+  function renderHome(d) {
+    renderHomeCoverCarousel(d.homeCovers || []);
 
     const box = document.getElementById('homeCardsGrid');
     box.textContent = '';
     if (d.specialDay) {
       const s = d.specialDay;
-      const label = s.isToday
+      const label = s.isToday && s.isCountdown
         ? (isArabic ? 'النهاردة! 🎉' : 'Today! 🎉')
         : (s.isCountdown
           ? (isArabic ? ('فاضل ' + s.days + ' يوم') : ('In ' + s.days + ' days'))
-          : (isArabic ? ('مع بعض بقالنا ' + s.days + ' يوم') : ('Together for ' + s.days + ' days')));
-      box.appendChild(makeInfoCard('💞 ' + s.title, [label]));
+          : (s.lessThanDay
+            ? (isArabic ? 'مع بعض بقالنا أقل من يوم' : 'Together for less than a day')
+            : (isArabic ? ('مع بعض بقالنا ' + s.days + ' يوم') : ('Together for ' + s.days + ' days'))));
+      const changeDayBtn = document.createElement('button');
+      changeDayBtn.type = 'button';
+      changeDayBtn.className = 'btn-outline btn-sm';
+      changeDayBtn.textContent = isArabic ? '📅 اختيار اليوم المثبت' : '📅 Change Pinned Day';
+      changeDayBtn.onclick = () => selectTab('calendar');
+      box.appendChild(makeInfoCard('💞 ' + s.title, [label], [changeDayBtn]));
     }
+    const genderTxt = (g) => g === 'MALE' ? (isArabic ? '👨 ذكر' : '👨 Male') : (g === 'FEMALE' ? (isArabic ? '👩 أنثى' : '👩 Female') : '');
+    const myStatusLine = [d.me.statusEmoji || d.me.mood, d.me.statusMessage].filter(Boolean).join(' ');
+    const partnerStatusLine = [d.partner.statusEmoji || d.partner.mood, d.partner.statusMessage].filter(Boolean).join(' ');
     box.appendChild(makeInfoCard(d.me.name, [
-      d.me.mood + ' ' + (d.me.statusMessage || ''),
-      d.me.weather + ' ' + (d.me.weatherDisplay || '') + ' ' + (d.me.condition || ''),
+      genderTxt(d.me.gender),
+      myStatusLine,
+      [d.me.weather, d.me.weatherDisplay, d.me.condition].filter(Boolean).join(' '),
       d.me.location
     ]));
     box.appendChild(makeInfoCard(d.partner.name, [
-      d.partner.mood + ' ' + (d.partner.statusMessage || ''),
-      d.partner.weather + ' ' + (d.partner.weatherDisplay || '') + ' ' + (d.partner.condition || ''),
+      genderTxt(d.partner.gender),
+      partnerStatusLine,
+      [d.partner.weather, d.partner.weatherDisplay, d.partner.condition].filter(Boolean).join(' '),
       d.partner.location
     ]));
 
@@ -2009,12 +2782,59 @@ class LocalWebPortalServer(
     }
   }
 
+  function localDayKey(ms) {
+    const dt = new Date(ms || 0);
+    return dt.getFullYear() + '-' + dt.getMonth() + '-' + dt.getDate();
+  }
+
+  function updateSelectionBar() {
+    const bar = document.getElementById('chatSelectionBar');
+    bar.classList.toggle('hidden', !selectMode);
+    if (!selectMode) return;
+    const count = selectedMsgIds.size;
+    document.getElementById('chatSelectedCount').textContent = isArabic
+      ? (count + ' محدد')
+      : (count + ' selected');
+    document.getElementById('chatReplySelectedBtn').classList.toggle('hidden', count !== 1);
+  }
+
+  function copyTexts(list) {
+    const joined = list.map(m => m.text).filter(Boolean).join('\n');
+    if (!joined) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(joined).catch(() => {});
+    }
+    showToast(isArabic ? '✓ تم النسخ' : '✓ Copied');
+  }
+
   function renderMessagesInto(box, messages, fullControls) {
     const wasBottom = Math.abs(box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
     box.textContent = '';
+    let prevMsg = null;
     for (const m of messages) {
+      const showPill = !prevMsg ||
+        localDayKey(m.createdAt) !== localDayKey(prevMsg.createdAt) ||
+        ((m.createdAt || 0) - (prevMsg.createdAt || 0)) >= 300000;
+      if (showPill && m.dateGroupText) {
+        const pill = document.createElement('div');
+        pill.className = 'date-pill';
+        pill.textContent = m.dateGroupText;
+        box.appendChild(pill);
+      }
+      prevMsg = m;
+
       const div = document.createElement('div');
-      div.className = 'bubble ' + (m.senderId === 'ME' ? 'me' : 'partner');
+      const isSelected = selectMode && selectedMsgIds.has(m.id);
+      div.className = 'bubble ' + (m.senderId === 'ME' ? 'me' : 'partner') + (isSelected ? ' selected' : '');
+      if (fullControls && selectMode) {
+        div.style.cursor = 'pointer';
+        div.onclick = () => {
+          if (selectedMsgIds.has(m.id)) selectedMsgIds.delete(m.id);
+          else selectedMsgIds.add(m.id);
+          updateSelectionBar();
+          if (lastSnapshot) renderChat(lastSnapshot);
+        };
+      }
       if (m.recalled) {
         const em = document.createElement('em');
         em.textContent = isArabic ? 'الرسالة دي اتسحبت' : 'Message recalled';
@@ -2033,7 +2853,27 @@ class LocalWebPortalServer(
             div.appendChild(qBox);
           }
         }
-        if (m.text) {
+        if (m.msgType === 'CALL') {
+          const parts = (m.text || '').split('|');
+          const outcome = parts[0] || 'ANSWERED';
+          const dur = parts[1] || '00:00';
+          const kind = parts[2] || 'VOICE';
+          const icon = kind === 'VIDEO' ? '📹 ' : '📞 ';
+          let label = '';
+          if (outcome === 'ANSWERED') {
+            label = (kind === 'VIDEO' ? (isArabic ? 'مكالمة فيديو' : 'Video Call') : (isArabic ? 'مكالمة صوتية' : 'Voice Call')) + ' • ' + dur;
+          } else if (outcome === 'CANCELED') {
+            label = isArabic ? 'تم إلغاء المكالمة' : 'Canceled';
+          } else if (outcome === 'MISSED') {
+            label = isArabic ? 'مكالمة فائتة' : 'Missed call';
+          } else {
+            label = isArabic ? 'مفيش رد' : 'No answer';
+          }
+          const cp = document.createElement('div');
+          cp.style.fontWeight = '700';
+          cp.textContent = icon + label;
+          div.appendChild(cp);
+        } else if (m.text) {
           const p = document.createElement('div');
           p.textContent = m.text;
           div.appendChild(p);
@@ -2041,7 +2881,7 @@ class LocalWebPortalServer(
         if ((m.msgType === 'IMAGE' || m.msgType === 'GIF_SELFIE') && m.mediaUrl) {
           const img = document.createElement('img');
           img.className = 'chat-img';
-          loadAuthMedia(img, m.mediaUrl, true);
+          loadAuthMedia(img, m.mediaUrl, !selectMode);
           div.appendChild(img);
         } else if (m.msgType === 'VIDEO' && m.mediaUrl) {
           const vid = document.createElement('video');
@@ -2073,20 +2913,29 @@ class LocalWebPortalServer(
       }
       div.appendChild(meta);
 
-      if (fullControls && !m.recalled) {
+      if (fullControls && !m.recalled && !selectMode) {
         const acts = document.createElement('div');
         acts.className = 'bubble-actions';
 
         const rBtn = document.createElement('button');
         rBtn.type = 'button';
         rBtn.className = 'btn-outline btn-sm';
-        rBtn.textContent = '↩';
+        rBtn.textContent = isArabic ? '↩ رد' : '↩ Reply';
         rBtn.onclick = () => {
           replyToMsg = m;
           document.getElementById('chatReplyText').textContent = (isArabic ? 'رد على: ' : 'Replying: ') + (m.text || m.msgType).slice(0, 35);
           document.getElementById('chatReplyBanner').classList.remove('hidden');
         };
         acts.appendChild(rBtn);
+
+        if (m.text) {
+          const cBtn = document.createElement('button');
+          cBtn.type = 'button';
+          cBtn.className = 'btn-outline btn-sm';
+          cBtn.textContent = isArabic ? 'نسخ' : 'Copy';
+          cBtn.onclick = () => copyTexts([m]);
+          acts.appendChild(cBtn);
+        }
 
         const fBtn = document.createElement('button');
         fBtn.type = 'button';
@@ -2102,11 +2951,38 @@ class LocalWebPortalServer(
         };
         acts.appendChild(fBtn);
 
+        const selBtn = document.createElement('button');
+        selBtn.type = 'button';
+        selBtn.className = 'btn-outline btn-sm';
+        selBtn.textContent = isArabic ? 'تحديد' : 'Select';
+        selBtn.onclick = () => {
+          selectMode = true;
+          selectedMsgIds.clear();
+          selectedMsgIds.add(m.id);
+          updateSelectionBar();
+          if (lastSnapshot) renderChat(lastSnapshot);
+        };
+        acts.appendChild(selBtn);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-outline btn-sm';
+        delBtn.textContent = isArabic ? 'مسح' : 'Delete';
+        delBtn.onclick = async () => {
+          await apiFetch('/api/chat/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'delete', id: m.id })
+          });
+          await refreshState();
+        };
+        acts.appendChild(delBtn);
+
         if (m.senderId === 'ME') {
           const recBtn = document.createElement('button');
           recBtn.type = 'button';
           recBtn.className = 'btn-outline btn-sm';
-          recBtn.textContent = isArabic ? 'سحب' : 'Recall';
+          recBtn.textContent = isArabic ? 'مسح من عند الطرفين' : 'Recall for both';
           recBtn.onclick = async () => {
             await apiFetch('/api/chat/action', {
               method: 'POST',
@@ -2124,12 +3000,17 @@ class LocalWebPortalServer(
     if (wasBottom) box.scrollTop = box.scrollHeight;
   }
 
-  function renderChat(d) {
+  function getFilteredChatMessages(d) {
     const q = (document.getElementById('chatSearchInput').value || '').trim().toLowerCase();
     let list = d.messages || [];
     if (chatFavOnly) list = list.filter(m => m.isFavorite);
     if (q) list = list.filter(m => (m.text || '').toLowerCase().includes(q) || (m.mediaName || '').toLowerCase().includes(q));
-    renderMessagesInto(document.getElementById('chatMessages'), list, true);
+    return list;
+  }
+
+  function renderChat(d) {
+    updateSelectionBar();
+    renderMessagesInto(document.getElementById('chatMessages'), getFilteredChatMessages(d), true);
   }
 
   function renderMemories(d) {
@@ -2248,6 +3129,18 @@ class LocalWebPortalServer(
     for (const n of (d.notes || [])) {
       const acts = document.createElement('div');
       acts.className = 'row-wrap';
+      const eBtn = document.createElement('button');
+      eBtn.type = 'button';
+      eBtn.className = 'btn-outline btn-sm';
+      eBtn.textContent = isArabic ? '✏️ تعديل' : '✏️ Edit';
+      eBtn.onclick = () => {
+        editingNoteId = n.id;
+        document.getElementById('noteTitle').value = n.title || '';
+        document.getElementById('noteContent').value = n.content || '';
+        document.getElementById('noteModeSelect').value = n.mode === 'ALONE' ? 'ALONE' : 'TOGETHER';
+        document.getElementById('noteDraftCheck').checked = !!n.isDraft;
+        setLabels(isArabic);
+      };
       const fBtn = document.createElement('button');
       fBtn.type = 'button';
       fBtn.className = 'btn-outline btn-sm';
@@ -2272,6 +3165,7 @@ class LocalWebPortalServer(
         });
         await refreshState();
       };
+      acts.appendChild(eBtn);
       acts.appendChild(fBtn);
       acts.appendChild(dBtn);
       const badge = n.isDraft ? ('[' + (isArabic ? 'مسودة' : 'Draft') + '] ') : '';
@@ -2280,9 +3174,57 @@ class LocalWebPortalServer(
   }
 
   function renderCalendar(d) {
+    const chipsBox = document.getElementById('calHolidayChips');
+    chipsBox.textContent = '';
+    const activeCodes = new Set(d.holidayCountries || []);
+    for (const opt of (d.availableHolidayCountries || [])) {
+      const active = activeCodes.has(opt.code);
+      const cBtn = document.createElement('button');
+      cBtn.type = 'button';
+      cBtn.className = active ? 'btn btn-sm' : 'btn-outline btn-sm';
+      cBtn.textContent = (active ? '✓ ' : '') + (isArabic ? opt.nameAr : opt.nameEn);
+      cBtn.onclick = async () => {
+        await apiFetch('/api/calendar/holidays', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ countryCode: opt.code })
+        });
+        await refreshState();
+      };
+      chipsBox.appendChild(cBtn);
+    }
+
+    const holList = document.getElementById('calHolidayList');
+    holList.textContent = '';
+    for (const h of (d.holidays || []).slice(0, 6)) {
+      const row = document.createElement('div');
+      row.style.fontSize = '13px';
+      row.textContent = '🎉 ' + h.title + ' — ' + h.dateText + ' (' + h.countryCode + ')';
+      holList.appendChild(row);
+    }
+
     const list = document.getElementById('calendarList');
     list.textContent = '';
     for (const c of (d.calendar || [])) {
+      const acts = document.createElement('div');
+      acts.className = 'row-wrap';
+      if (c.kind === 'SPECIAL_DAY') {
+        const pinBtn = document.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.className = c.showOnHome ? 'btn btn-sm' : 'btn-outline btn-sm';
+        pinBtn.textContent = c.showOnHome
+          ? (isArabic ? '📌 مثبت بالرئيسية' : '📌 Shown on Home')
+          : (isArabic ? 'تثبيت بالرئيسية' : 'Show on Home');
+        pinBtn.onclick = async () => {
+          await apiFetch('/api/calendar/pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: c.id })
+          });
+          await refreshState();
+        };
+        acts.appendChild(pinBtn);
+      }
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn-outline btn-sm';
@@ -2295,11 +3237,12 @@ class LocalWebPortalServer(
         });
         await refreshState();
       };
+      acts.appendChild(delBtn);
       list.appendChild(
         makeInfoCard(
           (c.kind === 'SPECIAL_DAY' ? '💞 ' : '📅 ') + c.title,
           [c.dateText + ' • ' + c.timeText, c.notes],
-          [delBtn]
+          [acts]
         )
       );
     }
@@ -2348,27 +3291,12 @@ class LocalWebPortalServer(
 
   verifyBtn.addEventListener('click', submitCode);
   codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') submitCode(); });
+  appPinInput.addEventListener('keydown', e => { if (e.key === 'Enter') submitCode(); });
   retryReqBtn.addEventListener('click', requestAccess);
-  document.getElementById('logoutBtn').addEventListener('click', async () => {
-    try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (_) {}
-    logoutLocal();
-  });
+
   document.getElementById('pulseBtn').addEventListener('click', async () => {
     await apiFetch('/api/heart-pulse', { method: 'POST' });
-    showToast(isArabic ? '💖 اتبعتت نبضة حب لشريكك!' : '💖 Heart pulse sent!');
-  });
-  document.getElementById('loveChatQuickBtn').addEventListener('click', async () => {
-    await apiFetch('/api/chat/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        msgType: 'HEART_BURST',
-        text: isArabic ? 'بحبك موت' : 'Love you lots!',
-        stickerId: 'stk_love_you'
-      })
-    });
-    showToast(isArabic ? '💞 اتبعتت بحبك موت!' : '💞 Love you lots sent!');
-    await refreshState();
+    showToast(isArabic ? '💖 اتبعتت بحبك موت لشريكك!' : '💖 Sent Love You Lots to your partner!');
   });
 
   document.getElementById('notifTopBtn').addEventListener('click', async () => {
@@ -2380,6 +3308,10 @@ class LocalWebPortalServer(
   document.getElementById('clearNotifBtn').addEventListener('click', async () => {
     await apiFetch('/api/notifications/clear', { method: 'POST' });
     await refreshState();
+  });
+
+  quickStatusEmojiBtn.addEventListener('click', () => {
+    webEmojiDrawer.classList.toggle('hidden');
   });
 
   document.querySelectorAll('.mood-pick').forEach(btn => {
@@ -2399,9 +3331,74 @@ class LocalWebPortalServer(
     await apiFetch('/api/profile/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ statusMessage: val })
+      body: JSON.stringify({ statusMessage: val, statusEmoji: selectedStatusEmoji })
     });
     showToast(isArabic ? '✓ اتحدثت حالتك' : '✓ Status updated');
+    await refreshState();
+  });
+
+  document.getElementById('chatSelectModeBtn').addEventListener('click', () => {
+    selectMode = !selectMode;
+    selectedMsgIds.clear();
+    if (lastSnapshot) renderChat(lastSnapshot);
+  });
+  document.getElementById('chatCancelSelectBtn').addEventListener('click', () => {
+    selectMode = false;
+    selectedMsgIds.clear();
+    if (lastSnapshot) renderChat(lastSnapshot);
+  });
+  document.getElementById('chatSelectAllBtn').addEventListener('click', () => {
+    if (!lastSnapshot) return;
+    const filtered = getFilteredChatMessages(lastSnapshot);
+    for (const m of filtered) selectedMsgIds.add(m.id);
+    if (lastSnapshot) renderChat(lastSnapshot);
+  });
+  document.getElementById('chatCopySelectedBtn').addEventListener('click', () => {
+    if (!lastSnapshot) return;
+    const list = (lastSnapshot.messages || []).filter(m => selectedMsgIds.has(m.id));
+    copyTexts(list);
+    selectMode = false;
+    selectedMsgIds.clear();
+    renderChat(lastSnapshot);
+  });
+  document.getElementById('chatReplySelectedBtn').addEventListener('click', () => {
+    if (!lastSnapshot || selectedMsgIds.size !== 1) return;
+    const id = Array.from(selectedMsgIds)[0];
+    const target = (lastSnapshot.messages || []).find(m => m.id === id);
+    if (target) {
+      replyToMsg = target;
+      document.getElementById('chatReplyText').textContent = (isArabic ? 'رد على: ' : 'Replying: ') + (target.text || target.msgType).slice(0, 35);
+      document.getElementById('chatReplyBanner').classList.remove('hidden');
+    }
+    selectMode = false;
+    selectedMsgIds.clear();
+    renderChat(lastSnapshot);
+  });
+  document.getElementById('chatDeleteMeSelectedBtn').addEventListener('click', async () => {
+    const ids = Array.from(selectedMsgIds);
+    if (!ids.length) return;
+    await apiFetch('/api/chat/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', ids })
+    });
+    selectMode = false;
+    selectedMsgIds.clear();
+    await refreshState();
+  });
+  document.getElementById('chatRecallBothSelectedBtn').addEventListener('click', async () => {
+    if (!lastSnapshot) return;
+    const ids = (lastSnapshot.messages || [])
+      .filter(m => selectedMsgIds.has(m.id) && m.senderId === 'ME' && !m.recalled)
+      .map(m => m.id);
+    if (!ids.length) return;
+    await apiFetch('/api/chat/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'recall', ids })
+    });
+    selectMode = false;
+    selectedMsgIds.clear();
     await refreshState();
   });
 
@@ -2528,6 +3525,24 @@ class LocalWebPortalServer(
     await refreshState();
   });
 
+  document.getElementById('homePhotosTopBtn').addEventListener('click', () => {
+    selectTab('home');
+    openHomeCoversSlideshow(0);
+  });
+  document.getElementById('homePhotosFullBtn').addEventListener('click', () => openHomeCoversSlideshow(homeCoverIdx));
+  document.getElementById('homeCoverPrevBtn').addEventListener('click', () => {
+    const covers = (lastSnapshot && lastSnapshot.homeCovers) || [];
+    if (!covers.length) return;
+    homeCoverIdx = (homeCoverIdx - 1 + covers.length) % covers.length;
+    renderHomeCoverCarousel(covers);
+  });
+  document.getElementById('homeCoverNextBtn').addEventListener('click', () => {
+    const covers = (lastSnapshot && lastSnapshot.homeCovers) || [];
+    if (!covers.length) return;
+    homeCoverIdx = (homeCoverIdx + 1) % covers.length;
+    renderHomeCoverCarousel(covers);
+  });
+
   document.getElementById('noteForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const t = document.getElementById('noteTitle');
@@ -2538,10 +3553,12 @@ class LocalWebPortalServer(
     await apiFetch('/api/note/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: t.value.trim(), content: c.value.trim(), mode: md, isDraft: dr })
+      body: JSON.stringify({ id: editingNoteId || '', title: t.value.trim(), content: c.value.trim(), mode: md, isDraft: dr })
     });
+    editingNoteId = null;
     t.value = '';
     c.value = '';
+    setLabels(isArabic);
     await refreshState();
   });
 
@@ -2600,6 +3617,8 @@ class LocalWebPortalServer(
       body: JSON.stringify({
         displayName: document.getElementById('profNameInput').value.trim(),
         nickname: document.getElementById('profNickInput').value.trim(),
+        gender: document.getElementById('profGenderSelect').value,
+        partnerCustomNickname: document.getElementById('profPartnerNickInput').value.trim(),
         governorate: document.getElementById('profGovSelect').value,
         city: document.getElementById('profCitySelect').value,
         themeMode: document.getElementById('profThemeSelect').value,
@@ -2610,7 +3629,25 @@ class LocalWebPortalServer(
     await refreshState(true);
   });
 
-  requestAccess();
+  document.getElementById('saveAlertSettingsBtn').addEventListener('click', async () => {
+    await apiFetch('/api/settings/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        temperatureUnit: document.getElementById('setTempUnitSelect').value,
+        notifyChat: document.getElementById('setNotifyChat').checked,
+        notifyCalls: document.getElementById('setNotifyCalls').checked,
+        notifyCalendar: document.getElementById('setNotifyCal').checked,
+        notifyHeartPulse: document.getElementById('setNotifyHeart').checked,
+        loginAlertEnabled: document.getElementById('setLoginAlert').checked,
+        previewDayCountInNotif: document.getElementById('setPreviewDayNotif').checked
+      })
+    });
+    showToast(isArabic ? '✓ اتحفظت إعدادات التنبيهات' : '✓ Alert settings saved');
+    await refreshState(true);
+  });
+
+  startupResumeOrRequest();
 })();
 </script>
 </body>
@@ -2618,7 +3655,8 @@ class LocalWebPortalServer(
     }
 
     companion object {
-        const val DEFAULT_WEB_PORT = 8787
+        const val DEFAULT_WEB_PORT = 7272
+        private const val BAYNANA_LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#D27B8B"/><stop offset="100%" stop-color="#A44A5C"/></linearGradient></defs><rect width="108" height="108" rx="24" fill="url(#bg)"/><path fill="#FFF7F4" d="M48,74 C48,74 30,61.5 30,48.5 C30,41.8 35.2,37 41.2,37 C44.8,37 47.7,38.9 49.4,41.5 C51.1,38.9 54,37 57.6,37 C63.6,37 68.8,41.8 68.8,48.5 C68.8,61.5 50.8,74 48,74 Z"/><path fill="#F4C7BD" fill-opacity="0.92" d="M61,76 C61,76 47,66.2 47,56 C47,50.8 51.1,47 55.8,47 C58.6,47 60.9,48.5 62.2,50.5 C63.5,48.5 65.8,47 68.6,47 C73.3,47 77.4,50.8 77.4,56 C77.4,66.2 63.4,76 61,76 Z"/></svg>"""
         private const val MAX_WORKERS = 10
         private const val SOCKET_TIMEOUT_MS = 12_000
         private const val MAX_HEADER_BYTES = 16 * 1024

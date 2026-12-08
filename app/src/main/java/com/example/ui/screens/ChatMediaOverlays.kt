@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,6 +82,7 @@ fun VoiceCallOverlay(
     partnerAvatarPath: String? = null,
     isPartnerOnline: Boolean = true,
     callStatus: VoiceCallStatus,
+    callStartedAtMs: Long = 0L,
     isVideoCall: Boolean,
     isLocalVideoEnabled: Boolean,
     isRemoteVideoEnabled: Boolean,
@@ -98,13 +100,46 @@ fun VoiceCallOverlay(
 ) {
     if (callStatus == VoiceCallStatus.IDLE) return
 
+    var elapsedSeconds by remember(callStatus, callStartedAtMs) { mutableLongStateOf(0L) }
+    LaunchedEffect(callStatus, callStartedAtMs) {
+        if (callStatus != VoiceCallStatus.ACTIVE) {
+            elapsedSeconds = 0L
+            return@LaunchedEffect
+        }
+        val baseStart = if (callStartedAtMs > 0L) callStartedAtMs else System.currentTimeMillis()
+        while (true) {
+            elapsedSeconds = ((System.currentTimeMillis() - baseStart).coerceAtLeast(0L)) / 1000L
+            delay(1000L)
+        }
+    }
+    val formattedDuration = remember(elapsedSeconds) {
+        val mins = elapsedSeconds / 60L
+        val secs = elapsedSeconds % 60L
+        String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+    val showAudioTimer = callStatus == VoiceCallStatus.ACTIVE &&
+        !isVideoCall && !isLocalVideoEnabled && !isRemoteVideoEnabled
+
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val avatarFile = partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
 
+    DisposableEffect(context) {
+        val window = (context as? android.app.Activity)?.window
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     val remoteBitmap = remember(remoteVideoFrame) {
         remoteVideoFrame?.let { bytes ->
-            runCatching { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+            runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply {
+                    inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+                }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
                 .getOrNull()
                 ?.asImageBitmap()
         }
@@ -136,9 +171,16 @@ fun VoiceCallOverlay(
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = pv.surfaceProvider
             }
-            @Suppress("DEPRECATION")
+            val resolutionSelector = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    androidx.camera.core.resolutionselector.ResolutionStrategy(
+                        android.util.Size(640, 480),
+                        androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                    )
+                )
+                .build()
             val analysis = androidx.camera.core.ImageAnalysis.Builder()
-                .setTargetResolution(android.util.Size(320, 240))
+                .setResolutionSelector(resolutionSelector)
                 .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
             var seq = 0L
@@ -150,7 +192,7 @@ fun VoiceCallOverlay(
                         val matrix = android.graphics.Matrix().apply { postRotate(rot) }
                         android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
                     } else bmp
-                    val maxDim = 260f
+                    val maxDim = 480f
                     val scale = minOf(maxDim / transformed.width.coerceAtLeast(1), maxDim / transformed.height.coerceAtLeast(1), 1f)
                     val scaled = if (scale < 1f) {
                         android.graphics.Bitmap.createScaledBitmap(
@@ -161,7 +203,7 @@ fun VoiceCallOverlay(
                         )
                     } else transformed
                     val baos = java.io.ByteArrayOutputStream()
-                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 52, baos)
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 76, baos)
                     if (scaled !== transformed) scaled.recycle()
                     if (transformed !== bmp) transformed.recycle()
                     bmp.recycle()
@@ -303,6 +345,15 @@ fun VoiceCallOverlay(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        if (showAudioTimer) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = formattedDuration,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.testTag("voice_call_duration_timer")
+                            )
+                        }
                     }
                 } else {
                     Column(

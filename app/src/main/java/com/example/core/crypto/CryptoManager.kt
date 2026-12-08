@@ -248,6 +248,8 @@ class CryptoManager(private val context: Context) {
             .apply()
     }
 
+    fun hasPinSet(): Boolean = prefs.getString(KEY_PIN_HASH, null) != null
+
     @Synchronized
     fun verifyPin(pin: String): Boolean {
         if (getPinLockoutRemainingMs() > 0L) return false

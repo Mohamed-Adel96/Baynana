@@ -41,6 +41,17 @@ data class HomeCoverEntry(
     val path: String
 )
 
+@JsonClass(generateAdapter = true)
+data class TrustedWebDevice(
+    val id: String = UUID.randomUUID().toString(),
+    val deviceName: String,
+    val browserName: String,
+    val clientIp: String,
+    val tokenHash: String,
+    val pairedAt: Long = System.currentTimeMillis(),
+    val lastSeenAt: Long = System.currentTimeMillis()
+)
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.AUTO,
     val languageMode: LanguageMode = LanguageMode.AUTO,
@@ -54,6 +65,7 @@ data class AppSettings(
     val myLon: Double? = null,
     val myMood: String = "🥰",
     val myStatusMessage: String = "",
+    val myStatusEmoji: String = "",
     val myGender: String = "",
     val myWeather: String = "☀️",
     val myWeatherTempC: Double? = null,
@@ -66,9 +78,11 @@ data class AppSettings(
     val myAvatarPath: String? = null,
     val partnerName: String = "",
     val partnerNickname: String = "",
+    val partnerCustomNickname: String = "",
     val partnerDeviceModel: String = "",
     val partnerMood: String = "🥰",
     val partnerStatusMessage: String = "",
+    val partnerStatusEmoji: String = "",
     val partnerGender: String = "",
     val partnerWeather: String = "🌤️",
     val partnerWeatherTempC: Double? = null,
@@ -97,6 +111,15 @@ data class AppSettings(
     val photoUploadQuality: String = "ORIGINAL",
     val previewDayCountInNotif: Boolean = true,
     val webAccessEnabled: Boolean = false,
+    val trustedWebDevices: List<TrustedWebDevice> = emptyList(),
+    val holidayCountries: Set<String> = setOf("EG"),
+    val notifyChat: Boolean = true,
+    val notifyCalls: Boolean = true,
+    val notifyCalendar: Boolean = true,
+    val notifyHeartPulse: Boolean = true,
+    val loginAlertEnabled: Boolean = true,
+    val firstRegisteredAt: Long = 0L,
+    val lastAccessAt: Long = 0L,
     val enabledStickerPacks: Set<String> = setOf("hearts", "bears", "bunnies", "cats", "egyptian")
 )
 
@@ -117,6 +140,8 @@ class AppPreferencesStore(private val context: Context) {
     private val socialAdapter = moshi.adapter<List<SocialLinkItem>>(socialListType)
     private val coverGalleryType = Types.newParameterizedType(List::class.java, HomeCoverEntry::class.java)
     private val coverGalleryAdapter = moshi.adapter<List<HomeCoverEntry>>(coverGalleryType)
+    private val trustedDeviceListType = Types.newParameterizedType(List::class.java, TrustedWebDevice::class.java)
+    private val trustedDeviceAdapter = moshi.adapter<List<TrustedWebDevice>>(trustedDeviceListType)
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data
         .catch { ex ->
@@ -145,6 +170,7 @@ class AppPreferencesStore(private val context: Context) {
             myLon = prefs[KEY_MY_LON],
             myMood = prefs[KEY_MY_MOOD] ?: "🥰",
             myStatusMessage = prefs[KEY_MY_STATUS_MSG] ?: "",
+            myStatusEmoji = prefs[KEY_MY_STATUS_EMOJI] ?: "",
             myGender = prefs[KEY_MY_GENDER] ?: "",
             myWeather = prefs[KEY_MY_WEATHER] ?: "☀️",
             myWeatherTempC = prefs[KEY_MY_WEATHER_TEMP],
@@ -157,9 +183,11 @@ class AppPreferencesStore(private val context: Context) {
             myAvatarPath = prefs[KEY_MY_AVATAR],
             partnerName = prefs[KEY_PARTNER_NAME] ?: "",
             partnerNickname = prefs[KEY_PARTNER_NICKNAME] ?: "",
+            partnerCustomNickname = prefs[KEY_PARTNER_CUSTOM_NICKNAME] ?: "",
             partnerDeviceModel = prefs[KEY_PARTNER_DEVICE] ?: "",
             partnerMood = prefs[KEY_PARTNER_MOOD] ?: "🥰",
             partnerStatusMessage = prefs[KEY_PARTNER_STATUS_MSG] ?: "",
+            partnerStatusEmoji = prefs[KEY_PARTNER_STATUS_EMOJI] ?: "",
             partnerGender = prefs[KEY_PARTNER_GENDER] ?: "",
             partnerWeather = prefs[KEY_PARTNER_WEATHER] ?: "🌤️",
             partnerWeatherTempC = prefs[KEY_PARTNER_WEATHER_TEMP],
@@ -188,12 +216,23 @@ class AppPreferencesStore(private val context: Context) {
             photoUploadQuality = prefs[KEY_PHOTO_QUALITY] ?: "ORIGINAL",
             previewDayCountInNotif = prefs[KEY_PREVIEW_DAY_NOTIF] ?: true,
             webAccessEnabled = prefs[KEY_WEB_ACCESS_ENABLED] ?: false,
+            trustedWebDevices = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES]),
+            holidayCountries = (prefs[KEY_HOLIDAY_COUNTRIES] ?: "EG")
+                .split(",").map { it.trim() }.filter { it.isNotBlank() }.take(2).toSet(),
+            notifyChat = prefs[KEY_NOTIFY_CHAT] ?: true,
+            notifyCalls = prefs[KEY_NOTIFY_CALLS] ?: true,
+            notifyCalendar = prefs[KEY_NOTIFY_CALENDAR] ?: true,
+            notifyHeartPulse = prefs[KEY_NOTIFY_HEART] ?: true,
+            loginAlertEnabled = prefs[KEY_LOGIN_ALERT] ?: true,
+            firstRegisteredAt = prefs[KEY_FIRST_REGISTERED_AT] ?: 0L,
+            lastAccessAt = prefs[KEY_LAST_ACCESS_AT] ?: 0L,
             enabledStickerPacks = packsRaw.split(",").filter { it.isNotBlank() }.toSet()
         )
     }
 
     suspend fun ensureDeviceId(): String {
         var result = ""
+        val now = System.currentTimeMillis()
         context.dataStore.edit { prefs ->
             val existing = prefs[KEY_DEVICE_ID]
             if (existing != null) {
@@ -202,6 +241,10 @@ class AppPreferencesStore(private val context: Context) {
                 result = UUID.randomUUID().toString().replace("-", "").take(12)
                 prefs[KEY_DEVICE_ID] = result
             }
+            if ((prefs[KEY_FIRST_REGISTERED_AT] ?: 0L) == 0L) {
+                prefs[KEY_FIRST_REGISTERED_AT] = now
+            }
+            prefs[KEY_LAST_ACCESS_AT] = now
         }
         return result
     }
@@ -216,6 +259,7 @@ class AppPreferencesStore(private val context: Context) {
 
     suspend fun completeOnboardingProfile(
         myName: String,
+        gender: String = "",
         age: Int?,
         birthdayEpochDay: Long?,
         governorate: String,
@@ -224,6 +268,7 @@ class AppPreferencesStore(private val context: Context) {
     ) {
         context.dataStore.edit {
             it[KEY_MY_NAME] = myName.trim()
+            if (gender.isNotBlank()) it[KEY_MY_GENDER] = gender.trim()
             if (age != null) it[KEY_MY_AGE] = age else it.remove(KEY_MY_AGE)
             if (birthdayEpochDay != null) it[KEY_MY_BDAY] = birthdayEpochDay else it.remove(KEY_MY_BDAY)
             it[KEY_MY_GOV] = governorate
@@ -280,7 +325,9 @@ class AppPreferencesStore(private val context: Context) {
         city: String? = null,
         mood: String,
         statusMessage: String = "",
+        statusEmoji: String? = null,
         gender: String = "",
+        partnerCustomNickname: String? = null,
         weather: String,
         locationLabel: String,
         birthdayEpochDay: Long?,
@@ -299,7 +346,11 @@ class AppPreferencesStore(private val context: Context) {
             if (!city.isNullOrBlank()) it[KEY_MY_CITY] = city
             it[KEY_MY_MOOD] = mood
             it[KEY_MY_STATUS_MSG] = statusMessage.trim()
+            if (statusEmoji != null) it[KEY_MY_STATUS_EMOJI] = statusEmoji.trim()
             it[KEY_MY_GENDER] = gender.trim()
+            if (partnerCustomNickname != null) {
+                it[KEY_PARTNER_CUSTOM_NICKNAME] = partnerCustomNickname.trim()
+            }
             it[KEY_MY_WEATHER] = weather
             it[KEY_MY_LOC] = locationLabel.trim()
             if (birthdayEpochDay != null) it[KEY_MY_BDAY] = birthdayEpochDay else it.remove(KEY_MY_BDAY)
@@ -314,6 +365,7 @@ class AppPreferencesStore(private val context: Context) {
         deviceModel: String,
         mood: String,
         statusMessage: String = "",
+        statusEmoji: String = "",
         gender: String = "",
         weather: String,
         locationLabel: String,
@@ -332,6 +384,7 @@ class AppPreferencesStore(private val context: Context) {
             if (deviceModel.isNotBlank()) it[KEY_PARTNER_DEVICE] = deviceModel
             it[KEY_PARTNER_MOOD] = mood
             it[KEY_PARTNER_STATUS_MSG] = statusMessage.trim()
+            it[KEY_PARTNER_STATUS_EMOJI] = statusEmoji.trim()
             it[KEY_PARTNER_GENDER] = gender.trim()
             it[KEY_PARTNER_WEATHER] = weather
             if (weatherTempC != null) it[KEY_PARTNER_WEATHER_TEMP] = weatherTempC
@@ -344,7 +397,9 @@ class AppPreferencesStore(private val context: Context) {
             it[KEY_PARTNER_LOC] = locationLabel
             it[KEY_PARTNER_SOCIAL] = socialLinksJson
             it[KEY_IS_PAIRED] = true
-            it[KEY_LAST_PAIRED_AT] = System.currentTimeMillis()
+            if ((it[KEY_LAST_PAIRED_AT] ?: 0L) <= 0L) {
+                it[KEY_LAST_PAIRED_AT] = System.currentTimeMillis()
+            }
         }
     }
 
@@ -466,6 +521,86 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun addOrUpdateTrustedWebDevice(device: TrustedWebDevice) {
+        context.dataStore.edit { prefs ->
+            val current = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES]).toMutableList()
+            val idx = current.indexOfFirst { it.id == device.id || it.tokenHash == device.tokenHash }
+            if (idx >= 0) {
+                current[idx] = device
+            } else {
+                current.add(0, device)
+            }
+            prefs[KEY_TRUSTED_WEB_DEVICES] = trustedDeviceAdapter.toJson(current.take(20))
+        }
+    }
+
+    suspend fun touchTrustedWebDevice(tokenHash: String, nowMs: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs ->
+            val current = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES]).toMutableList()
+            val idx = current.indexOfFirst { it.tokenHash == tokenHash }
+            if (idx >= 0) {
+                val cur = current[idx]
+                if (nowMs - cur.lastSeenAt > 30_000L) {
+                    current[idx] = cur.copy(lastSeenAt = nowMs)
+                    prefs[KEY_TRUSTED_WEB_DEVICES] = trustedDeviceAdapter.toJson(current)
+                }
+            }
+        }
+    }
+
+    suspend fun removeTrustedWebDevice(deviceId: String) {
+        context.dataStore.edit { prefs ->
+            val filtered = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES])
+                .filterNot { it.id == deviceId }
+            prefs[KEY_TRUSTED_WEB_DEVICES] = trustedDeviceAdapter.toJson(filtered)
+        }
+    }
+
+    suspend fun clearTrustedWebDevices() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(KEY_TRUSTED_WEB_DEVICES)
+        }
+    }
+
+    suspend fun toggleHolidayCountry(countryCode: String) {
+        context.dataStore.edit { prefs ->
+            val list = (prefs[KEY_HOLIDAY_COUNTRIES] ?: "EG")
+                .split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
+            if (countryCode in list) {
+                list.remove(countryCode)
+            } else {
+                if (list.size >= 2) list.removeAt(0)
+                list.add(countryCode)
+            }
+            prefs[KEY_HOLIDAY_COUNTRIES] = list.joinToString(",")
+        }
+    }
+
+    suspend fun setAlertSettings(
+        notifyChat: Boolean,
+        notifyCalls: Boolean,
+        notifyCalendar: Boolean,
+        notifyHeartPulse: Boolean,
+        loginAlertEnabled: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_NOTIFY_CHAT] = notifyChat
+            prefs[KEY_NOTIFY_CALLS] = notifyCalls
+            prefs[KEY_NOTIFY_CALENDAR] = notifyCalendar
+            prefs[KEY_NOTIFY_HEART] = notifyHeartPulse
+            prefs[KEY_LOGIN_ALERT] = loginAlertEnabled
+        }
+    }
+
+    suspend fun recordLastAccess(nowMs: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs ->
+            if ((prefs[KEY_FIRST_REGISTERED_AT] ?: 0L) == 0L) {
+                prefs[KEY_FIRST_REGISTERED_AT] = nowMs
+            }
+            prefs[KEY_LAST_ACCESS_AT] = nowMs
+        }
+    }
+
     suspend fun toggleStickerPack(packId: String) {
         context.dataStore.edit { prefs ->
             val current = (prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian")
@@ -492,6 +627,11 @@ class AppPreferencesStore(private val context: Context) {
         return runCatching { coverGalleryAdapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
     }
 
+    private fun parseTrustedWebDevices(json: String?): List<TrustedWebDevice> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching { trustedDeviceAdapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
     companion object {
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_LANG_MODE = stringPreferencesKey("lang_mode")
@@ -505,6 +645,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_MY_LON = doublePreferencesKey("my_lon")
         private val KEY_MY_MOOD = stringPreferencesKey("my_mood")
         private val KEY_MY_STATUS_MSG = stringPreferencesKey("my_status_msg")
+        private val KEY_MY_STATUS_EMOJI = stringPreferencesKey("my_status_emoji")
         private val KEY_MY_GENDER = stringPreferencesKey("my_gender")
         private val KEY_MY_WEATHER = stringPreferencesKey("my_weather")
         private val KEY_MY_WEATHER_TEMP = doublePreferencesKey("my_weather_temp")
@@ -517,9 +658,11 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_MY_AVATAR = stringPreferencesKey("my_avatar")
         private val KEY_PARTNER_NAME = stringPreferencesKey("partner_name")
         private val KEY_PARTNER_NICKNAME = stringPreferencesKey("partner_nickname")
+        private val KEY_PARTNER_CUSTOM_NICKNAME = stringPreferencesKey("partner_custom_nickname")
         private val KEY_PARTNER_DEVICE = stringPreferencesKey("partner_device")
         private val KEY_PARTNER_MOOD = stringPreferencesKey("partner_mood")
         private val KEY_PARTNER_STATUS_MSG = stringPreferencesKey("partner_status_msg")
+        private val KEY_PARTNER_STATUS_EMOJI = stringPreferencesKey("partner_status_emoji")
         private val KEY_PARTNER_GENDER = stringPreferencesKey("partner_gender")
         private val KEY_PARTNER_WEATHER = stringPreferencesKey("partner_weather")
         private val KEY_PARTNER_WEATHER_TEMP = doublePreferencesKey("partner_weather_temp")
@@ -548,6 +691,15 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_PHOTO_QUALITY = stringPreferencesKey("photo_quality")
         private val KEY_PREVIEW_DAY_NOTIF = booleanPreferencesKey("preview_day_notif")
         private val KEY_WEB_ACCESS_ENABLED = booleanPreferencesKey("web_access_enabled")
+        private val KEY_TRUSTED_WEB_DEVICES = stringPreferencesKey("trusted_web_devices")
+        private val KEY_HOLIDAY_COUNTRIES = stringPreferencesKey("holiday_countries")
+        private val KEY_NOTIFY_CHAT = booleanPreferencesKey("notify_chat")
+        private val KEY_NOTIFY_CALLS = booleanPreferencesKey("notify_calls")
+        private val KEY_NOTIFY_CALENDAR = booleanPreferencesKey("notify_calendar")
+        private val KEY_NOTIFY_HEART = booleanPreferencesKey("notify_heart")
+        private val KEY_LOGIN_ALERT = booleanPreferencesKey("login_alert")
+        private val KEY_FIRST_REGISTERED_AT = longPreferencesKey("first_registered_at")
+        private val KEY_LAST_ACCESS_AT = longPreferencesKey("last_access_at")
         private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
     }
 }

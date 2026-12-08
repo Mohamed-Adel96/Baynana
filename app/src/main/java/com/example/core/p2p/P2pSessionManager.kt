@@ -24,6 +24,8 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +40,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -75,6 +78,7 @@ data class P2pUiState(
     val isLocalVideoEnabled: Boolean = false,
     val isRemoteVideoEnabled: Boolean = false,
     val isFrontCamera: Boolean = true,
+    val callStartedAtMs: Long = 0L,
     val connectionError: String? = null
 )
 
@@ -113,6 +117,12 @@ class P2pSessionManager(
     private val _callOfflineEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
     val callOfflineEvents: SharedFlow<Long> = _callOfflineEvents.asSharedFlow()
 
+    private val _callEndedEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    val callEndedEvents: SharedFlow<Long> = _callEndedEvents.asSharedFlow()
+
+    private val _backgroundAlerts = MutableSharedFlow<ActivityNotificationEntity>(extraBufferCapacity = 32)
+    val backgroundAlerts: SharedFlow<ActivityNotificationEntity> = _backgroundAlerts.asSharedFlow()
+
     private val _pairingSuccessEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
     val pairingSuccessEvents: SharedFlow<Long> = _pairingSuccessEvents.asSharedFlow()
 
@@ -132,10 +142,48 @@ class P2pSessionManager(
     private var autoReconnectJob: Job? = null
     private var peerObserverJob: Job? = null
     @Volatile private var lastAutoAttemptMs: Long = 0L
-    @Volatile private var isSendingVideoFrame: Boolean = false
     @Volatile private var lastVideoSentMs: Long = 0L
+    @Volatile private var lastRemoteVideoSeq: Long = -1L
     @Volatile private var isChatScreenActive: Boolean = false
     @Volatile private var isPairingUiActive: Boolean = false
+    @Volatile private var callInitiatedByMe: Boolean = false
+
+    private val audioSendChannel = Channel<Pair<String, Long>>(
+        capacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private val videoSendChannel = Channel<Pair<ByteArray, Long>>(
+        capacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            for ((pcmBase64, seq) in audioSendChannel) {
+                if (_state.value.callStatus != VoiceCallStatus.ACTIVE) continue
+                val key = sessionKey ?: continue
+                val inner = InnerAction(
+                    action = ACTION_VOICE_SIGNAL,
+                    itemId = "audio",
+                    jsonBody = voiceAdapter.toJson(VoiceSignalPayload("AUDIO", pcmBase64, seq))
+                )
+                transmitEncryptedInner(inner, key)
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            for ((jpegBytes, seq) in videoSendChannel) {
+                if (_state.value.callStatus != VoiceCallStatus.ACTIVE || !_state.value.isLocalVideoEnabled) continue
+                val key = sessionKey ?: continue
+                val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+                val inner = InnerAction(
+                    action = ACTION_VOICE_SIGNAL,
+                    itemId = "video",
+                    jsonBody = voiceAdapter.toJson(VoiceSignalPayload(command = "VIDEO_FRAME", sequence = seq, videoBase64 = b64))
+                )
+                transmitEncryptedInner(inner, key)
+            }
+        }
+    }
 
     val wifiTransport: WifiP2pTransport = WifiP2pTransport(
         context = context,
@@ -574,6 +622,7 @@ class P2pSessionManager(
                     weatherTempMinC = h.weatherTempMinC,
                     weatherCondition = h.weatherCondition,
                     statusMessage = h.statusMessage,
+                    statusEmoji = h.statusEmoji,
                     gender = h.gender,
                     avatarPath = avatarFile
                 )
@@ -599,6 +648,7 @@ class P2pSessionManager(
     }
 
     fun disconnectTransportOnly() {
+        val wasInCall = _state.value.callStatus != VoiceCallStatus.IDLE
         voiceCallEngine.stopAudioStream()
         _remoteVideoFrame.value = null
         sessionKey = null
@@ -614,8 +664,10 @@ class P2pSessionManager(
             callStatus = VoiceCallStatus.IDLE,
             isVideoCall = false,
             isLocalVideoEnabled = false,
-            isRemoteVideoEnabled = false
+            isRemoteVideoEnabled = false,
+            callStartedAtMs = 0L
         )
+        if (wasInCall) _callEndedEvents.tryEmit(System.currentTimeMillis())
     }
 
     fun unpairKeepLocalData() {
@@ -683,13 +735,14 @@ class P2pSessionManager(
             )
             sendHelloHandshake()
         } else if (activeChannel == channel) {
-            activeChannel = TransportChannel.NONE
+            val prevState = _state.value
+            val wasInCall = prevState.callStatus != VoiceCallStatus.IDLE
             voiceCallEngine.stopAudioStream()
             _remoteVideoFrame.value = null
             sessionKey = null
             pendingSessionKey = null
             synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
-            _state.value = _state.value.copy(
+            _state.value = prevState.copy(
                 isConnected = false,
                 isVerifiedSession = false,
                 activeChannel = TransportChannel.NONE,
@@ -698,8 +751,13 @@ class P2pSessionManager(
                 callStatus = VoiceCallStatus.IDLE,
                 isVideoCall = false,
                 isLocalVideoEnabled = false,
-                isRemoteVideoEnabled = false
+                isRemoteVideoEnabled = false,
+                callStartedAtMs = 0L
             )
+            if (wasInCall) {
+                logCallHistoryRecord(prevState, endedByPartner = true)
+                _callEndedEvents.tryEmit(System.currentTimeMillis())
+            }
         }
     }
 
@@ -725,6 +783,7 @@ class P2pSessionManager(
                 weatherTempMinC = s.myWeatherMinC,
                 weatherCondition = s.myWeatherCondition,
                 statusMessage = s.myStatusMessage,
+                statusEmoji = s.myStatusEmoji,
                 gender = s.myGender,
                 avatarBase64 = encodeImageForSync(s.myAvatarPath, maxDim = 900, quality = 80),
                 listeningPort = wifiTransport.getListeningPort(),
@@ -761,6 +820,7 @@ class P2pSessionManager(
             weatherTempMinC = s.myWeatherMinC,
             weatherCondition = s.myWeatherCondition,
             statusMessage = s.myStatusMessage,
+            statusEmoji = s.myStatusEmoji,
             gender = s.myGender,
             avatarBase64 = encodeImageForSync(s.myAvatarPath, maxDim = 900, quality = 80)
         )
@@ -1026,6 +1086,7 @@ class P2pSessionManager(
                             weatherTempMinC = h.weatherTempMinC,
                             weatherCondition = h.weatherCondition,
                             statusMessage = h.statusMessage,
+                            statusEmoji = h.statusEmoji,
                             gender = h.gender,
                             avatarPath = avatarPath
                         )
@@ -1114,17 +1175,17 @@ class P2pSessionManager(
                         createdAt = payload.createdAt
                     )
                     db.chatDao().upsert(entity)
-                    db.notificationDao().insert(
-                        ActivityNotificationEntity(
-                            id = UUID.randomUUID().toString(),
-                            kind = "chat",
-                            titleAr = "رسالة جديدة من شريكك",
-                            titleEn = "New message from partner",
-                            bodyAr = payload.text.ifBlank { "بعتلك وسائط أو ملصق جديد" },
-                            bodyEn = payload.text.ifBlank { "Sent you a sticker or media" },
-                            createdAt = System.currentTimeMillis()
-                        )
+                    val chatNotif = ActivityNotificationEntity(
+                        id = UUID.randomUUID().toString(),
+                        kind = "chat",
+                        titleAr = "رسالة جديدة من شريكك",
+                        titleEn = "New message from partner",
+                        bodyAr = payload.text.ifBlank { "بعتلك وسائط أو ملصق جديد" },
+                        bodyEn = payload.text.ifBlank { "Sent you a sticker or media" },
+                        createdAt = System.currentTimeMillis()
                     )
+                    db.notificationDao().insert(chatNotif)
+                    _backgroundAlerts.tryEmit(chatNotif)
                     sendEncryptedAction(
                         ACTION_ACK,
                         payload.id,
@@ -1155,17 +1216,17 @@ class P2pSessionManager(
                             createdAt = l.createdAt
                         )
                     )
-                    db.notificationDao().insert(
-                        ActivityNotificationEntity(
-                            id = UUID.randomUUID().toString(),
-                            kind = "letter",
-                            titleAr = "جواب حب جديد وصل",
-                            titleEn = "New Love Letter received",
-                            bodyAr = l.title,
-                            bodyEn = l.title,
-                            createdAt = System.currentTimeMillis()
-                        )
+                    val letterNotif = ActivityNotificationEntity(
+                        id = UUID.randomUUID().toString(),
+                        kind = "letter",
+                        titleAr = "جواب حب جديد وصل",
+                        titleEn = "New Love Letter received",
+                        bodyAr = l.title,
+                        bodyEn = l.title,
+                        createdAt = System.currentTimeMillis()
                     )
+                    db.notificationDao().insert(letterNotif)
+                    _backgroundAlerts.tryEmit(letterNotif)
                 }
                 ACTION_MEMORY -> {
                     val m = memoryAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -1185,17 +1246,17 @@ class P2pSessionManager(
                             updatedAt = m.updatedAt
                         )
                     )
-                    db.notificationDao().insert(
-                        ActivityNotificationEntity(
-                            id = UUID.randomUUID().toString(),
-                            kind = "memory",
-                            titleAr = "ذكرى جديدة في ألبومكم",
-                            titleEn = "New memory in Stories",
-                            bodyAr = m.caption.ifBlank { m.albumName },
-                            bodyEn = m.caption.ifBlank { m.albumName },
-                            createdAt = System.currentTimeMillis()
-                        )
+                    val memNotif = ActivityNotificationEntity(
+                        id = UUID.randomUUID().toString(),
+                        kind = "memory",
+                        titleAr = "ذكرى جديدة في ألبومكم",
+                        titleEn = "New memory in Stories",
+                        bodyAr = m.caption.ifBlank { m.albumName },
+                        bodyEn = m.caption.ifBlank { m.albumName },
+                        createdAt = System.currentTimeMillis()
                     )
+                    db.notificationDao().insert(memNotif)
+                    _backgroundAlerts.tryEmit(memNotif)
                 }
                 ACTION_MEMORY_UPDATE -> {
                     val m = memoryMetaAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -1208,6 +1269,7 @@ class P2pSessionManager(
                 }
                 ACTION_NOTE -> {
                     val n = noteAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    val existed = db.sharedNoteDao().getAllNotes().any { it.id == n.id }
                     db.sharedNoteDao().upsert(
                         SharedNoteEntity(
                             id = n.id,
@@ -1221,6 +1283,19 @@ class P2pSessionManager(
                             updatedAt = n.updatedAt
                         )
                     )
+                    if (!existed) {
+                        val noteNotif = ActivityNotificationEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = "note",
+                            titleAr = "ملاحظة جديدة من شريكك",
+                            titleEn = "New shared note from partner",
+                            bodyAr = n.title.ifBlank { n.content.take(40) },
+                            bodyEn = n.title.ifBlank { n.content.take(40) },
+                            createdAt = System.currentTimeMillis()
+                        )
+                        db.notificationDao().insert(noteNotif)
+                        _backgroundAlerts.tryEmit(noteNotif)
+                    }
                 }
                 ACTION_NOTE_DELETE -> {
                     val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -1228,6 +1303,7 @@ class P2pSessionManager(
                 }
                 ACTION_CALENDAR -> {
                     val c = calendarAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    val existed = db.calendarDao().getAllItems().any { it.id == c.id }
                     if (c.showOnHome && c.kind == "SPECIAL_DAY") {
                         db.calendarDao().clearHomePins()
                     }
@@ -1247,6 +1323,19 @@ class P2pSessionManager(
                             updatedAt = c.updatedAt
                         )
                     )
+                    if (!existed && c.id != "special_first_day") {
+                        val calNotif = ActivityNotificationEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = "calendar",
+                            titleAr = "موعد أو يوم مميز جديد",
+                            titleEn = "New calendar event from partner",
+                            bodyAr = c.title,
+                            bodyEn = c.title,
+                            createdAt = System.currentTimeMillis()
+                        )
+                        db.notificationDao().insert(calNotif)
+                        _backgroundAlerts.tryEmit(calNotif)
+                    }
                 }
                 ACTION_CALENDAR_DELETE -> {
                     val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
@@ -1304,6 +1393,7 @@ class P2pSessionManager(
                         weatherTempMinC = p.weatherTempMinC,
                         weatherCondition = p.weatherCondition,
                         statusMessage = p.statusMessage,
+                        statusEmoji = p.statusEmoji,
                         gender = p.gender,
                         avatarPath = avatarPath
                     )
@@ -1345,39 +1435,60 @@ class P2pSessionManager(
                 }
                 ACTION_HEART_BURST -> {
                     _heartBurstEvents.tryEmit(burstSeq.incrementAndGet())
+                    _backgroundAlerts.tryEmit(
+                        ActivityNotificationEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = "home",
+                            titleAr = "💖 شريكك بعتلك نبضة قلب",
+                            titleEn = "💖 Partner sent you a Heart Pulse",
+                            bodyAr = "بحبك موت 💕",
+                            bodyEn = "Love you lots! 💕",
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
                 }
                 ACTION_VOICE_SIGNAL -> {
                     val v = voiceAdapter.fromJson(inner.jsonBody) ?: return@launch
                     when (v.command) {
                         "OFFER" -> {
+                            callInitiatedByMe = false
                             _remoteVideoFrame.value = null
                             _state.value = _state.value.copy(
                                 callStatus = VoiceCallStatus.INCOMING_RINGING,
                                 isVideoCall = false,
                                 isLocalVideoEnabled = false,
-                                isRemoteVideoEnabled = false
+                                isRemoteVideoEnabled = false,
+                                callStartedAtMs = 0L
                             )
+                            voiceCallEngine.startIncomingRingtone()
                         }
                         "VIDEO_OFFER" -> {
+                            callInitiatedByMe = false
                             _remoteVideoFrame.value = null
                             _state.value = _state.value.copy(
                                 callStatus = VoiceCallStatus.INCOMING_RINGING,
                                 isVideoCall = true,
                                 isLocalVideoEnabled = false,
-                                isRemoteVideoEnabled = true
+                                isRemoteVideoEnabled = true,
+                                callStartedAtMs = 0L
                             )
+                            voiceCallEngine.startIncomingRingtone()
                         }
                         "ACCEPT" -> {
+                            val startMs = if (_state.value.callStartedAtMs > 0L) _state.value.callStartedAtMs else System.currentTimeMillis()
                             _state.value = _state.value.copy(
-                                callStatus = VoiceCallStatus.ACTIVE
+                                callStatus = VoiceCallStatus.ACTIVE,
+                                callStartedAtMs = startMs
                             )
                             voiceCallEngine.startAudioStream()
                         }
                         "VIDEO_ACCEPT" -> {
+                            val startMs = if (_state.value.callStartedAtMs > 0L) _state.value.callStartedAtMs else System.currentTimeMillis()
                             _state.value = _state.value.copy(
                                 callStatus = VoiceCallStatus.ACTIVE,
                                 isVideoCall = true,
-                                isRemoteVideoEnabled = true
+                                isRemoteVideoEnabled = true,
+                                callStartedAtMs = startMs
                             )
                             voiceCallEngine.startAudioStream()
                         }
@@ -1388,38 +1499,53 @@ class P2pSessionManager(
                             )
                         }
                         "VIDEO_OFF" -> {
+                            lastRemoteVideoSeq = -1L
                             _remoteVideoFrame.value = null
                             _state.value = _state.value.copy(
                                 isRemoteVideoEnabled = false
                             )
                         }
                         "VIDEO_FRAME" -> {
-                            val b64 = v.videoBase64
-                            if (!b64.isNullOrBlank()) {
-                                val bytes = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
-                                if (bytes != null && bytes.isNotEmpty()) {
-                                    _remoteVideoFrame.value = bytes
-                                    if (!_state.value.isRemoteVideoEnabled) {
-                                        _state.value = _state.value.copy(
-                                            isVideoCall = true,
-                                            isRemoteVideoEnabled = true
-                                        )
+                            val seq = v.sequence
+                            if (seq >= 0L && lastRemoteVideoSeq >= 0L && seq <= lastRemoteVideoSeq && (lastRemoteVideoSeq - seq) < 120L) {
+                                // Drop stale out-of-order frame
+                            } else {
+                                if (seq >= 0L) lastRemoteVideoSeq = seq
+                                val b64 = v.videoBase64
+                                if (!b64.isNullOrBlank()) {
+                                    val bytes = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
+                                    if (bytes != null && bytes.isNotEmpty()) {
+                                        _remoteVideoFrame.value = bytes
+                                        if (!_state.value.isRemoteVideoEnabled) {
+                                            _state.value = _state.value.copy(
+                                                isVideoCall = true,
+                                                isRemoteVideoEnabled = true
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                         "REJECT", "END" -> {
+                            val prevState = _state.value
+                            val wasInCall = prevState.callStatus != VoiceCallStatus.IDLE
                             voiceCallEngine.stopAudioStream()
+                            lastRemoteVideoSeq = -1L
                             _remoteVideoFrame.value = null
-                            _state.value = _state.value.copy(
+                            _state.value = prevState.copy(
                                 callStatus = VoiceCallStatus.IDLE,
                                 isVideoCall = false,
                                 isLocalVideoEnabled = false,
-                                isRemoteVideoEnabled = false
+                                isRemoteVideoEnabled = false,
+                                callStartedAtMs = 0L
                             )
+                            if (wasInCall) {
+                                logCallHistoryRecord(prevState, endedByPartner = true)
+                                _callEndedEvents.tryEmit(System.currentTimeMillis())
+                            }
                         }
                         "AUDIO" -> {
-                            v.audioBase64?.let { voiceCallEngine.playIncomingAudioFrame(it) }
+                            v.audioBase64?.let { voiceCallEngine.playIncomingAudioFrame(it, v.sequence) }
                         }
                     }
                 }
@@ -1446,13 +1572,16 @@ class P2pSessionManager(
     }
 
     fun startVoiceCallOffer(withVideo: Boolean = false) {
+        callInitiatedByMe = true
         _remoteVideoFrame.value = null
         _state.value = _state.value.copy(
             callStatus = VoiceCallStatus.OUTGOING_RINGING,
             isVideoCall = withVideo,
             isLocalVideoEnabled = withVideo,
-            isRemoteVideoEnabled = false
+            isRemoteVideoEnabled = false,
+            callStartedAtMs = 0L
         )
+        voiceCallEngine.startOutgoingRingback()
         scope.launch(Dispatchers.IO) {
             if (!_state.value.isConnected || !_state.value.isVerifiedSession || sessionKey == null) {
                 attemptAutoReconnectToPairedPartner(forceImmediate = true)
@@ -1465,12 +1594,16 @@ class P2pSessionManager(
             }
             val key = sessionKey
             if (!_state.value.isConnected || !_state.value.isVerifiedSession || key == null) {
-                _state.value = _state.value.copy(
+                val prev = _state.value
+                voiceCallEngine.stopCallTones()
+                _state.value = prev.copy(
                     callStatus = VoiceCallStatus.IDLE,
                     isVideoCall = false,
                     isLocalVideoEnabled = false,
-                    isRemoteVideoEnabled = false
+                    isRemoteVideoEnabled = false,
+                    callStartedAtMs = 0L
                 )
+                logCallHistoryRecord(prev, endedByPartner = false, forcedOutcome = "NO_ANSWER")
                 _callOfflineEvents.tryEmit(System.currentTimeMillis())
                 return@launch
             }
@@ -1483,12 +1616,16 @@ class P2pSessionManager(
                 key
             )
             if (!sent) {
-                _state.value = _state.value.copy(
+                val prev = _state.value
+                voiceCallEngine.stopCallTones()
+                _state.value = prev.copy(
                     callStatus = VoiceCallStatus.IDLE,
                     isVideoCall = false,
                     isLocalVideoEnabled = false,
-                    isRemoteVideoEnabled = false
+                    isRemoteVideoEnabled = false,
+                    callStartedAtMs = 0L
                 )
+                logCallHistoryRecord(prev, endedByPartner = false, forcedOutcome = "NO_ANSWER")
                 _callOfflineEvents.tryEmit(System.currentTimeMillis())
             }
         }
@@ -1496,10 +1633,12 @@ class P2pSessionManager(
 
     fun acceptIncomingCall(enableVideo: Boolean = _state.value.isVideoCall) {
         val videoActive = enableVideo
+        val startMs = if (_state.value.callStartedAtMs > 0L) _state.value.callStartedAtMs else System.currentTimeMillis()
         _state.value = _state.value.copy(
             callStatus = VoiceCallStatus.ACTIVE,
             isVideoCall = _state.value.isVideoCall || videoActive,
-            isLocalVideoEnabled = videoActive
+            isLocalVideoEnabled = videoActive,
+            callStartedAtMs = startMs
         )
         sendEncryptedAction(
             ACTION_VOICE_SIGNAL,
@@ -1538,55 +1677,81 @@ class P2pSessionManager(
     }
 
     fun endOrRejectVoiceCall() {
+        val prevState = _state.value
+        val wasInCall = prevState.callStatus != VoiceCallStatus.IDLE
         voiceCallEngine.stopAudioStream()
+        lastRemoteVideoSeq = -1L
         _remoteVideoFrame.value = null
-        _state.value = _state.value.copy(
+        _state.value = prevState.copy(
             callStatus = VoiceCallStatus.IDLE,
             isVideoCall = false,
             isLocalVideoEnabled = false,
-            isRemoteVideoEnabled = false
+            isRemoteVideoEnabled = false,
+            callStartedAtMs = 0L
         )
         sendEncryptedAction(
             ACTION_VOICE_SIGNAL,
             "call",
-            voiceAdapter.toJson(VoiceSignalPayload("END")),
+            voiceAdapter.toJson(VoiceSignalPayload(if (prevState.callStatus == VoiceCallStatus.INCOMING_RINGING) "REJECT" else "END")),
             enqueueIfOffline = false
         )
+        if (wasInCall) {
+            logCallHistoryRecord(prevState, endedByPartner = false)
+            _callEndedEvents.tryEmit(System.currentTimeMillis())
+        }
+    }
+
+    private fun logCallHistoryRecord(
+        prevState: P2pUiState,
+        endedByPartner: Boolean,
+        forcedOutcome: String? = null
+    ) {
+        val outcome = forcedOutcome ?: when {
+            prevState.callStatus == VoiceCallStatus.ACTIVE && prevState.callStartedAtMs > 0L -> "ANSWERED"
+            prevState.callStatus == VoiceCallStatus.OUTGOING_RINGING ->
+                if (endedByPartner) "NO_ANSWER" else "CANCELED"
+            prevState.callStatus == VoiceCallStatus.INCOMING_RINGING -> "MISSED"
+            else -> "ANSWERED"
+        }
+        val durationSec = if (outcome == "ANSWERED" && prevState.callStartedAtMs > 0L) {
+            ((System.currentTimeMillis() - prevState.callStartedAtMs) / 1000L).coerceAtLeast(1L)
+        } else {
+            0L
+        }
+        val mm = durationSec / 60L
+        val ss = durationSec % 60L
+        val durStr = "%02d:%02d".format(Locale.US, mm, ss)
+        val kind = if (prevState.isVideoCall) "VIDEO" else "VOICE"
+        val sender = if (callInitiatedByMe) "ME" else "PARTNER"
+        val now = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            db.chatDao().upsert(
+                ChatMessageEntity(
+                    id = "call_${UUID.randomUUID()}",
+                    senderId = sender,
+                    msgType = "CALL",
+                    text = "$outcome|$durStr|$kind",
+                    status = "READ",
+                    epochDay = EpochDayUtils.millisToLocalEpochDay(now),
+                    createdAt = now
+                )
+            )
+        }
     }
 
     fun sendVideoFrame(jpegBytes: ByteArray, seq: Long) {
         if (_state.value.callStatus != VoiceCallStatus.ACTIVE || !_state.value.isLocalVideoEnabled) return
         val now = System.currentTimeMillis()
-        if (isSendingVideoFrame || now - lastVideoSentMs < 95L) return
-        val key = sessionKey ?: return
-        isSendingVideoFrame = true
+        if (now - lastVideoSentMs < 50L) return
+        if (sessionKey == null) return
         lastVideoSentMs = now
-        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        val inner = InnerAction(
-            action = ACTION_VOICE_SIGNAL,
-            itemId = "video",
-            jsonBody = voiceAdapter.toJson(VoiceSignalPayload(command = "VIDEO_FRAME", sequence = seq, videoBase64 = b64))
-        )
-        scope.launch(Dispatchers.IO) {
-            try {
-                transmitEncryptedInner(inner, key)
-            } finally {
-                isSendingVideoFrame = false
-            }
-        }
+        videoSendChannel.trySend(jpegBytes to seq)
     }
 
     private fun sendVoiceAudioFrame(pcmBase64: String, seq: Long) {
         if (_state.value.callStatus != VoiceCallStatus.ACTIVE) return
-        val key = sessionKey ?: return
-        val inner = InnerAction(
-            action = ACTION_VOICE_SIGNAL,
-            itemId = "audio",
-            jsonBody = voiceAdapter.toJson(VoiceSignalPayload("AUDIO", pcmBase64, seq))
-        )
-        scope.launch(Dispatchers.IO) {
-            transmitEncryptedInner(inner, key)
-        }
+        if (sessionKey == null) return
+        audioSendChannel.trySend(pcmBase64 to seq)
     }
 
     fun encodeImageForSync(path: String?, maxDim: Int = 1080, quality: Int = 82): String? {

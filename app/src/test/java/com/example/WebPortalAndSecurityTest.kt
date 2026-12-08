@@ -5,13 +5,17 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.crypto.CryptoManager
 import com.example.core.web.LocalWebPortalServer
+import com.example.core.web.WebApprovalRequest
 import com.example.data.db.BaynanaDatabase
+import com.example.data.db.ChatMessageEntity
 import com.example.data.db.LoveLetterEntity
 import com.example.data.prefs.AppPreferencesStore
+import com.example.data.prefs.TrustedWebDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -215,6 +219,138 @@ class WebPortalAndSecurityTest {
         crypto.resetPinLockout()
         assertEquals(0L, crypto.getPinLockoutRemainingMs())
         assertTrue("Valid PIN succeeds after lockout reset", crypto.verifyPin("2468"))
+    }
+
+    @Test
+    fun webPortal_qrAuthorize_persistsTrustedDeviceAcrossRestart_andSupportsResume() {
+        server.start(preferredPort = 0)
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (!server.isRunning.value && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25)
+        }
+        assertTrue(server.isRunning.value)
+        val baseUrl1 = "http://127.0.0.1:${server.serverPort.value}"
+
+        val req = httpPostJson("$baseUrl1/api/auth/request", "{}")
+        assertEquals(200, req.first)
+        val reqId = JSONObject(req.second).getString("requestId")
+
+        val qrRes = httpGet("$baseUrl1/api/auth/qr.svg?requestId=$reqId")
+        assertEquals(200, qrRes.first)
+        assertTrue(qrRes.second.startsWith("<svg"))
+
+        assertTrue(server.authorizeRequestDirectly(reqId))
+        val statusRes = JSONObject(httpGet("$baseUrl1/api/auth/status?requestId=$reqId").second)
+        assertEquals("AUTHORIZED", statusRes.getString("status"))
+        val token = statusRes.getString("token")
+        assertTrue(token.length >= 32)
+
+        Thread.sleep(150) // allow async trusted-device DataStore write
+
+        // Simulate app lock/restart or browser refresh while keeping trusted device
+        server.stop()
+        server.start(preferredPort = 0)
+        val deadline2 = System.currentTimeMillis() + 5_000L
+        while (!server.isRunning.value && System.currentTimeMillis() < deadline2) {
+            Thread.sleep(25)
+        }
+        val baseUrl2 = "http://127.0.0.1:${server.serverPort.value}"
+
+        val resumeOk = httpPostJson(
+            "$baseUrl2/api/auth/resume",
+            JSONObject().put("token", token).toString()
+        )
+        assertEquals(200, resumeOk.first)
+        assertTrue(JSONObject(resumeOk.second).getBoolean("ok"))
+
+        val stateAfterResume = httpGet("$baseUrl2/api/state", bearerToken = token)
+        assertEquals(200, stateAfterResume.first)
+
+        // Revoking the device hash blocks resume and API calls
+        val devices = runBlocking {
+            prefs.settingsFlow.first().trustedWebDevices
+        }
+        assertTrue("TrustedWebDevice should be persisted", devices.isNotEmpty())
+        server.revokeTokenHash(devices.first().tokenHash)
+        assertEquals(401, httpGet("$baseUrl2/api/state", bearerToken = token).first)
+    }
+
+    @Test
+    fun webPortal_alwaysOnRemainsAccessibleWhenAppLocked_includesCallHistory_andFiresBrowserCallbacks() {
+        var capturedApprovalReq: WebApprovalRequest? = null
+        var capturedNewLogin: TrustedWebDevice? = null
+
+        val alwaysOnServer = LocalWebPortalServer(
+            context = context,
+            scope = scope,
+            db = db,
+            prefs = prefs,
+            isAppLockedProvider = { true },
+            isPartnerOnlineProvider = { true },
+            isArabicProvider = { true },
+            onSendChatText = {},
+            onSendHeartPulse = {},
+            onSaveNote = { _, _, _ -> },
+            onSaveCalendarEvent = { _, _, _ -> },
+            onBrowserApprovalRequested = { req -> capturedApprovalReq = req },
+            onNewBrowserLogin = { dev -> capturedNewLogin = dev }
+        )
+
+        try {
+            runBlocking {
+                db.chatDao().upsert(
+                    ChatMessageEntity(
+                        id = "call_hist_1",
+                        senderId = "ME",
+                        msgType = "CALL",
+                        text = "ANSWERED|01:25|VOICE",
+                        status = "DELIVERED",
+                        epochDay = 20500L,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
+
+            alwaysOnServer.start(preferredPort = 0)
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!alwaysOnServer.isRunning.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue(alwaysOnServer.isRunning.value)
+            val baseUrl = "http://127.0.0.1:${alwaysOnServer.serverPort.value}"
+
+            val reqRes = httpPostJson("$baseUrl/api/auth/request", "{}")
+            assertEquals(200, reqRes.first)
+            val reqId = JSONObject(reqRes.second).getString("requestId")
+            assertNotNull("Approval callback must fire on /api/auth/request", capturedApprovalReq)
+            assertEquals(reqId, capturedApprovalReq!!.requestId)
+
+            val challenge = alwaysOnServer.approvePendingRequest(reqId)!!
+            val verifyRes = httpPostJson(
+                "$baseUrl/api/auth/verify",
+                JSONObject().put("requestId", reqId).put("code", challenge.code5).toString()
+            )
+            assertEquals(200, verifyRes.first)
+            val token = JSONObject(verifyRes.second).getString("token")
+            val loginDeadline = System.currentTimeMillis() + 2_000L
+            while (capturedNewLogin == null && System.currentTimeMillis() < loginDeadline) {
+                Thread.sleep(20)
+            }
+            assertNotNull("New browser login callback must fire after verification", capturedNewLogin)
+
+            val resumeRes = httpPostJson(
+                "$baseUrl/api/auth/resume",
+                JSONObject().put("token", token).toString()
+            )
+            assertEquals("Always-on portal must resume even when phone UI is locked", 200, resumeRes.first)
+
+            val stateRes = httpGet("$baseUrl/api/state", bearerToken = token)
+            assertEquals("Always-on portal must serve /api/state when locked", 200, stateRes.first)
+            assertTrue(stateRes.second.contains("CALL"))
+            assertTrue(stateRes.second.contains("ANSWERED|01:25|VOICE"))
+        } finally {
+            alwaysOnServer.stop()
+        }
     }
 
     private fun httpGet(url: String, bearerToken: String? = null): Pair<Int, String> {

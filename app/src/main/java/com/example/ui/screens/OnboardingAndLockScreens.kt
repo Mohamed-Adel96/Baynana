@@ -108,6 +108,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -188,7 +189,7 @@ import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.sin
 
-internal const val INTRO_PLAYBACK_SPEED = 1.25f
+internal const val INTRO_PLAYBACK_SPEED = 1.37f
 
 internal fun computeScaledVideoDurationMs(rawDurationMs: Int, speed: Float = INTRO_PLAYBACK_SPEED): Int {
     val safeRaw = rawDurationMs.coerceIn(1_000, 60_000)
@@ -285,7 +286,7 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
         if (preparedDurationMs <= 0) finishOnce()
     }
 
-    // Precision guard matching 1.25x scaled duration once video starts
+    // Precision guard matching 1.37x scaled duration once video starts
     LaunchedEffect(preparedDurationMs) {
         if (preparedDurationMs > 0) {
             delay((preparedDurationMs + 900L).coerceAtMost(18_000L))
@@ -303,7 +304,6 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable(enabled = preparedDurationMs > 0) { finishOnce() }
             .testTag("intro_video_splash"),
         contentAlignment = Alignment.Center
     ) {
@@ -1030,6 +1030,7 @@ fun ProfileSetupScreen(
     isArabic: Boolean,
     onDone: (
         myName: String,
+        gender: String,
         age: Int?,
         birthdayEpochDay: Long?,
         governorate: String,
@@ -1038,6 +1039,7 @@ fun ProfileSetupScreen(
     ) -> Unit
 ) {
     var myName by remember { mutableStateOf("") }
+    var selectedGender by remember { mutableStateOf("") }
     var birthdayEpochDay by remember { mutableStateOf<Long?>(null) }
     val calculatedAge = remember(birthdayEpochDay) { calculateAgeFromEpochDay(birthdayEpochDay) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -1144,6 +1146,29 @@ fun ProfileSetupScreen(
                     .fillMaxWidth()
                     .testTag("setup_name_input")
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.genderLabel,
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FilterChip(
+                    selected = selectedGender == "MALE",
+                    onClick = { selectedGender = if (selectedGender == "MALE") "" else "MALE" },
+                    label = { Text(strings.genderMale) },
+                    modifier = Modifier.testTag("setup_gender_male")
+                )
+                FilterChip(
+                    selected = selectedGender == "FEMALE",
+                    onClick = { selectedGender = if (selectedGender == "FEMALE") "" else "FEMALE" },
+                    label = { Text(strings.genderFemale) },
+                    modifier = Modifier.testTag("setup_gender_female")
+                )
+            }
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1278,7 +1303,7 @@ fun ProfileSetupScreen(
                 }
             }
 
-            val isFormComplete = myName.isNotBlank() && birthdayEpochDay != null && avatarUri != null
+            val isFormComplete = myName.isNotBlank() && selectedGender.isNotBlank() && birthdayEpochDay != null && avatarUri != null
             if (!isFormComplete) {
                 Text(
                     text = strings.profileSetupRequiredHint,
@@ -1292,6 +1317,7 @@ fun ProfileSetupScreen(
                 onClick = {
                     onDone(
                         myName.trim(),
+                        selectedGender,
                         calculatedAge,
                         birthdayEpochDay,
                         if (isArabic) selectedGov.nameAr else selectedGov.nameEn,
@@ -2542,7 +2568,7 @@ private fun IconButtonWithBadge(connected: Boolean, onRefresh: () -> Unit) {
 }
 
 @Composable
-private fun QrCameraScannerBox(
+fun QrCameraScannerBox(
     onQrDetected: (String) -> Unit,
     onCancel: () -> Unit,
     cancelText: String
