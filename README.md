@@ -1,8 +1,8 @@
 # Baynana (بيننا) — Private Offline Couples Space
 
-مساحة خاصة وآمنة ومجانية بالكامل للشريكين بتشتغل **من غير إنترنت** عبر **الواي فاي المحلي (Wi-Fi LAN)** أو **البلوتوث** مع **تشفير تام (End-to-End Encryption)**.
+مساحة خاصة وآمنة ومجانية بالكامل للشريكين بتشتغل **من غير إنترنت** عبر **الواي فاي المحلي (Wi-Fi LAN)** أو **عن بعد عن طريق شبكة ZeroTier One** مع **تشفير تام (End-to-End Encryption)**.
 
-A completely free, ad-free, offline-first Android couples app running over **Local Wi-Fi (NSD/TCP)** and **Bluetooth (RFCOMM)** with **ECDH P-256 + HKDF-SHA256 + AES-256-GCM** end-to-end encryption.
+A completely free, ad-free, offline-first Android couples app running over **Local Wi-Fi (NSD/TCP)** and **ZeroTier One Network(RFCOMM)** with **ECDH P-256 + HKDF-SHA256 + AES-256-GCM** end-to-end encryption.
 
 ---
 
