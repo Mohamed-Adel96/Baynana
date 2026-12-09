@@ -50,6 +50,9 @@ class VoiceCallEngine(
     @Volatile private var lastPlayedSeq: Long = -1L
     private var toneJob: Job? = null
     private var toneTrack: AudioTrack? = null
+    private var ringtonePlayer: MediaPlayer? = null
+    @Volatile private var ringtoneMutedForCall: Boolean = false
+    var customRingtonePathProvider: () -> String? = { null }
 
     private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
@@ -103,9 +106,48 @@ class VoiceCallEngine(
         }
     }
 
+    fun muteIncomingRingtone() {
+        ringtoneMutedForCall = true
+        stopCallTones()
+    }
+
     fun startIncomingRingtone() {
         stopCallTones()
+        ringtoneMutedForCall = false
         toneJob = scope.launch(Dispatchers.IO) {
+            val vibrator = obtainVibrator()
+            val customPath = customRingtonePathProvider()?.takeIf { it.isNotBlank() }
+            val customFile = customPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+            if (customFile != null) {
+                val startedCustom = runCatching {
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        setDataSource(customFile.absolutePath)
+                        isLooping = true
+                        prepare()
+                    }
+                    if (ringtoneMutedForCall || !isActive) {
+                        runCatching { mp.release() }
+                        return@launch
+                    }
+                    mp.start()
+                    ringtonePlayer = mp
+                    true
+                }.getOrDefault(false)
+                if (startedCustom) {
+                    while (isActive && !ringtoneMutedForCall) {
+                        triggerRingVibration(vibrator)
+                        delay(1500)
+                    }
+                    return@launch
+                }
+            }
+
             val sr = 22_050
             val notesHz = doubleArrayOf(523.25, 659.25, 783.99, 1046.50, 783.99)
             val noteSamples = (sr * 0.24).toInt()
@@ -120,7 +162,6 @@ class VoiceCallEngine(
                     melody[base + i] = (wave * env * 12500.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
             }
-            val vibrator = obtainVibrator()
             runCatching {
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(
@@ -145,7 +186,7 @@ class VoiceCallEngine(
                 }
                 toneTrack = track
                 track.play()
-                while (isActive) {
+                while (isActive && !ringtoneMutedForCall) {
                     triggerRingVibration(vibrator)
                     track.write(melody, 0, melody.size)
                     delay(1450)
@@ -157,6 +198,9 @@ class VoiceCallEngine(
     fun stopCallTones() {
         toneJob?.cancel()
         toneJob = null
+        runCatching { ringtonePlayer?.stop() }
+        runCatching { ringtonePlayer?.release() }
+        ringtonePlayer = null
         runCatching { toneTrack?.stop() }
         runCatching { toneTrack?.release() }
         toneTrack = null
@@ -433,17 +477,57 @@ class VoiceNoteRecorder(private val context: Context) {
         return file?.takeIf { it.exists() && it.length() > 0 }
     }
 
-    fun playFile(file: File, onComplete: () -> Unit) {
+    fun cancelRecording() {
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        recorder = null
+        val file = currentFile
+        currentFile = null
+        runCatching { file?.delete() }
+    }
+
+    fun playFile(file: File, speed: Float = 1f, startMs: Int = 0, onComplete: () -> Unit) {
         stopPlayback()
         runCatching {
             player = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
                 prepare()
+                if (startMs > 0) seekTo(startMs.coerceIn(0, duration.coerceAtLeast(0)))
+                if (speed != 1f) {
+                    runCatching {
+                        playbackParams = playbackParams.setSpeed(speed.coerceIn(0.5f, 2.5f))
+                    }
+                }
                 setOnCompletionListener { onComplete() }
                 start()
             }
         }.onFailure { onComplete() }
     }
+
+    fun setPlaybackSpeed(speed: Float) {
+        runCatching {
+            player?.let { mp ->
+                val wasPlaying = mp.isPlaying
+                mp.playbackParams = mp.playbackParams.setSpeed(speed.coerceIn(0.5f, 2.5f))
+                if (!wasPlaying) mp.pause()
+            }
+        }
+    }
+
+    fun seekTo(positionMs: Int) {
+        runCatching {
+            player?.let { mp ->
+                val dur = mp.duration.coerceAtLeast(0)
+                mp.seekTo(positionMs.coerceIn(0, dur))
+            }
+        }
+    }
+
+    fun getCurrentPositionMs(): Int = runCatching { player?.currentPosition ?: 0 }.getOrDefault(0)
+
+    fun getDurationMs(): Int = runCatching { player?.duration ?: 0 }.getOrDefault(0)
+
+    fun isPlaying(): Boolean = runCatching { player?.isPlaying == true }.getOrDefault(false)
 
     fun stopPlayback() {
         runCatching { player?.stop() }

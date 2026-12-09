@@ -108,6 +108,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MenuAnchorType
+import androidx.core.net.toUri
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -189,7 +191,7 @@ import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.sin
 
-internal const val INTRO_PLAYBACK_SPEED = 1.37f
+internal const val INTRO_PLAYBACK_SPEED = 1.50f
 
 internal fun computeScaledVideoDurationMs(rawDurationMs: Int, speed: Float = INTRO_PLAYBACK_SPEED): Int {
     val safeRaw = rawDurationMs.coerceIn(1_000, 60_000)
@@ -286,7 +288,7 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
         if (preparedDurationMs <= 0) finishOnce()
     }
 
-    // Precision guard matching 1.37x scaled duration once video starts
+    // Precision guard matching 1.50x scaled duration once video starts
     LaunchedEffect(preparedDurationMs) {
         if (preparedDurationMs > 0) {
             delay((preparedDurationMs + 900L).coerceAtMost(18_000L))
@@ -353,7 +355,7 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
                                         }
                                     }.getOrDefault(false)
                                     if (!afdLoaded) {
-                                        val rawUri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.baynana_intro}")
+                                        val rawUri = "android.resource://${ctx.packageName}/${R.raw.baynana_intro}".toUri()
                                         setDataSource(ctx, rawUri)
                                     }
                                     setSurface(s)
@@ -375,16 +377,13 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
                                             latestVideoH = player.videoHeight
                                             tv.post { updateCropTransform(tv.width, tv.height) }
                                             player.start()
-                                            var appliedSpeed = 1.0f
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                                val ok = runCatching {
-                                                    val params = player.playbackParams
-                                                    params.speed = INTRO_PLAYBACK_SPEED
-                                                    player.playbackParams = params
-                                                    true
-                                                }.getOrDefault(false)
-                                                if (ok) appliedSpeed = INTRO_PLAYBACK_SPEED
-                                            }
+                                            val ok = runCatching {
+                                                val params = player.playbackParams
+                                                params.speed = INTRO_PLAYBACK_SPEED
+                                                player.playbackParams = params
+                                                true
+                                            }.getOrDefault(false)
+                                            val appliedSpeed = if (ok) INTRO_PLAYBACK_SPEED else 1.0f
                                             preparedDurationMs = computeScaledVideoDurationMs(
                                                 rawDurationMs = player.duration,
                                                 speed = appliedSpeed
@@ -747,17 +746,42 @@ fun OnboardingWalkthroughScreen(
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val inactiveColor = MaterialTheme.colorScheme.outlineVariant
                 repeat(slides.size) { index ->
-                    Box(
-                        modifier = Modifier
-                            .size(width = if (pagerState.currentPage == index) 24.dp else 8.dp, height = 8.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (pagerState.currentPage == index) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            )
+                    val active = pagerState.currentPage == index
+                    val heartW by animateDpAsState(
+                        targetValue = if (active) 24.dp else 15.dp,
+                        label = "walkthrough_heart_w_$index"
                     )
+                    val heartH by animateDpAsState(
+                        targetValue = if (active) 22.dp else 14.dp,
+                        label = "walkthrough_heart_h_$index"
+                    )
+                    Canvas(
+                        modifier = Modifier
+                            .size(width = heartW, height = heartH)
+                            .testTag("walkthrough_heart_indicator_$index")
+                    ) {
+                        val path = buildBaynanaLogoHeartPath(size.width, size.height)
+                        if (active) {
+                            drawPath(path = path, color = primaryColor)
+                        } else {
+                            drawPath(
+                                path = path,
+                                color = inactiveColor,
+                                style = Stroke(
+                                    width = 1.8.dp.toPx(),
+                                    join = StrokeJoin.Round,
+                                    cap = StrokeCap.Round
+                                )
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -827,7 +851,8 @@ fun OnboardingChoiceScreen(
                     }
                 }
             }
-            if (displayName != null && !displayName!!.endsWith(".baynana", ignoreCase = true)) {
+            val pickedName = displayName
+            if (pickedName != null && !pickedName.endsWith(".baynana", ignoreCase = true)) {
                 errorMessage = strings.importInvalidExtMsg
                 pendingImportUri = null
             } else {
@@ -1147,27 +1172,74 @@ fun ProfileSetupScreen(
                     .testTag("setup_name_input")
             )
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = strings.genderLabel,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                FilterChip(
-                    selected = selectedGender == "MALE",
-                    onClick = { selectedGender = if (selectedGender == "MALE") "" else "MALE" },
-                    label = { Text(strings.genderMale) },
-                    modifier = Modifier.testTag("setup_gender_male")
-                )
-                FilterChip(
-                    selected = selectedGender == "FEMALE",
-                    onClick = { selectedGender = if (selectedGender == "FEMALE") "" else "FEMALE" },
-                    label = { Text(strings.genderFemale) },
-                    modifier = Modifier.testTag("setup_gender_female")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val maleSelected = selectedGender == "MALE"
+                    val femaleSelected = selectedGender == "FEMALE"
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (maleSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (maleSelected) 2.dp else 1.dp,
+                            color = if (maleSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(role = Role.RadioButton) {
+                                selectedGender = if (maleSelected) "" else "MALE"
+                            }
+                            .testTag("setup_gender_male")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Text(
+                                text = "♂  ${strings.genderMale}",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (maleSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (femaleSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (femaleSelected) 2.dp else 1.dp,
+                            color = if (femaleSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(role = Role.RadioButton) {
+                                selectedGender = if (femaleSelected) "" else "FEMALE"
+                            }
+                            .testTag("setup_gender_female")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Text(
+                                text = "♀  ${strings.genderFemale}",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (femaleSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
@@ -1236,6 +1308,56 @@ fun ProfileSetupScreen(
                 )
             }
 
+            val zodiacInfo = remember(birthdayEpochDay) {
+                birthdayEpochDay?.let { EpochDayUtils.getZodiacSign(it) }
+            }
+            if (zodiacInfo != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        Color(zodiacInfo.colorHex).copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_zodiac_badge")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(zodiacInfo.colorHex)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = zodiacInfo.symbol,
+                                fontSize = 17.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.zodiacSignLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (isArabic) zodiacInfo.nameAr else zodiacInfo.nameEn,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
             // Governorate dropdown
             ExposedDropdownMenuBox(
                 expanded = govExpanded,
@@ -1250,7 +1372,7 @@ fun ProfileSetupScreen(
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = govExpanded) },
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
-                        .menuAnchor()
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                         .fillMaxWidth()
                 )
                 ExposedDropdownMenu(
@@ -1284,7 +1406,7 @@ fun ProfileSetupScreen(
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cityExpanded) },
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
-                        .menuAnchor()
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                         .fillMaxWidth()
                 )
                 ExposedDropdownMenu(

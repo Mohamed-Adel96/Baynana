@@ -69,10 +69,9 @@ class BaynanaNotificationHelper(private val context: Context) {
 
     fun buildForegroundServiceNotification(
         isArabic: Boolean,
-        isPartnerConnected: Boolean,
         webAccessEnabled: Boolean = false,
         webUrl: String? = null,
-        dayCounterSummary: String? = null
+        isScreenSharing: Boolean = false
     ): Notification {
         ensureChannels()
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -85,37 +84,28 @@ class BaynanaNotificationHelper(private val context: Context) {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val baseTitle = if (isArabic) "بيننا" else "Baynana"
-        val title = if (!dayCounterSummary.isNullOrBlank()) "$baseTitle • $dayCounterSummary" else baseTitle
-        val lines = mutableListOf<String>()
-        if (webAccessEnabled) {
-            lines += if (isArabic) {
-                if (!webUrl.isNullOrBlank()) "🌐 المتصفح شغال في الخلفية ($webUrl)"
-                else "🌐 المتصفح شغال في الخلفية حتى لو قفلت التطبيق"
-            } else {
-                if (!webUrl.isNullOrBlank()) "🌐 Browser mode active ($webUrl)"
-                else "🌐 Browser mode active even when app is closed"
-            }
+        val title = when {
+            isScreenSharing && isArabic -> "بيننا • مشاركة الشاشة"
+            isScreenSharing -> "Baynana • Screen Sharing"
+            isArabic -> "خادم التطبيق يعمل الان"
+            else -> "Baynana web server is running"
         }
-        lines += when {
-            isArabic && isPartnerConnected -> "متصل بشريكك في الخلفية ومستعد للإشعارات"
-            isArabic -> "شغال في الخلفية لاستقبال الرسائل والمكالمات"
-            isPartnerConnected -> "Connected privately to your partner in background"
-            else -> "Ready in background for partner messages & calls"
+        val body = when {
+            isScreenSharing && isArabic -> "مشاركة الشاشة شغالة أثناء المكالمة"
+            isScreenSharing -> "Screen sharing is active during the call"
+            webAccessEnabled && !webUrl.isNullOrBlank() -> "🌐 $webUrl"
+            isArabic -> "تقدر تفتح بيننا من المتصفح على نفس الشبكة أو ZeroTier"
+            else -> "Browser access is active on local Wi-Fi or ZeroTier"
         }
-        val primaryText = lines.first()
-        val builder = NotificationCompat.Builder(context, CHANNEL_BG_SERVICE)
+        return NotificationCompat.Builder(context, CHANNEL_BG_SERVICE)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText(primaryText)
-            .setOngoing(true)
+            .setContentText(body)
+            .setOngoing(isScreenSharing || webAccessEnabled)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)
-        if (lines.size > 1) {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
-        }
-        return builder.build()
+            .build()
     }
 
     fun showActivityNotification(entity: ActivityNotificationEntity, isArabic: Boolean) {
@@ -176,8 +166,8 @@ class BaynanaNotificationHelper(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
+            .setOngoing(false)
+            .setAutoCancel(true)
             .setContentIntent(pi)
             .setFullScreenIntent(pi, true)
             .build()

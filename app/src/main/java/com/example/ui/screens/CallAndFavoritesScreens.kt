@@ -1,0 +1,627 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.core.time.EpochDayUtils
+import com.example.data.db.ChatMessageEntity
+import com.example.ui.components.ZoomableImageDialog
+import com.example.ui.i18n.AppStrings
+import com.example.ui.stickers.AnimatedRomanticStickerView
+import com.example.ui.stickers.RomanticSticker
+import com.example.ui.stickers.RomanticStickerCatalog
+import com.example.ui.theme.HeartGlow
+import java.io.File
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CallLogScreen(
+    strings: AppStrings,
+    isArabic: Boolean,
+    partnerName: String,
+    callLogs: List<ChatMessageEntity>,
+    onRedialCall: (isVideo: Boolean) -> Unit,
+    onDeleteCallLogs: (List<String>) -> Unit,
+    onBack: () -> Unit
+) {
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (isSelectionMode) {
+            isSelectionMode = false
+            selectedIds = emptySet()
+        } else {
+            onBack()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("call_log_screen")
+    ) {
+        Surface(
+            tonalElevation = 3.dp,
+            color = if (isSelectionMode) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isSelectionMode) {
+                            isSelectionMode = false
+                            selectedIds = emptySet()
+                        } else {
+                            onBack()
+                        }
+                    },
+                    modifier = Modifier.testTag("call_log_back_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isSelectionMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = strings.closeBtn
+                    )
+                }
+
+                Text(
+                    text = if (isSelectionMode) "${selectedIds.size}" else strings.callLogBtn,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (isSelectionMode) {
+                    TextButton(
+                        onClick = {
+                            selectedIds = if (selectedIds.size == callLogs.size && callLogs.isNotEmpty()) {
+                                emptySet()
+                            } else {
+                                callLogs.map { it.id }.toSet()
+                            }
+                        },
+                        modifier = Modifier.testTag("call_log_select_all_btn")
+                    ) {
+                        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.selectAllAction)
+                    }
+                    IconButton(
+                        enabled = selectedIds.isNotEmpty(),
+                        onClick = { showDeleteConfirmDialog = true },
+                        modifier = Modifier.testTag("call_log_delete_selected_btn")
+                    ) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = strings.deleteBtn,
+                            tint = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (callLogs.isNotEmpty()) {
+                    TextButton(
+                        onClick = { isSelectionMode = true },
+                        modifier = Modifier.testTag("call_log_enter_select_btn")
+                    ) {
+                        Text(strings.selectMessageAction)
+                    }
+                }
+            }
+        }
+
+        if (callLogs.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.size(80.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Call,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = strings.noCallLogsMsg,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(callLogs, key = { it.id }) { item ->
+                    val parts = item.text.split("|")
+                    val outcome = parts.getOrElse(0) { "ANSWERED" }
+                    val dur = parts.getOrElse(1) { "00:00" }
+                    val isVideo = parts.getOrElse(2) { "VOICE" }.equals("VIDEO", ignoreCase = true)
+                    val isOutgoing = item.senderId == "ME"
+                    val isBadOutcome = outcome == "MISSED" || outcome == "NO_ANSWER"
+
+                    val outcomeLabel = when (outcome) {
+                        "ANSWERED" -> {
+                            val base = if (isVideo) strings.callVideoAnsweredLabel else strings.callVoiceAnsweredLabel
+                            "$base • $dur"
+                        }
+                        "CANCELED" -> strings.callCanceledLabel
+                        "MISSED" -> strings.callMissedLabel
+                        else -> strings.callNoAnswerLabel
+                    }
+                    val dateLabel = remember(item.createdAt, isArabic) {
+                        EpochDayUtils.formatDateTime12h(item.createdAt, isArabic)
+                    }
+                    val isSelected = item.id in selectedIds
+
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            }
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                    } else {
+                                        onRedialCall(isVideo)
+                                    }
+                                },
+                                onLongClick = {
+                                    isSelectionMode = true
+                                    selectedIds = selectedIds + item.id
+                                }
+                            )
+                            .testTag("call_log_item_${item.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isSelectionMode) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = {
+                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                    }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isBadOutcome) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.Call,
+                                        contentDescription = outcomeLabel,
+                                        tint = if (isBadOutcome) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = partnerName,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isOutgoing) {
+                                            Icons.AutoMirrored.Filled.CallMade
+                                        } else {
+                                            Icons.AutoMirrored.Filled.CallReceived
+                                        },
+                                        contentDescription = null,
+                                        tint = if (isBadOutcome) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = outcomeLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isBadOutcome) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = dateLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (!isSelectionMode) {
+                                IconButton(
+                                    onClick = { onRedialCall(isVideo) },
+                                    modifier = Modifier.testTag("call_log_redial_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.Call,
+                                        contentDescription = strings.freeVoiceCallBtn,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteCallLogsConfirmBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteCallLogs(selectedIds.toList())
+                        showDeleteConfirmDialog = false
+                        isSelectionMode = false
+                        selectedIds = emptySet()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_call_logs_btn")
+                ) {
+                    Text(strings.deleteBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun ChatFavoritesScreen(
+    strings: AppStrings,
+    isArabic: Boolean,
+    favoriteMessages: List<ChatMessageEntity>,
+    onToggleFavorite: (ChatMessageEntity) -> Unit,
+    onSendSticker: (RomanticSticker) -> Unit,
+    onBack: () -> Unit
+) {
+    var zoomImagePath by remember { mutableStateOf<String?>(null) }
+    var playingVideoPath by remember { mutableStateOf<String?>(null) }
+
+    BackHandler { onBack() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("chat_favorites_screen")
+    ) {
+        Surface(
+            tonalElevation = 3.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("favorites_back_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.closeBtn)
+                }
+                Text(
+                    text = strings.favoritesTab,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (favoriteMessages.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Default.Favorite,
+                        contentDescription = null,
+                        tint = HeartGlow.copy(alpha = 0.45f),
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = strings.noFavoritesChatMsg,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(favoriteMessages, key = { it.id }) { fav ->
+                    val sticker = RomanticStickerCatalog.findById(fav.stickerId)
+                    val dateLabel = remember(fav.createdAt, isArabic) {
+                        EpochDayUtils.formatDateTime12h(fav.createdAt, isArabic)
+                    }
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        onClick = {
+                            when {
+                                sticker != null -> {
+                                    onSendSticker(sticker)
+                                    onBack()
+                                }
+                                (fav.msgType == "IMAGE" || fav.msgType == "GIF_SELFIE") && !fav.localFilePath.isNullOrBlank() -> {
+                                    zoomImagePath = fav.localFilePath
+                                }
+                                fav.msgType == "VIDEO" && !fav.localFilePath.isNullOrBlank() -> {
+                                    playingVideoPath = fav.localFilePath
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("favorite_item_${fav.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            when {
+                                sticker != null -> {
+                                    AnimatedRomanticStickerView(sticker = sticker, isArabic = isArabic, size = 64.dp)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isArabic) sticker.labelAr else sticker.labelEn,
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = dateLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                (fav.msgType == "IMAGE" || fav.msgType == "GIF_SELFIE") && !fav.localFilePath.isNullOrBlank() -> {
+                                    AsyncImage(
+                                        model = File(fav.localFilePath),
+                                        contentDescription = fav.mediaName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fav.text.ifBlank { fav.mediaName ?: strings.addPhotoBtn },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = dateLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                fav.msgType == "VIDEO" && !fav.localFilePath.isNullOrBlank() -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fav.mediaName ?: (if (isArabic) "فيديو" else "Video"),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = dateLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = HeartGlow.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Favorite, contentDescription = null, tint = HeartGlow)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fav.text.ifBlank { fav.mediaName ?: fav.msgType },
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = dateLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { onToggleFavorite(fav) },
+                                modifier = Modifier.testTag("remove_favorite_${fav.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = strings.removeFavorite,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    zoomImagePath?.let { path ->
+        val file = File(path)
+        if (file.exists()) {
+            ZoomableImageDialog(
+                imageModel = file,
+                contentDescription = strings.addPhotoBtn,
+                closeText = strings.closeBtn,
+                saveText = strings.savePhotoBtn,
+                confirmSaveTitle = strings.savePhotoConfirmTitle,
+                confirmSaveBody = strings.savePhotoConfirmBody,
+                confirmSaveYesText = strings.saveBtn,
+                confirmSaveCancelText = strings.cancelBtn,
+                savedSuccessText = strings.photoSavedMsg,
+                saveFailedText = strings.photoSaveFailedMsg,
+                onDismiss = { zoomImagePath = null }
+            )
+        }
+    }
+
+    playingVideoPath?.let { path ->
+        VideoPlayerDialog(
+            videoPath = path,
+            closeText = strings.closeBtn,
+            onDismiss = { playingVideoPath = null }
+        )
+    }
+}

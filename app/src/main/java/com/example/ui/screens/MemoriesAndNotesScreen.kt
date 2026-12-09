@@ -1454,9 +1454,11 @@ private fun CreateAlbumDialog(
     var name by remember { mutableStateOf("") }
     var coverUri by remember { mutableStateOf<Uri?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val coverPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) coverUri = uri }
+    var showCoverMemoryPicker by remember { mutableStateOf(false) }
+
+    val photoMemories = remember(memories) {
+        memories.filter { !it.localImagePath.endsWith(".mp4", ignoreCase = true) && File(it.localImagePath).exists() }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1474,8 +1476,11 @@ private fun CreateAlbumDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
-                    onClick = { coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = photoMemories.isNotEmpty(),
+                    onClick = { showCoverMemoryPicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_album_cover_from_memories_btn")
                 ) {
                     Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
@@ -1553,6 +1558,19 @@ private fun CreateAlbumDialog(
             TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
         }
     )
+
+    if (showCoverMemoryPicker) {
+        SelectCoverFromMemoriesDialog(
+            title = strings.albumCoverLabel,
+            cancelText = strings.cancelBtn,
+            photoMemories = photoMemories,
+            onPickedUri = { uri ->
+                coverUri = uri
+                showCoverMemoryPicker = false
+            },
+            onDismiss = { showCoverMemoryPicker = false }
+        )
+    }
 }
 
 @Composable
@@ -1565,19 +1583,14 @@ private fun EditAlbumDialog(
 ) {
     var name by remember(album) { mutableStateOf(album.name) }
     var newCoverUri by remember(album) { mutableStateOf<Uri?>(null) }
+    var showCoverMemoryPicker by remember { mutableStateOf(false) }
     val initialInAlbumIds = remember(album, memories) {
         memories.filter { it.albumName.ifBlank { "Photos" }.equals(album.name, ignoreCase = true) }.map { it.id }.toSet()
     }
     var selectedExistingIds by remember(album) { mutableStateOf(initialInAlbumIds) }
-    var newPhotoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-
-    val coverPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) newCoverUri = uri }
-
-    val multiAddPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia()
-    ) { uris -> if (uris.isNotEmpty()) newPhotoUris = newPhotoUris + uris }
+    val photoMemories = remember(memories) {
+        memories.filter { !it.localImagePath.endsWith(".mp4", ignoreCase = true) && File(it.localImagePath).exists() }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1595,25 +1608,18 @@ private fun EditAlbumDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
-                    onClick = { coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = photoMemories.isNotEmpty(),
+                    onClick = { showCoverMemoryPicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_album_cover_from_memories_btn")
                 ) {
                     Icon(Icons.Default.Edit, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (newCoverUri != null) "${strings.albumCoverLabel} ✓" else strings.albumCoverLabel)
                 }
-                OutlinedButton(
-                    onClick = { multiAddPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (newPhotoUris.isNotEmpty()) "${strings.addPhotosToAlbumBtn} (+${newPhotoUris.size})"
-                        else strings.addPhotosToAlbumBtn
-                    )
-                }
                 if (memories.isNotEmpty()) {
+                    Text(strings.addPhotosToAlbumBtn, style = MaterialTheme.typography.labelLarge)
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
@@ -1689,12 +1695,66 @@ private fun EditAlbumDialog(
                 onClick = {
                     val addIds = (selectedExistingIds - initialInAlbumIds).toList()
                     val removeIds = (initialInAlbumIds - selectedExistingIds).toList()
-                    onSave(name.trim(), newCoverUri, addIds, newPhotoUris, removeIds)
+                    onSave(name.trim(), newCoverUri, addIds, emptyList(), removeIds)
                 }
             ) { Text(strings.saveBtn) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
+        }
+    )
+
+    if (showCoverMemoryPicker) {
+        SelectCoverFromMemoriesDialog(
+            title = strings.albumCoverLabel,
+            cancelText = strings.cancelBtn,
+            photoMemories = photoMemories,
+            onPickedUri = { uri ->
+                newCoverUri = uri
+                showCoverMemoryPicker = false
+            },
+            onDismiss = { showCoverMemoryPicker = false }
+        )
+    }
+}
+
+@Composable
+private fun SelectCoverFromMemoriesDialog(
+    title: String,
+    cancelText: String,
+    photoMemories: List<MemoryPhotoEntity>,
+    onPickedUri: (Uri) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp)
+            ) {
+                items(photoMemories, key = { it.id }) { mem ->
+                    AsyncImage(
+                        model = File(mem.localImagePath),
+                        contentDescription = mem.caption,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onPickedUri(Uri.fromFile(File(mem.localImagePath)))
+                            }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(cancelText) }
         }
     )
 }
@@ -1848,6 +1908,11 @@ private fun MemoryMediaCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(photo.albumName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        EpochDayUtils.formatDateTime12h(photo.createdAt, isArabic),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (photo.caption.isNotBlank()) {
                         Text(photo.caption, style = MaterialTheme.typography.bodyLarge)
                     }

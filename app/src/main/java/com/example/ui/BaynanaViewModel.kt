@@ -66,6 +66,11 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     val messages: StateFlow<List<ChatMessageEntity>> = db.chatDao().observeMessages()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val callLogs: StateFlow<List<ChatMessageEntity>> = db.chatDao().observeCallLogs()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val partnerTyping: StateFlow<Boolean> = p2p.partnerTyping
+
     val favoriteMediaMessages: StateFlow<List<ChatMessageEntity>> =
         db.chatDao().observeFavoriteStickersAndSelfies()
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -118,7 +123,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun setAppForeground(foreground: Boolean) {
         container.isAppForeground.value = foreground
-        if (foreground && settings.value.onboardingCompleted) {
+        if (foreground) {
+            p2p.onAppForegrounded()
+        } else {
+            p2p.onAppBackgrounded()
+        }
+        val shouldForeground = (settings.value.webAccessEnabled && settings.value.onboardingCompleted) ||
+            p2p.state.value.isScreenSharing
+        if (shouldForeground) {
             BaynanaBackgroundService.ensureStarted(appContext)
         }
     }
@@ -146,7 +158,6 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 avatarPath = avatarPath
             )
             p2p.updateAdvertisedDeviceName(myName)
-            BaynanaBackgroundService.ensureStarted(appContext)
             container.refreshWeatherForLocation(governorate, city)
         }
     }
@@ -233,7 +244,52 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     fun setWebAccessEnabled(enabled: Boolean) {
         container.appScope.launch {
             prefsStore.setWebAccessEnabled(enabled)
-            if (!enabled) webPortal.stop()
+            if (enabled && settings.value.onboardingCompleted) {
+                BaynanaBackgroundService.ensureStarted(appContext)
+            } else {
+                webPortal.stop()
+                if (!p2p.state.value.isScreenSharing) {
+                    BaynanaBackgroundService.stop(appContext)
+                }
+            }
+        }
+    }
+
+    fun setFloatingHomeHearts(enabled: Boolean) {
+        container.appScope.launch {
+            prefsStore.setFloatingHomeHearts(enabled)
+        }
+    }
+
+    fun clearPendingHeartPulseForHome() {
+        container.appScope.launch {
+            prefsStore.setPendingHeartPulseForHome(false)
+        }
+    }
+
+    fun setCustomRingtoneFromUri(uri: Uri?) {
+        container.appScope.launch(Dispatchers.IO) {
+            val ringtonesDir = File(appContext.filesDir, "ringtones").apply { mkdirs() }
+            if (uri == null) {
+                ringtonesDir.listFiles()?.forEach { it.delete() }
+                prefsStore.setCustomRingtonePath("")
+                return@launch
+            }
+            val dest = File(ringtonesDir, "custom_ringtone_${System.currentTimeMillis()}.audio")
+            val copied = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { out ->
+                        input.copyTo(out)
+                    }
+                    dest.length() > 0L
+                } ?: false
+            }.getOrDefault(false)
+            if (copied) {
+                ringtonesDir.listFiles { f -> f.name != dest.name }?.forEach { it.delete() }
+                prefsStore.setCustomRingtonePath(dest.absolutePath)
+            } else {
+                runCatching { dest.delete() }
+            }
         }
     }
 
@@ -298,7 +354,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 val coverId = UUID.randomUUID().toString()
                 val savedPath = container.copyUriToInternalFile(uri, "home_cover_${coverId}.jpg")
                 if (savedPath != null) {
-                    prefsStore.addHomeCoverEntry(HomeCoverEntry(id = coverId, path = savedPath))
+                    prefsStore.addHomeCoverEntry(HomeCoverEntry(id = coverId, path = savedPath, addedBy = "ME"))
                     val b64 = p2p.encodeImageForSync(savedPath, maxDim = 1280, quality = 82)
                     p2p.sendEncryptedAction(
                         P2pSessionManager.ACTION_HOME_COVER,
@@ -309,6 +365,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                                 coverId = coverId,
                                 coverBase64 = b64,
                                 preset = 0,
+                                addedBy = "ME",
                                 isReset = false
                             )
                         )
@@ -325,7 +382,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             if (coverId != null) {
                 prefsStore.updateHomeCoverEntry(targetId, editedPath)
             } else {
-                prefsStore.addHomeCoverEntry(HomeCoverEntry(id = targetId, path = editedPath))
+                prefsStore.addHomeCoverEntry(HomeCoverEntry(id = targetId, path = editedPath, addedBy = "ME"))
             }
             val b64 = p2p.encodeImageForSync(editedPath, maxDim = 1280, quality = 82)
             p2p.sendEncryptedAction(
@@ -337,6 +394,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                         coverId = targetId,
                         coverBase64 = b64,
                         preset = 0,
+                        addedBy = "ME",
                         isReset = false
                     )
                 )
@@ -490,8 +548,29 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun cancelVoiceRecording() {
+        container.appScope.launch(Dispatchers.IO) {
+            synchronized(container.recordingLock) {
+                voiceNoteRecorder.cancelRecording()
+                container.isRecordingAudio.value = false
+            }
+        }
+    }
+
     fun recallMessageForBoth(id: String) {
         container.recallMessageForBoth(id)
+    }
+
+    fun editChatMessage(id: String, newText: String) {
+        container.editChatMessage(id, newText)
+    }
+
+    fun sendTyping(typing: Boolean) {
+        p2p.sendTypingIndicator(typing)
+    }
+
+    fun deleteCallLogs(ids: List<String>) {
+        p2p.deleteCallLogsByIds(ids)
     }
 
     fun deleteMessageLocally(id: String) {
@@ -708,9 +787,24 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    fun unpairKeepDataAndResetToPairing(onComplete: () -> Unit) {
+        container.appScope.launch(Dispatchers.IO) {
+            BaynanaBackgroundService.stop(appContext)
+            webPortal.revokeAllSessionsAndPending()
+            webPortal.stop()
+            prefsStore.clearTrustedWebDevices()
+            p2p.unpairKeepLocalData()
+            prefsStore.resetSettingsOnDisconnect(wipeAllData = false)
+            withContext(Dispatchers.Main) {
+                onComplete()
+            }
+        }
+    }
+
     fun disconnectAndWipeAllData(onComplete: () -> Unit) {
         container.appScope.launch(Dispatchers.IO) {
             BaynanaBackgroundService.stop(appContext)
+            webPortal.revokeAllSessionsAndPending()
             webPortal.stop()
             prefsStore.clearTrustedWebDevices()
             p2p.clearPartnerDisconnectPrompt()
@@ -726,13 +820,13 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 "voice_notes",
                 "gif_selfies",
                 "edited_media",
-                "saved_pictures"
+                "saved_pictures",
+                "ringtones"
             ).forEach { dirName ->
                 File(appContext.filesDir, dirName).deleteRecursively()
             }
-            prefsStore.clearAllData()
+            prefsStore.resetSettingsOnDisconnect(wipeAllData = true)
             prefsStore.ensureDeviceId()
-            container.seedInitialSpecialDayIfEmpty()
             container.isLocked.value = false
             p2p.startLocalServices()
             withContext(Dispatchers.Main) {
@@ -790,7 +884,6 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
             if (ok) {
                 if (markOnboarded) {
                     prefsStore.setOnboardingCompleted(true)
-                    BaynanaBackgroundService.ensureStarted(appContext)
                 }
                 val restored = prefsStore.settingsFlow.first()
                 if (restored.myDisplayName.isNotBlank()) {

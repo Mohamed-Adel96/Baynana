@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -91,6 +92,7 @@ fun ZoomableImageDialog(
     imageModel: Any,
     contentDescription: String,
     closeText: String,
+    ownerName: String? = null,
     saveText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ الصورة" else "Save Photo",
     confirmSaveTitle: String = saveText,
     confirmSaveBody: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تحب تحفظ الصورة دي في المعرض؟" else "Do you want to save this photo to your gallery?",
@@ -183,13 +185,13 @@ fun ZoomableImageDialog(
             )
 
             AnimatedVisibility(
-                visible = showControls,
+                visible = showControls && scale <= 1.05f,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier.fillMaxSize()
             ) {
                 HeartViewerOverlayControls(
-                    scale = scale,
+                    ownerName = ownerName,
                     closeText = closeText,
                     saveText = saveText,
                     isSaving = isSaving,
@@ -228,7 +230,7 @@ fun ZoomableImageDialog(
 
 @Composable
 private fun HeartViewerOverlayControls(
-    scale: Float,
+    ownerName: String?,
     closeText: String,
     saveText: String,
     isSaving: Boolean,
@@ -238,7 +240,7 @@ private fun HeartViewerOverlayControls(
     val primaryColor = MaterialTheme.colorScheme.primary
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Enforce physical Left (TopStart) for Heart-Framed Zoom Text and physical Right (TopEnd) for Heart X Close Button
+        // Enforce physical Right (TopEnd) for clean circular X Close Button
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Box(
                 modifier = Modifier
@@ -246,107 +248,92 @@ private fun HeartViewerOverlayControls(
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                // Physical LEFT: Zoom level inside a heart-shaped frame
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .size(width = 68.dp, height = 60.dp)
-                        .testTag("viewer_zoom_heart")
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val heart = createHeartPath(size.width, size.height)
-                        drawPath(
-                            path = heart,
-                            color = Color.Black.copy(alpha = 0.60f)
-                        )
-                        drawPath(
-                            path = heart,
-                            brush = Brush.linearGradient(listOf(HeartGlow, primaryColor)),
-                            style = Stroke(width = 2.4.dp.toPx())
-                        )
-                    }
-                    Text(
-                        text = "${"%.1f".format(scale)}x",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        modifier = Modifier.offset(y = (-3).dp)
-                    )
-                }
-
-                // Physical RIGHT: X close button inside a heart shape
-                Box(
-                    contentAlignment = Alignment.Center,
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.58f),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .minimumInteractiveComponentSize()
-                        .size(width = 60.dp, height = 54.dp)
+                        .size(46.dp)
                         .clickable(role = Role.Button, onClick = onDismiss)
                         .semantics { this.contentDescription = closeText }
                         .testTag("viewer_close_heart_button")
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val heart = createHeartPath(size.width, size.height)
-                        drawPath(
-                            path = heart,
-                            brush = Brush.verticalGradient(listOf(HeartGlow, primaryColor))
-                        )
-                        drawPath(
-                            path = heart,
-                            color = Color.White.copy(alpha = 0.85f),
-                            style = Stroke(width = 1.8.dp.toPx())
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier
-                            .offset(y = (-2).dp)
-                            .size(22.dp)
-                    )
                 }
             }
         }
 
-        // Bottom-center Save Photo button
-        Surface(
-            color = primaryColor.copy(alpha = 0.92f),
-            shape = CircleShape,
-            shadowElevation = 6.dp,
+        // Bottom-center Owner Badge (if provided) beside Save Photo circular pill button
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp)
-                .minimumInteractiveComponentSize()
-                .clickable(enabled = !isSaving, role = Role.Button, onClick = onSavePhoto)
-                .testTag("viewer_save_photo_button")
+                .padding(horizontal = 16.dp, vertical = 24.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
+            if (!ownerName.isNullOrBlank()) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.60f),
+                    shape = CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(1.2.dp, Color.White.copy(alpha = 0.72f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.testTag("viewer_owner_badge")
+                ) {
+                    Text(
+                        text = ownerName,
                         color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = saveText,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = saveText,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
+            }
+
+            Surface(
+                color = primaryColor.copy(alpha = 0.92f),
+                shape = CircleShape,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable(enabled = !isSaving, role = Role.Button, onClick = onSavePhoto)
+                    .testTag("viewer_save_photo_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = saveText,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = saveText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
             }
         }
     }
@@ -374,7 +361,7 @@ private fun saveImageModelToGallery(context: Context, imageModel: Any): Boolean 
             is String -> {
                 val f = File(imageModel)
                 if (f.exists()) f.inputStream()
-                else runCatching { resolver.openInputStream(Uri.parse(imageModel)) }.getOrNull()
+                else runCatching { resolver.openInputStream(imageModel.toUri()) }.getOrNull()
             }
             else -> null
         }

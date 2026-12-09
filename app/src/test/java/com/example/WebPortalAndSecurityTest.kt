@@ -108,12 +108,36 @@ class WebPortalAndSecurityTest {
         assertTrue("Local web server should start", server.isRunning.value)
         val baseUrl = "http://127.0.0.1:${server.serverPort.value}"
 
-        // 1. HTML SPA contains Desktop / Computer Mode controls and safe DOM rendering
+        // 1. HTML SPA contains Desktop / Computer Mode controls, Baynana logo, language-aware tab title, and full Home Cover gallery controls
         val homeRes = httpGet("$baseUrl/")
         assertEquals(200, homeRes.first)
+        assertTrue(homeRes.second.contains("<title>بيننا</title>"))
+        assertTrue(homeRes.second.contains("/logo.svg"))
         assertTrue(homeRes.second.contains("desktop-mode"))
         assertTrue(homeRes.second.contains("layoutToggleBtn"))
         assertTrue(homeRes.second.contains("desktopSidebar"))
+        assertTrue(homeRes.second.contains("homePhotosTopBtn"))
+        assertTrue(homeRes.second.contains("homePhotosFullBtn"))
+        assertTrue(homeRes.second.contains("homeCoverPrevBtn"))
+        assertTrue(homeRes.second.contains("homeCoverNextBtn"))
+        assertTrue(homeRes.second.contains("lightboxPrevBtn"))
+        assertTrue(homeRes.second.contains("lightboxNextBtn"))
+        assertTrue(homeRes.second.contains("calHolidayChips"))
+        assertTrue(homeRes.second.contains("saveAlertSettingsBtn"))
+        assertTrue(homeRes.second.contains("profGenderSelect"))
+        assertTrue(homeRes.second.contains("tabBtnCalls"))
+        assertTrue(homeRes.second.contains("chatEditBar"))
+        assertTrue(homeRes.second.contains("lightboxDownloadBtn"))
+
+        val logoRes = httpGet("$baseUrl/logo.svg")
+        assertEquals(200, logoRes.first)
+        assertTrue(logoRes.second.contains("<svg"))
+        assertTrue(logoRes.second.contains("#D27B8B"))
+        assertTrue(logoRes.second.contains("#FFF7F4"))
+
+        val faviconRes = httpGet("$baseUrl/favicon.ico")
+        assertEquals(200, faviconRes.first)
+        assertTrue(faviconRes.second.contains("<svg"))
 
         // 2. Unauthenticated /api/state is denied (401)
         val unauth = httpGet("$baseUrl/api/state")
@@ -160,13 +184,23 @@ class WebPortalAndSecurityTest {
         assertTrue(token.length >= 32)
         assertEquals(1, server.activeSessionCount.value)
 
-        // 6. Authenticated /api/state returns 200 and redacts locked scheduled letter body
+        // 6. Authenticated /api/state returns 200, redacts locked scheduled letter body, and exposes synced portal fields
         val stateRes = httpGet("$baseUrl/api/state", bearerToken = token)
         assertEquals(200, stateRes.first)
         assertFalse(
             "Locked scheduled partner letter body must not leak to browser",
             stateRes.second.contains("TOP_SECRET_SCHEDULED_BODY")
         )
+        val stateJson = JSONObject(stateRes.second)
+        assertEquals("بيننا", stateJson.getString("appTitle"))
+        assertTrue(stateJson.has("homeCovers"))
+        assertTrue(stateJson.has("holidayCountries"))
+        assertTrue(stateJson.has("availableHolidayCountries"))
+        assertTrue(stateJson.has("holidays"))
+        assertTrue(stateJson.has("alertSettings"))
+        assertTrue(stateJson.has("deviceInfo"))
+        assertTrue(stateJson.getJSONObject("me").has("gender"))
+        assertTrue(stateJson.getJSONObject("partner").has("customNickname"))
 
         // 7. Path traversal on /api/media returns 404
         val traversal = httpGet("$baseUrl/api/media?type=chat&id=../../etc/passwd", bearerToken = token)
@@ -180,7 +214,12 @@ class WebPortalAndSecurityTest {
         assertEquals(401, profileNoAuth.first)
         val profileOk = httpPostJson(
             "$baseUrl/api/profile/update",
-            JSONObject().put("mood", "😍").put("themeMode", "ROSE_DARK").toString(),
+            JSONObject()
+                .put("mood", "😍")
+                .put("themeMode", "ROSE_DARK")
+                .put("gender", "MALE")
+                .put("partnerCustomNickname", "حبيبتي")
+                .toString(),
             bearerToken = token
         )
         assertEquals(200, profileOk.first)
@@ -196,11 +235,138 @@ class WebPortalAndSecurityTest {
             bearerToken = token
         )
         assertEquals(200, albumOk.first)
+        val holidayOk = httpPostJson(
+            "$baseUrl/api/calendar/holidays",
+            JSONObject().put("countryCode", "EG").toString(),
+            bearerToken = token
+        )
+        assertEquals(200, holidayOk.first)
+        val pinOk = httpPostJson(
+            "$baseUrl/api/calendar/pin",
+            JSONObject().put("id", "special_1").toString(),
+            bearerToken = token
+        )
+        assertEquals(200, pinOk.first)
+        val settingsOk = httpPostJson(
+            "$baseUrl/api/settings/update",
+            JSONObject()
+                .put("temperatureUnit", "F")
+                .put("notifyChat", true)
+                .put("notifyCalls", true)
+                .put("notifyCalendar", false)
+                .put("notifyHeartPulse", true)
+                .put("loginAlertEnabled", true)
+                .put("previewDayCountInNotif", false)
+                .toString(),
+            bearerToken = token
+        )
+        assertEquals(200, settingsOk.first)
 
         // 8. Revoke invalidates active session immediately
         server.revokeAllSessionsAndPending()
         assertEquals(0, server.activeSessionCount.value)
         assertEquals(401, httpGet("$baseUrl/api/state", bearerToken = token).first)
+    }
+
+    @Test
+    fun webPortal_englishModeAndExtendedCallbacks_useBaynanaTitleAndForwardChanges() {
+        var capturedGender: String? = null
+        var capturedPartnerNick: String? = null
+        var capturedCountry: String? = null
+        var capturedPinId: String? = null
+        var capturedTempUnit: String? = null
+
+        val enServer = LocalWebPortalServer(
+            context = context,
+            scope = scope,
+            db = db,
+            prefs = prefs,
+            isAppLockedProvider = { false },
+            isPartnerOnlineProvider = { true },
+            isArabicProvider = { false },
+            onSendChatText = {},
+            onSendHeartPulse = {},
+            onSaveNote = { _, _, _ -> },
+            onSaveCalendarEvent = { _, _, _ -> },
+            onUpdateExtendedProfile = { gender, partnerNick ->
+                capturedGender = gender
+                capturedPartnerNick = partnerNick
+            },
+            onToggleHolidayCountry = { code -> capturedCountry = code },
+            onPinSpecialDay = { id -> capturedPinId = id },
+            onUpdateAlertSettings = { _, _, _, _, _, _, tempUnit ->
+                capturedTempUnit = tempUnit
+            }
+        )
+
+        try {
+            enServer.start(preferredPort = 0)
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!enServer.isRunning.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue(enServer.isRunning.value)
+            val baseUrl = "http://127.0.0.1:${enServer.serverPort.value}"
+
+            val htmlRes = httpGet("$baseUrl/")
+            assertEquals(200, htmlRes.first)
+            assertTrue(htmlRes.second.contains("<title>Baynana</title>"))
+
+            val reqId = JSONObject(httpPostJson("$baseUrl/api/auth/request", "{}").second).getString("requestId")
+            val challenge = enServer.approvePendingRequest(reqId)!!
+            val token = JSONObject(
+                httpPostJson(
+                    "$baseUrl/api/auth/verify",
+                    JSONObject().put("requestId", reqId).put("code", challenge.code5).toString()
+                ).second
+            ).getString("token")
+
+            val stateJson = JSONObject(httpGet("$baseUrl/api/state", bearerToken = token).second)
+            assertEquals("Baynana", stateJson.getString("appTitle"))
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/profile/update",
+                    JSONObject().put("gender", "FEMALE").put("partnerCustomNickname", "My Love").toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals("FEMALE", capturedGender)
+            assertEquals("My Love", capturedPartnerNick)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/calendar/holidays",
+                    JSONObject().put("countryCode", "SA").toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals("SA", capturedCountry)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/calendar/pin",
+                    JSONObject().put("id", "anniv_1").toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals("anniv_1", capturedPinId)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/settings/update",
+                    JSONObject().put("temperatureUnit", "F").toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals("F", capturedTempUnit)
+        } finally {
+            enServer.stop()
+        }
     }
 
     @Test
@@ -348,8 +514,72 @@ class WebPortalAndSecurityTest {
             assertEquals("Always-on portal must serve /api/state when locked", 200, stateRes.first)
             assertTrue(stateRes.second.contains("CALL"))
             assertTrue(stateRes.second.contains("ANSWERED|01:25|VOICE"))
+            val stateObj = JSONObject(stateRes.second)
+            assertTrue(stateObj.has("callLogs"))
+            assertEquals(1, stateObj.getJSONArray("callLogs").length())
+
+            val callLogsRes = httpGet("$baseUrl/api/call-logs", bearerToken = token)
+            assertEquals(200, callLogsRes.first)
+            assertEquals(1, JSONObject(callLogsRes.second).getJSONArray("callLogs").length())
         } finally {
             alwaysOnServer.stop()
+        }
+    }
+
+    @Test
+    fun webPortal_forwardsChatEditAndCallLogDeletionCallbacks() {
+        var editedPair: Pair<String, String>? = null
+        var deletedCallIds: List<String>? = null
+
+        val parityServer = LocalWebPortalServer(
+            context = context,
+            scope = scope,
+            db = db,
+            prefs = prefs,
+            isAppLockedProvider = { false },
+            isPartnerOnlineProvider = { true },
+            isArabicProvider = { false },
+            onSendChatText = {},
+            onSendHeartPulse = {},
+            onSaveNote = { _, _, _ -> },
+            onSaveCalendarEvent = { _, _, _ -> },
+            onEditChatMessage = { id, newText -> editedPair = id to newText },
+            onDeleteCallLogs = { ids -> deletedCallIds = ids }
+        )
+
+        try {
+            parityServer.start(preferredPort = 0)
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!parityServer.isRunning.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            val baseUrl = "http://127.0.0.1:${parityServer.serverPort.value}"
+            val reqId = JSONObject(httpPostJson("$baseUrl/api/auth/request", "{}").second).getString("requestId")
+            val challenge = parityServer.approvePendingRequest(reqId)!!
+            val token = JSONObject(
+                httpPostJson(
+                    "$baseUrl/api/auth/verify",
+                    JSONObject().put("requestId", reqId).put("code", challenge.code5).toString()
+                ).second
+            ).getString("token")
+
+            val editRes = httpPostJson(
+                "$baseUrl/api/chat/action",
+                JSONObject().put("action", "edit").put("id", "msg_42").put("text", "Edited from browser").toString(),
+                bearerToken = token
+            )
+            assertEquals(200, editRes.first)
+            assertEquals("msg_42" to "Edited from browser", editedPair)
+
+            val delCallsRes = httpPostJson(
+                "$baseUrl/api/call-logs/delete",
+                JSONObject().put("ids", org.json.JSONArray(listOf("call_a", "call_b"))).toString(),
+                bearerToken = token
+            )
+            assertEquals(200, delCallsRes.first)
+            assertEquals(listOf("call_a", "call_b"), deletedCallIds)
+        } finally {
+            parityServer.stop()
         }
     }
 

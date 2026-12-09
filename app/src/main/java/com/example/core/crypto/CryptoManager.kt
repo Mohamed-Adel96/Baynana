@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import java.nio.ByteBuffer
 import java.security.KeyFactory
 import java.security.KeyPair
@@ -54,10 +55,10 @@ class CryptoManager(private val context: Context) {
             }.generateKeyPair()
         }
         val wrappedPriv = wrapWithKeystore(kp.private.encoded)
-        prefs.edit()
-            .putString(KEY_PUBLIC, Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP))
-            .putString(KEY_PRIVATE_WRAPPED, Base64.encodeToString(wrappedPriv, Base64.NO_WRAP))
-            .commit()
+        prefs.edit {
+            putString(KEY_PUBLIC, Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP))
+            putString(KEY_PRIVATE_WRAPPED, Base64.encodeToString(wrappedPriv, Base64.NO_WRAP))
+        }
         return kp
     }
 
@@ -179,19 +180,19 @@ class CryptoManager(private val context: Context) {
     }
 
     fun savePartnerPublicKey(pubBase64: String?) {
-        prefs.edit().apply {
+        prefs.edit {
             if (pubBase64 == null) remove(KEY_PARTNER_PUBLIC)
             else putString(KEY_PARTNER_PUBLIC, pubBase64)
-        }.commit()
+        }
     }
 
     fun getSavedPartnerPublicKey(): String? = prefs.getString(KEY_PARTNER_PUBLIC, null)
 
     fun savePendingUnpairPartnerKey(pubBase64: String?) {
-        prefs.edit().apply {
+        prefs.edit {
             if (pubBase64.isNullOrBlank()) remove(KEY_PENDING_UNPAIR_PARTNER_PUBLIC)
             else putString(KEY_PENDING_UNPAIR_PARTNER_PUBLIC, pubBase64)
-        }.commit()
+        }
     }
 
     fun getPendingUnpairPartnerKey(): String? = prefs.getString(KEY_PENDING_UNPAIR_PARTNER_PUBLIC, null)
@@ -206,31 +207,32 @@ class CryptoManager(private val context: Context) {
         val salt = ByteArray(16)
         random.nextBytes(salt)
         val hash = pbkdf2("PBKDF2WithHmacSHA512", pin, salt, 60_000, 64)
-        prefs.edit()
-            .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
-            .remove(KEY_PIN_FAILED_COUNT)
-            .remove(KEY_PIN_LOCKOUT_UNTIL)
-            .apply()
+        prefs.edit {
+            putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
+            putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+            remove(KEY_PIN_FAILED_COUNT)
+            remove(KEY_PIN_LOCKOUT_UNTIL)
+        }
     }
 
     @Synchronized
     fun clearPinHash() {
-        prefs.edit()
-            .remove(KEY_PIN_SALT)
-            .remove(KEY_PIN_HASH)
-            .remove(KEY_PIN_FAILED_COUNT)
-            .remove(KEY_PIN_LOCKOUT_UNTIL)
-            .apply()
+        prefs.edit {
+            remove(KEY_PIN_SALT)
+            remove(KEY_PIN_HASH)
+            remove(KEY_PIN_FAILED_COUNT)
+            remove(KEY_PIN_LOCKOUT_UNTIL)
+        }
     }
 
     @Synchronized
     fun clearAllCryptoData(preservePendingUnpairPartnerKey: String? = null) {
-        val editor = prefs.edit().clear()
-        if (!preservePendingUnpairPartnerKey.isNullOrBlank()) {
-            editor.putString(KEY_PENDING_UNPAIR_PARTNER_PUBLIC, preservePendingUnpairPartnerKey)
+        prefs.edit {
+            clear()
+            if (!preservePendingUnpairPartnerKey.isNullOrBlank()) {
+                putString(KEY_PENDING_UNPAIR_PARTNER_PUBLIC, preservePendingUnpairPartnerKey)
+            }
         }
-        editor.commit()
     }
 
     @Synchronized
@@ -242,10 +244,10 @@ class CryptoManager(private val context: Context) {
 
     @Synchronized
     fun resetPinLockout() {
-        prefs.edit()
-            .remove(KEY_PIN_FAILED_COUNT)
-            .remove(KEY_PIN_LOCKOUT_UNTIL)
-            .apply()
+        prefs.edit {
+            remove(KEY_PIN_FAILED_COUNT)
+            remove(KEY_PIN_LOCKOUT_UNTIL)
+        }
     }
 
     fun hasPinSet(): Boolean = prefs.getString(KEY_PIN_HASH, null) != null
@@ -266,13 +268,14 @@ class CryptoManager(private val context: Context) {
             return true
         }
         val fails = prefs.getInt(KEY_PIN_FAILED_COUNT, 0) + 1
-        val editor = prefs.edit().putInt(KEY_PIN_FAILED_COUNT, fails)
-        if (fails >= 5) {
-            val batches = ((fails - 5) / 5).coerceAtMost(4)
-            val lockMs = (30_000L shl batches).coerceAtMost(300_000L)
-            editor.putLong(KEY_PIN_LOCKOUT_UNTIL, System.currentTimeMillis() + lockMs)
+        prefs.edit {
+            putInt(KEY_PIN_FAILED_COUNT, fails)
+            if (fails >= 5) {
+                val batches = ((fails - 5) / 5).coerceAtMost(4)
+                val lockMs = (30_000L shl batches).coerceAtMost(300_000L)
+                putLong(KEY_PIN_LOCKOUT_UNTIL, System.currentTimeMillis() + lockMs)
+            }
         }
-        editor.apply()
         return false
     }
 
@@ -319,7 +322,7 @@ class CryptoManager(private val context: Context) {
         } else null
         val keyBytes = raw ?: ByteArray(32).also {
             random.nextBytes(it)
-            prefs.edit().putString(KEY_FALLBACK_WRAP, Base64.encodeToString(it, Base64.NO_WRAP)).commit()
+            prefs.edit { putString(KEY_FALLBACK_WRAP, Base64.encodeToString(it, Base64.NO_WRAP)) }
         }
         return SecretKeySpec(keyBytes, "AES")
     }

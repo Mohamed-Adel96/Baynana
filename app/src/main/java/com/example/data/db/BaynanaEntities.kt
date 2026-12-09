@@ -16,6 +16,8 @@ data class ChatMessageEntity(
     val status: String = "PENDING",
     val recalled: Boolean = false,
     val isFavorite: Boolean = false,
+    val isEdited: Boolean = false,
+    val editedAt: Long = 0L,
     val epochDay: Long,
     val createdAt: Long
 )
@@ -81,6 +83,7 @@ data class CalendarItemEntity(
     val showOnHome: Boolean = false,
     val colorTag: String = "rose",
     val alertMinutes: Int = -1,
+    val createdAt: Long = 0L,
     val updatedAt: Long
 )
 

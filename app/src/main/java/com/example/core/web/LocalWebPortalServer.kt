@@ -156,7 +156,9 @@ class LocalWebPortalServer(
         loginAlertEnabled: Boolean,
         previewDayCountInNotif: Boolean,
         tempUnit: String
-    ) -> Unit = { _, _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    private val onEditChatMessage: (id: String, newText: String) -> Unit = { _, _ -> },
+    private val onDeleteCallLogs: (List<String>) -> Unit = {}
 ) {
     private val random = SecureRandom()
     private val pendingQueue = ConcurrentHashMap<String, WebApprovalRequest>()
@@ -516,6 +518,8 @@ class LocalWebPortalServer(
                 }
                 when {
                     req.method == "GET" && req.path == "/api/state" -> handleGetState(out)
+                    req.method == "GET" && req.path == "/api/call-logs" -> handleGetCallLogs(out)
+                    req.method == "POST" && req.path == "/api/call-logs/delete" -> handlePostCallLogsDelete(req, out)
                     req.method == "GET" && req.path == "/api/media" -> handleGetMedia(req, out)
                     req.method == "POST" && req.path == "/api/chat/send" -> handlePostChat(req, out)
                     req.method == "POST" && req.path == "/api/chat/upload" -> handlePostChatUpload(req, out)
@@ -766,22 +770,50 @@ class LocalWebPortalServer(
 
     private fun formatDayOrNightTempLabel(
         tempC: Double?,
-        maxC: Double?,
-        minC: Double?,
-        unit: String,
-        isDaytime: Boolean
+        unit: String
     ): String {
         val conv: (Double) -> Int = { c ->
             if (unit.equals("F", ignoreCase = true)) ((c * 9.0 / 5.0) + 32.0).roundToInt()
             else c.roundToInt()
         }
         val u = if (unit.equals("F", ignoreCase = true)) "°F" else "°C"
-        val cur = tempC?.let { "${conv(it)}$u" }
-        val ext = if (isDaytime) maxC else minC
-        val extLabel = ext?.let {
-            if (isDaytime) "↑${conv(it)}$u" else "↓${conv(it)}$u"
+        return tempC?.let { "${conv(it)}$u" }.orEmpty()
+    }
+
+    private fun buildZodiacJson(birthdayEpochDay: Long?): Any {
+        val z = EpochDayUtils.getZodiacSign(birthdayEpochDay) ?: return JSONObject.NULL
+        return JSONObject()
+            .put("id", z.id)
+            .put("symbol", z.symbol)
+            .put("nameAr", z.nameAr)
+            .put("nameEn", z.nameEn)
+    }
+
+    private fun buildCallLogsJson(
+        callRows: List<com.example.data.db.ChatMessageEntity>,
+        isAr: Boolean
+    ): JSONArray {
+        val arr = JSONArray()
+        for (m in callRows) {
+            val parts = m.text.split("|")
+            val outcome = parts.getOrNull(0)?.ifBlank { "ANSWERED" } ?: "ANSWERED"
+            val durationText = parts.getOrNull(1)?.ifBlank { "00:00" } ?: "00:00"
+            val callKind = parts.getOrNull(2)?.ifBlank { "VOICE" } ?: "VOICE"
+            arr.put(
+                JSONObject()
+                    .put("id", m.id)
+                    .put("senderId", m.senderId)
+                    .put("msgType", m.msgType)
+                    .put("text", m.text)
+                    .put("outcome", outcome)
+                    .put("durationText", durationText)
+                    .put("callKind", callKind)
+                    .put("createdAt", m.createdAt)
+                    .put("timeText", EpochDayUtils.formatTime12h(m.createdAt, isAr))
+                    .put("dateGroupText", EpochDayUtils.formatDateTime12h(m.createdAt, isAr))
+            )
         }
-        return listOfNotNull(cur, extLabel).joinToString(" • ")
+        return arr
     }
 
     private fun handleGetState(out: OutputStream) {
@@ -821,22 +853,31 @@ class LocalWebPortalServer(
                     .put("lessThanDay", !state.isCountdown && state.days == 0L)
             }
 
+            val partnerBaseName = s.partnerCustomNickname.trim().ifBlank { s.partnerName }
+            val partnerNicknameArg = if (s.partnerCustomNickname.isNotBlank()) "" else s.partnerNickname
+            val meDisplay = formatNameWithNickname(s.myDisplayName, s.myNickname, if (isAr) "أنا" else "Me")
+            val partnerDisplay = formatNameWithNickname(partnerBaseName, partnerNicknameArg, if (isAr) "شريكي" else "Partner")
+
             val coversJson = JSONArray()
             for (cov in s.homeCoverGallery) {
                 if (File(cov.path).exists()) {
                     coversJson.put(
                         JSONObject()
                             .put("id", cov.id)
+                            .put("addedBy", cov.addedBy)
+                            .put("ownerLabel", if (cov.addedBy == "ME") meDisplay else partnerDisplay)
                             .put("url", "/api/media?type=cover&id=${cov.id}")
                     )
                 }
             }
 
-            val allMessages = db.chatDao().getAllMessages().takeLast(140)
+            val allRows = db.chatDao().getAllMessages()
+            val chatRows = allRows.filter { !it.msgType.equals("CALL", ignoreCase = true) }.takeLast(140)
+            val callRows = allRows.filter { it.msgType.equals("CALL", ignoreCase = true) }
+                .sortedByDescending { it.createdAt }
+                .take(120)
             val msgsJson = JSONArray()
-            val sdfTime = SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault())
-            val sdfShortTime = SimpleDateFormat("HH:mm", Locale.getDefault())
-            for (m in allMessages) {
+            for (m in chatRows) {
                 val hasMedia = !m.localFilePath.isNullOrBlank() && File(m.localFilePath).exists()
                 val obj = JSONObject()
                     .put("id", m.id)
@@ -848,13 +889,15 @@ class LocalWebPortalServer(
                     .put("mediaName", m.mediaName ?: "")
                     .put("mediaUrl", if (hasMedia && !m.recalled) "/api/media?type=chat&id=${m.id}" else "")
                     .put("isFavorite", m.isFavorite)
+                    .put("isEdited", m.isEdited)
                     .put("status", m.status)
                     .put("recalled", m.recalled)
                     .put("createdAt", m.createdAt)
-                    .put("timeText", sdfShortTime.format(Date(m.createdAt)))
-                    .put("dateGroupText", sdfTime.format(Date(m.createdAt)))
+                    .put("timeText", EpochDayUtils.formatTime12h(m.createdAt, isAr))
+                    .put("dateGroupText", EpochDayUtils.formatDateTime12h(m.createdAt, isAr))
                 msgsJson.put(obj)
             }
+            val callLogsJson = buildCallLogsJson(callRows, isAr)
 
             val memories = db.memoryPhotoDao().getAllMemories().take(120)
             val memsJson = JSONArray()
@@ -913,7 +956,7 @@ class LocalWebPortalServer(
                         .put("countFromDayOne", c.countFromDayOne)
                         .put("repeatAnnually", c.repeatAnnually)
                         .put("dateText", EpochDayUtils.formatEpochDayUtc(c.epochDay))
-                        .put("timeText", EpochDayUtils.formatTimeMinutes(c.timeMinutes))
+                        .put("timeText", EpochDayUtils.formatTimeMinutes(c.timeMinutes, isAr))
                 )
             }
 
@@ -930,7 +973,7 @@ class LocalWebPortalServer(
                         .put("stationeryId", l.stationeryId)
                         .put("isOpened", l.isOpened)
                         .put("locked", isLockedScheduled)
-                        .put("unlockText", sdfTime.format(Date(l.deliverAt)))
+                        .put("unlockText", EpochDayUtils.formatDateTime12h(l.deliverAt, isAr))
                 )
             }
 
@@ -943,7 +986,7 @@ class LocalWebPortalServer(
                         .put("title", if (isAr) nt.titleAr else nt.titleEn)
                         .put("body", if (isAr) nt.bodyAr else nt.bodyEn)
                         .put("isRead", nt.isRead)
-                        .put("timeText", sdfTime.format(Date(nt.createdAt)))
+                        .put("timeText", EpochDayUtils.formatDateTime12h(nt.createdAt, isAr))
                 )
             }
 
@@ -1008,8 +1051,18 @@ class LocalWebPortalServer(
                 )
             }
 
-            val partnerBaseName = s.partnerCustomNickname.trim().ifBlank { s.partnerName }
-            val partnerNicknameArg = if (s.partnerCustomNickname.isNotBlank()) "" else s.partnerNickname
+            val myLocLocalized = EgyptLocationsCatalog.localizeLocationLabel(
+                rawLabel = s.myLocationLabel,
+                governorateName = s.myGovernorate,
+                cityName = s.myCity,
+                isArabic = isAr
+            )
+            val partnerLocLocalized = EgyptLocationsCatalog.localizeLocationLabel(
+                rawLabel = s.partnerLocationLabel,
+                governorateName = "",
+                cityName = "",
+                isArabic = isAr
+            )
 
             JSONObject()
                 .put("isArabic", isAr)
@@ -1028,6 +1081,7 @@ class LocalWebPortalServer(
                         .put("nickname", s.myNickname)
                         .put("name", formatNameWithNickname(s.myDisplayName, s.myNickname, "Me"))
                         .put("gender", s.myGender)
+                        .put("zodiac", buildZodiacJson(s.myBirthdayEpochDay))
                         .put("mood", s.myMood)
                         .put("statusMessage", s.myStatusMessage)
                         .put("statusEmoji", s.myStatusEmoji)
@@ -1037,18 +1091,14 @@ class LocalWebPortalServer(
                         .put("minC", s.myWeatherMinC)
                         .put(
                             "weatherDisplay",
-                            formatDayOrNightTempLabel(
-                                s.myWeatherTempC,
-                                s.myWeatherMaxC,
-                                s.myWeatherMinC,
-                                s.temperatureUnit,
-                                isDaytime
-                            )
+                            formatDayOrNightTempLabel(s.myWeatherTempC, s.temperatureUnit)
                         )
                         .put("condition", s.myWeatherCondition)
-                        .put("governorate", s.myGovernorate)
-                        .put("city", s.myCity)
-                        .put("location", listOf(s.myCity, s.myGovernorate).filter { it.isNotBlank() }.joinToString("، "))
+                        .put("governorate", EgyptLocationsCatalog.localizeGovernorate(s.myGovernorate, isAr))
+                        .put("governorateRaw", s.myGovernorate)
+                        .put("city", EgyptLocationsCatalog.localizeCity(s.myGovernorate, s.myCity, isAr))
+                        .put("cityRaw", s.myCity)
+                        .put("location", myLocLocalized)
                         .put("avatarUrl", if (!s.myAvatarPath.isNullOrBlank()) "/api/media?type=my_avatar" else "")
                 )
                 .put(
@@ -1057,6 +1107,7 @@ class LocalWebPortalServer(
                         .put("name", formatNameWithNickname(partnerBaseName, partnerNicknameArg, "Partner"))
                         .put("customNickname", s.partnerCustomNickname)
                         .put("gender", s.partnerGender)
+                        .put("zodiac", buildZodiacJson(s.partnerBirthdayEpochDay))
                         .put("mood", s.partnerMood)
                         .put("statusMessage", s.partnerStatusMessage)
                         .put("statusEmoji", s.partnerStatusEmoji)
@@ -1066,20 +1117,15 @@ class LocalWebPortalServer(
                         .put("minC", s.partnerWeatherMinC)
                         .put(
                             "weatherDisplay",
-                            formatDayOrNightTempLabel(
-                                s.partnerWeatherTempC,
-                                s.partnerWeatherMaxC,
-                                s.partnerWeatherMinC,
-                                s.temperatureUnit,
-                                isDaytime
-                            )
+                            formatDayOrNightTempLabel(s.partnerWeatherTempC, s.temperatureUnit)
                         )
                         .put("condition", s.partnerWeatherCondition)
-                        .put("location", s.partnerLocationLabel)
+                        .put("location", partnerLocLocalized)
                         .put("avatarUrl", if (!s.partnerAvatarPath.isNullOrBlank()) "/api/media?type=partner_avatar" else "")
                 )
                 .put("specialDay", pinnedText ?: JSONObject.NULL)
                 .put("messages", msgsJson)
+                .put("callLogs", callLogsJson)
                 .put("memories", memsJson)
                 .put("albums", albumsJson)
                 .put("notes", notesJson)
@@ -1103,8 +1149,8 @@ class LocalWebPortalServer(
                 .put(
                     "deviceInfo",
                     JSONObject()
-                        .put("registeredText", if (s.firstRegisteredAt > 0L) sdfTime.format(Date(s.firstRegisteredAt)) else "—")
-                        .put("lastAccessText", if (s.lastAccessAt > 0L) sdfTime.format(Date(s.lastAccessAt)) else "—")
+                        .put("registeredText", if (s.firstRegisteredAt > 0L) EpochDayUtils.formatDateTime12h(s.firstRegisteredAt, isAr) else "—")
+                        .put("lastAccessText", if (s.lastAccessAt > 0L) EpochDayUtils.formatDateTime12h(s.lastAccessAt, isAr) else "—")
                 )
                 .put("governorates", govJson)
                 .put("emojiCategories", emojiCatsJson)
@@ -1218,11 +1264,50 @@ class LocalWebPortalServer(
             "recall" -> ids.forEach { onRecallChatMessage(it) }
             "favorite" -> ids.forEach { onToggleChatFavorite(it) }
             "delete" -> ids.forEach { onDeleteChatLocal(it) }
+            "edit" -> {
+                val newText = json?.optString("text", "")?.trim().orEmpty()
+                if (newText.isBlank() || newText.length > 4000) {
+                    writeJsonResponse(out, 400, JSONObject().put("error", "Invalid edited text"))
+                    return
+                }
+                onEditChatMessage(ids.first(), newText)
+            }
             else -> {
                 writeJsonResponse(out, 400, JSONObject().put("error", "Unknown action"))
                 return
             }
         }
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handleGetCallLogs(out: OutputStream) {
+        val isAr = isArabicProvider()
+        val callRows = runBlocking(Dispatchers.IO) {
+            db.chatDao().getAllMessages()
+                .filter { it.msgType.equals("CALL", ignoreCase = true) }
+                .sortedByDescending { it.createdAt }
+                .take(120)
+        }
+        writeJsonResponse(out, 200, JSONObject().put("callLogs", buildCallLogsJson(callRows, isAr)))
+    }
+
+    private fun handlePostCallLogsDelete(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val ids = ArrayList<String>()
+        val singleId = json?.optString("id", "")?.trim().orEmpty()
+        if (singleId.isNotBlank()) ids.add(singleId)
+        val arr = json?.optJSONArray("ids")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotBlank() && !ids.contains(item)) ids.add(item)
+            }
+        }
+        if (ids.isEmpty()) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
+            return
+        }
+        onDeleteCallLogs(ids)
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
@@ -1722,6 +1807,9 @@ class LocalWebPortalServer(
   .hero-nav-prev { left: 12px; }
   .hero-nav-next { right: 12px; }
   .hero-counter { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,11,14,0.75); color: #fff; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .hero-owner-bar { position: absolute; bottom: 10px; inset-inline-end: 12px; display: flex; align-items: center; gap: 10px; z-index: 3; }
+  .hero-owner-pill { background: rgba(20,11,14,0.78); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .hero-dl-btn { background: rgba(200,75,110,0.92); color: #fff; border: 1.5px solid rgba(255,255,255,0.65); border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
   .hero-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
   .hero-thumb { height: 74px; min-width: 96px; border-radius: 12px; object-fit: cover; cursor: pointer; border: 2px solid transparent; opacity: 0.72; }
   .hero-thumb.active { border-color: var(--primary); opacity: 1; }
@@ -1748,15 +1836,22 @@ class LocalWebPortalServer(
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
   .home-desktop-dock { display: none; margin-top: 16px; }
-  .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 999; }
+  .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 999; overflow: hidden; }
   .lightbox-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-  .lightbox img { max-width: 96vw; max-height: 88vh; width: auto; height: auto; border-radius: 14px; object-fit: contain; }
-  .lightbox-close { position: fixed; top: 18px; inset-inline-end: 22px; background: var(--primary); color: #fff; border: none; border-radius: 999px; width: 44px; height: 44px; font-size: 20px; font-weight: 700; cursor: pointer; z-index: 1001; }
+  .lightbox img { max-width: 96vw; max-height: 86vh; width: auto; height: auto; border-radius: 14px; object-fit: contain; transition: transform .18s ease; cursor: zoom-in; }
+  .lightbox-close { position: fixed; top: 18px; inset-inline-end: 22px; background: var(--primary); color: #fff; border: 1.5px solid rgba(255,255,255,0.6); border-radius: 999px; width: 44px; height: 44px; font-size: 20px; font-weight: 700; cursor: pointer; z-index: 1001; }
+  .lightbox-zoom-bar { position: fixed; top: 18px; inset-inline-start: 22px; display: flex; gap: 8px; z-index: 1001; }
+  .lightbox-zoom-btn { background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 999px; width: 40px; height: 40px; font-size: 18px; font-weight: 700; cursor: pointer; }
   .lightbox-nav { position: fixed; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 999px; width: 52px; height: 52px; font-size: 28px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1001; }
   .lightbox-nav:hover { background: var(--primary); }
   .lightbox-prev { left: 18px; }
   .lightbox-next { right: 18px; }
-  .lightbox-counter { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(255,255,255,0.16); color: #fff; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; z-index: 1001; }
+  .lightbox-bottom-bar { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; z-index: 1001; flex-wrap: wrap; justify-content: center; }
+  .lightbox-owner-pill { background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 40px; display: inline-flex; align-items: center; }
+  .lightbox-dl-btn { background: rgba(200,75,110,0.9); color: #fff; border: 1.5px solid rgba(255,255,255,0.55); padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 40px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .lightbox-counter { background: rgba(255,255,255,0.16); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 40px; display: inline-flex; align-items: center; }
+  .lightbox.hud-hidden .lightbox-hud { opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+  .lightbox .lightbox-hud { transition: opacity .18s ease; }
   .heart-toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; padding: 12px 22px; border-radius: 999px; font-weight: 700; z-index: 998; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
   .emoji-drawer { margin-top: 10px; padding: 12px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 18px; }
   .emoji-cats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -1833,6 +1928,7 @@ class LocalWebPortalServer(
   <div class="tabs">
     <button class="tab-btn active" data-tab="home" id="tabBtnHome" type="button">الرئيسية</button>
     <button class="tab-btn" data-tab="chat" id="tabBtnChat" type="button">الشات</button>
+    <button class="tab-btn" data-tab="calls" id="tabBtnCalls" type="button">سجل المكالمات</button>
     <button class="tab-btn" data-tab="memories" id="tabBtnMemories" type="button">الذكريات والألبومات</button>
     <button class="tab-btn" data-tab="notes" id="tabBtnNotes" type="button">الملاحظات</button>
     <button class="tab-btn" data-tab="calendar" id="tabBtnCalendar" type="button">التقويم</button>
@@ -1845,6 +1941,7 @@ class LocalWebPortalServer(
       <div style="font-weight:700;font-size:14px;color:var(--primary-dark);padding:4px 6px;" id="sideHeading">القائمة</div>
       <button class="side-btn active" data-tab="home" id="sideBtnHome" type="button"><span>🏠 الرئيسية</span></button>
       <button class="side-btn" data-tab="chat" id="sideBtnChat" type="button"><span>💬 الشات</span></button>
+      <button class="side-btn" data-tab="calls" id="sideBtnCalls" type="button"><span>📞 سجل المكالمات</span></button>
       <button class="side-btn" data-tab="memories" id="sideBtnMemories" type="button"><span>📸 الذكريات والألبومات</span></button>
       <button class="side-btn" data-tab="notes" id="sideBtnNotes" type="button"><span>📝 الملاحظات</span></button>
       <button class="side-btn" data-tab="calendar" id="sideBtnCalendar" type="button"><span>📅 التقويم</span></button>
@@ -1864,6 +1961,10 @@ class LocalWebPortalServer(
             <img id="homeCoverMainImg" class="hero-main-img" alt="">
             <button id="homeCoverNextBtn" class="hero-nav-btn hero-nav-next" type="button" aria-label="Next">›</button>
             <div id="homeCoverCounter" class="hero-counter">1 / 1</div>
+            <div class="hero-owner-bar">
+              <span id="homeCoverOwnerBadge" class="hero-owner-pill hidden"></span>
+              <button id="homeCoverDownloadBtn" class="hero-dl-btn hidden" type="button">⬇️ تحميل</button>
+            </div>
           </div>
           <div id="homeCoversStrip" class="hero-strip"></div>
           <p id="homeCoversEmptyNote" class="hidden" style="margin:6px 0 0;">الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.</p>
@@ -1926,6 +2027,11 @@ class LocalWebPortalServer(
           <button id="chatCancelSelectBtn" class="btn-outline btn-sm" type="button">إلغاء</button>
         </div>
         <div id="chatMessages" class="chat-box"></div>
+        <div id="chatEditBar" class="row-wrap card hidden" style="padding:10px 12px;margin-top:8px;background:var(--surface-var);">
+          <input id="chatEditInput" class="input-field" placeholder="تعديل الرسالة...">
+          <button id="chatEditSaveBtn" class="btn btn-sm" type="button">حفظ</button>
+          <button id="chatEditCancelBtn" class="btn-outline btn-sm" type="button">إلغاء</button>
+        </div>
         <div id="chatReplyBanner" class="pill hidden" style="margin-top:8px;">
           <span id="chatReplyText"></span>
           <button id="chatCancelReplyBtn" class="btn-outline btn-sm" type="button">✕</button>
@@ -1943,6 +2049,18 @@ class LocalWebPortalServer(
           <input id="chatInput" class="input-field" placeholder="اكتب رسالة للشريك...">
           <button type="submit" class="btn" id="sendChatBtn">إرسال</button>
         </form>
+      </div>
+
+      <div id="tabCalls" class="card hidden">
+        <div class="row-wrap" style="justify-content:space-between;margin-bottom:10px;">
+          <h3 id="callsHeading" style="margin:0;">📞 سجل المكالمات</h3>
+          <div class="row-wrap">
+            <button id="callsSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+            <button id="callsDeleteSelectedBtn" class="btn-outline btn-sm" type="button">🗑️ حذف المحدد</button>
+          </div>
+        </div>
+        <div id="callLogsList" class="stack"></div>
+        <p id="callsEmptyNote" class="hidden">مفيش مكالمات مسجلة لسه</p>
       </div>
 
       <div id="tabMemories" class="stack hidden">
@@ -2110,13 +2228,21 @@ class LocalWebPortalServer(
 </div>
 
 <div id="lightbox" class="lightbox hidden" dir="ltr">
-  <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Close">✕</button>
-  <button id="lightboxPrevBtn" class="lightbox-nav lightbox-prev hidden" type="button" aria-label="Previous">‹</button>
+  <div class="lightbox-zoom-bar lightbox-hud">
+    <button id="lightboxZoomOutBtn" class="lightbox-zoom-btn" type="button" aria-label="Zoom out">−</button>
+    <button id="lightboxZoomInBtn" class="lightbox-zoom-btn" type="button" aria-label="Zoom in">+</button>
+  </div>
+  <button id="lightboxClose" class="lightbox-close lightbox-hud" type="button" aria-label="Close">✕</button>
+  <button id="lightboxPrevBtn" class="lightbox-nav lightbox-prev lightbox-hud hidden" type="button" aria-label="Previous">‹</button>
   <div class="lightbox-stage">
     <img id="lightboxImg" alt="">
   </div>
-  <button id="lightboxNextBtn" class="lightbox-nav lightbox-next hidden" type="button" aria-label="Next">›</button>
-  <div id="lightboxCounter" class="lightbox-counter hidden">1 / 1</div>
+  <button id="lightboxNextBtn" class="lightbox-nav lightbox-next lightbox-hud hidden" type="button" aria-label="Next">›</button>
+  <div class="lightbox-bottom-bar lightbox-hud">
+    <span id="lightboxOwnerBadge" class="lightbox-owner-pill hidden"></span>
+    <button id="lightboxDownloadBtn" class="lightbox-dl-btn hidden" type="button">⬇️ تحميل</button>
+    <div id="lightboxCounter" class="lightbox-counter hidden">1 / 1</div>
+  </div>
 </div>
 
 <div id="heartToast" class="heart-toast hidden"></div>
@@ -2134,12 +2260,16 @@ class LocalWebPortalServer(
   let chatFavOnly = false;
   let selectMode = false;
   const selectedMsgIds = new Set();
+  const selectedCallIds = new Set();
   let replyToMsg = null;
+  let editingChatMsgId = null;
   let lastSnapshot = null;
   let editingNoteId = null;
   let homeCoverIdx = 0;
   let lightboxGallery = [];
   let lightboxIndex = 0;
+  let lightboxZoom = 1;
+  let lightboxHudHidden = false;
   let selectedStatusEmoji = '';
   let activeEmojiCategoryId = '';
   let requireAppPin = false;
@@ -2165,6 +2295,8 @@ class LocalWebPortalServer(
   const lightboxPrevBtn = document.getElementById('lightboxPrevBtn');
   const lightboxNextBtn = document.getElementById('lightboxNextBtn');
   const lightboxCounter = document.getElementById('lightboxCounter');
+  const lightboxOwnerBadge = document.getElementById('lightboxOwnerBadge');
+  const lightboxDownloadBtn = document.getElementById('lightboxDownloadBtn');
   const heartToast = document.getElementById('heartToast');
   const webEmojiDrawer = document.getElementById('webEmojiDrawer');
   const quickStatusEmojiBtn = document.getElementById('quickStatusEmojiBtn');
@@ -2212,6 +2344,7 @@ class LocalWebPortalServer(
     document.getElementById('calHolidayHeading').textContent = ar ? '🎉 الأعياد الرسمية (حتى دولتين)' : '🎉 Official Holidays (up to 2)';
     document.getElementById('tabBtnHome').textContent = ar ? 'الرئيسية' : 'Home';
     document.getElementById('tabBtnChat').textContent = ar ? 'الشات' : 'Chat';
+    document.getElementById('tabBtnCalls').textContent = ar ? 'سجل المكالمات' : 'Call Logs';
     document.getElementById('tabBtnMemories').textContent = ar ? 'الذكريات والألبومات' : 'Memories';
     document.getElementById('tabBtnNotes').textContent = ar ? 'الملاحظات' : 'Notes';
     document.getElementById('tabBtnCalendar').textContent = ar ? 'التقويم' : 'Calendar';
@@ -2219,11 +2352,20 @@ class LocalWebPortalServer(
     document.getElementById('tabBtnProfile').textContent = ar ? 'حسابي' : 'My Account';
     document.getElementById('sideBtnHome').firstElementChild.textContent = ar ? '🏠 الرئيسية' : '🏠 Home';
     document.getElementById('sideBtnChat').firstElementChild.textContent = ar ? '💬 الشات' : '💬 Chat';
+    document.getElementById('sideBtnCalls').firstElementChild.textContent = ar ? '📞 سجل المكالمات' : '📞 Call Logs';
     document.getElementById('sideBtnMemories').firstElementChild.textContent = ar ? '📸 الذكريات والألبومات' : '📸 Memories';
     document.getElementById('sideBtnNotes').firstElementChild.textContent = ar ? '📝 الملاحظات' : '📝 Notes';
     document.getElementById('sideBtnCalendar').firstElementChild.textContent = ar ? '📅 التقويم' : '📅 Calendar';
     document.getElementById('sideBtnLetters').firstElementChild.textContent = ar ? '💌 جوابات الحب' : '💌 Love Letters';
     document.getElementById('sideBtnProfile').firstElementChild.textContent = ar ? '👤 حسابي والإعدادات' : '👤 My Account';
+    document.getElementById('callsHeading').textContent = ar ? '📞 سجل المكالمات' : '📞 Call Logs';
+    document.getElementById('callsSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('callsDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
+    document.getElementById('callsEmptyNote').textContent = ar ? 'مفيش مكالمات مسجلة لسه' : 'No call history yet';
+    document.getElementById('homeCoverDownloadBtn').textContent = ar ? '⬇️ تحميل' : '⬇️ Save';
+    document.getElementById('lightboxDownloadBtn').textContent = ar ? '⬇️ تحميل' : '⬇️ Save';
+    document.getElementById('chatEditSaveBtn').textContent = ar ? 'حفظ' : 'Save';
+    document.getElementById('chatEditCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('sideHeading').textContent = ar ? 'وضع الكمبيوتر' : 'Desktop Workspace';
     document.getElementById('dockChatTitle').textContent = ar ? 'الشات السريع' : 'Quick Chat';
     document.getElementById('dockEventsTitle').textContent = ar ? 'آخر المواعيد والملاحظات' : 'Upcoming & Notes';
@@ -2275,10 +2417,40 @@ class LocalWebPortalServer(
     applyLayoutMode();
   });
 
+  async function downloadAuthMedia(mediaUrl, fileName) {
+    if (!mediaUrl || !sessionToken) return;
+    try {
+      let objUrl = blobCache.get(mediaUrl);
+      if (!objUrl) {
+        const res = await apiFetch(mediaUrl);
+        const blob = await res.blob();
+        objUrl = URL.createObjectURL(blob);
+        blobCache.set(mediaUrl, objUrl);
+      }
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fileName || ('baynana_photo_' + Date.now() + '.jpg');
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast(isArabic ? '✓ جاري حفظ الصورة' : '✓ Saving photo');
+    } catch (_) {
+      showToast(isArabic ? 'فشل تحميل الصورة' : 'Failed to save photo');
+    }
+  }
+
+  function applyLightboxZoomAndHud() {
+    lightboxImg.style.transform = 'scale(' + lightboxZoom + ')';
+    lightboxImg.style.cursor = lightboxZoom > 1.05 ? 'zoom-out' : 'zoom-in';
+    const hideAll = lightboxHudHidden || lightboxZoom > 1.05;
+    lightbox.classList.toggle('hud-hidden', hideAll);
+  }
+
   function renderLightboxSlide() {
     if (!lightboxGallery.length) return;
     const total = lightboxGallery.length;
     lightboxIndex = ((lightboxIndex % total) + total) % total;
+    lightboxZoom = 1;
     const item = lightboxGallery[lightboxIndex];
     if (item.url) {
       loadAuthMedia(lightboxImg, item.url, false);
@@ -2292,12 +2464,31 @@ class LocalWebPortalServer(
     if (multi) {
       lightboxCounter.textContent = (lightboxIndex + 1) + ' / ' + total;
     }
+    if (item.ownerLabel) {
+      lightboxOwnerBadge.textContent = item.ownerLabel;
+      lightboxOwnerBadge.classList.remove('hidden');
+    } else {
+      lightboxOwnerBadge.classList.add('hidden');
+    }
+    const dlUrl = item.url || '';
+    if (dlUrl) {
+      lightboxDownloadBtn.classList.remove('hidden');
+      lightboxDownloadBtn.onclick = (e) => {
+        e.stopPropagation();
+        downloadAuthMedia(dlUrl, 'baynana_home_' + (item.id || lightboxIndex) + '.jpg');
+      };
+    } else {
+      lightboxDownloadBtn.classList.add('hidden');
+    }
+    applyLightboxZoomAndHud();
   }
 
   function openGalleryLightbox(items, startIndex = 0) {
     if (!items || !items.length) return;
     lightboxGallery = items;
     lightboxIndex = startIndex;
+    lightboxHudHidden = false;
+    lightboxZoom = 1;
     renderLightboxSlide();
     lightbox.classList.remove('hidden');
   }
@@ -2313,7 +2504,38 @@ class LocalWebPortalServer(
     renderLightboxSlide();
   }
 
-  document.getElementById('lightboxClose').addEventListener('click', () => lightbox.classList.add('hidden'));
+  document.getElementById('lightboxClose').addEventListener('click', (e) => { e.stopPropagation(); lightbox.classList.add('hidden'); });
+  document.getElementById('lightboxZoomInBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    lightboxZoom = Math.min(5, +(lightboxZoom + 0.65).toFixed(2));
+    applyLightboxZoomAndHud();
+  });
+  document.getElementById('lightboxZoomOutBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    lightboxZoom = Math.max(1, +(lightboxZoom - 0.65).toFixed(2));
+    applyLightboxZoomAndHud();
+  });
+  lightboxImg.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (lightboxZoom > 1.05) {
+      lightboxZoom = 1;
+    } else {
+      lightboxHudHidden = !lightboxHudHidden;
+    }
+    applyLightboxZoomAndHud();
+  });
+  lightboxImg.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    lightboxZoom = lightboxZoom > 1.05 ? 1 : 2.5;
+    applyLightboxZoomAndHud();
+  });
+  lightbox.addEventListener('wheel', (e) => {
+    if (lightbox.classList.contains('hidden')) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.35 : -0.35;
+    lightboxZoom = Math.max(1, Math.min(5, +(lightboxZoom + delta).toFixed(2)));
+    applyLightboxZoomAndHud();
+  }, { passive: false });
   lightboxPrevBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(-1); });
   lightboxNextBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(1); });
   lightbox.addEventListener('click', (e) => { if (e.target === lightbox || e.target.classList.contains('lightbox-stage')) lightbox.classList.add('hidden'); });
@@ -2536,6 +2758,7 @@ class LocalWebPortalServer(
       renderHeader(d);
       renderHome(d);
       renderChat(d);
+      renderCalls(d);
       renderMemories(d);
       renderNotes(d);
       renderCalendar(d);
@@ -2682,7 +2905,7 @@ class LocalWebPortalServer(
       return;
     }
     const idx = startIdx === null ? homeCoverIdx : startIdx;
-    openGalleryLightbox(covers.map(c => ({ url: c.url })), idx);
+    openGalleryLightbox(covers.map(c => ({ id: c.id, url: c.url, ownerLabel: c.ownerLabel || '' })), idx);
   }
 
   function renderHomeCoverCarousel(covers) {
@@ -2691,6 +2914,8 @@ class LocalWebPortalServer(
     const prevBtn = document.getElementById('homeCoverPrevBtn');
     const nextBtn = document.getElementById('homeCoverNextBtn');
     const counterEl = document.getElementById('homeCoverCounter');
+    const ownerBadge = document.getElementById('homeCoverOwnerBadge');
+    const dlBtn = document.getElementById('homeCoverDownloadBtn');
     const coversStrip = document.getElementById('homeCoversStrip');
     const emptyNote = document.getElementById('homeCoversEmptyNote');
     const fullBtn = document.getElementById('homePhotosFullBtn');
@@ -2699,6 +2924,8 @@ class LocalWebPortalServer(
     if (!covers || !covers.length) {
       stage.classList.add('hidden');
       fullBtn.classList.add('hidden');
+      ownerBadge.classList.add('hidden');
+      dlBtn.classList.add('hidden');
       emptyNote.classList.remove('hidden');
       return;
     }
@@ -2715,6 +2942,17 @@ class LocalWebPortalServer(
     prevBtn.classList.toggle('hidden', !hasMulti);
     nextBtn.classList.toggle('hidden', !hasMulti);
     counterEl.textContent = (homeCoverIdx + 1) + ' / ' + covers.length;
+    if (active.ownerLabel) {
+      ownerBadge.textContent = active.ownerLabel;
+      ownerBadge.classList.remove('hidden');
+    } else {
+      ownerBadge.classList.add('hidden');
+    }
+    dlBtn.classList.remove('hidden');
+    dlBtn.onclick = (e) => {
+      e.stopPropagation();
+      downloadAuthMedia(active.url, 'baynana_cover_' + active.id + '.jpg');
+    };
 
     covers.forEach((cov, idx) => {
       const thumb = document.createElement('img');
@@ -2750,16 +2988,17 @@ class LocalWebPortalServer(
       box.appendChild(makeInfoCard('💞 ' + s.title, [label], [changeDayBtn]));
     }
     const genderTxt = (g) => g === 'MALE' ? (isArabic ? '👨 ذكر' : '👨 Male') : (g === 'FEMALE' ? (isArabic ? '👩 أنثى' : '👩 Female') : '');
+    const zodiacTxt = (z) => z ? (z.symbol + ' ' + (isArabic ? z.nameAr : z.nameEn)) : '';
     const myStatusLine = [d.me.statusEmoji || d.me.mood, d.me.statusMessage].filter(Boolean).join(' ');
     const partnerStatusLine = [d.partner.statusEmoji || d.partner.mood, d.partner.statusMessage].filter(Boolean).join(' ');
     box.appendChild(makeInfoCard(d.me.name, [
-      genderTxt(d.me.gender),
+      [genderTxt(d.me.gender), zodiacTxt(d.me.zodiac)].filter(Boolean).join(' • '),
       myStatusLine,
       [d.me.weather, d.me.weatherDisplay, d.me.condition].filter(Boolean).join(' '),
       d.me.location
     ]));
     box.appendChild(makeInfoCard(d.partner.name, [
-      genderTxt(d.partner.gender),
+      [genderTxt(d.partner.gender), zodiacTxt(d.partner.zodiac)].filter(Boolean).join(' • '),
       partnerStatusLine,
       [d.partner.weather, d.partner.weatherDisplay, d.partner.condition].filter(Boolean).join(' '),
       d.partner.location
@@ -2904,7 +3143,7 @@ class LocalWebPortalServer(
       const meta = document.createElement('div');
       meta.className = 'bubble-meta';
       const tm = document.createElement('span');
-      tm.textContent = m.timeText;
+      tm.textContent = m.timeText + (m.isEdited ? (isArabic ? ' • معدلة' : ' • edited') : '');
       meta.appendChild(tm);
       if (m.isFavorite) {
         const star = document.createElement('span');
@@ -2927,6 +3166,21 @@ class LocalWebPortalServer(
           document.getElementById('chatReplyBanner').classList.remove('hidden');
         };
         acts.appendChild(rBtn);
+
+        if (m.senderId === 'ME' && m.msgType === 'TEXT') {
+          const eBtn = document.createElement('button');
+          eBtn.type = 'button';
+          eBtn.className = 'btn-outline btn-sm';
+          eBtn.textContent = isArabic ? '✏️ تعديل' : '✏️ Edit';
+          eBtn.onclick = () => {
+            editingChatMsgId = m.id;
+            const inp = document.getElementById('chatEditInput');
+            inp.value = m.text || '';
+            document.getElementById('chatEditBar').classList.remove('hidden');
+            inp.focus();
+          };
+          acts.appendChild(eBtn);
+        }
 
         if (m.text) {
           const cBtn = document.createElement('button');
@@ -3011,6 +3265,53 @@ class LocalWebPortalServer(
   function renderChat(d) {
     updateSelectionBar();
     renderMessagesInto(document.getElementById('chatMessages'), getFilteredChatMessages(d), true);
+  }
+
+  function renderCalls(d) {
+    const list = document.getElementById('callLogsList');
+    const emptyNote = document.getElementById('callsEmptyNote');
+    list.textContent = '';
+    const logs = d.callLogs || [];
+    emptyNote.classList.toggle('hidden', logs.length > 0);
+    for (const c of logs) {
+      const icon = c.callKind === 'VIDEO' ? '📹' : '📞';
+      const dir = c.senderId === 'ME' ? (isArabic ? 'صادرة' : 'Outgoing') : (isArabic ? 'واردة' : 'Incoming');
+      let outcomeTxt = '';
+      if (c.outcome === 'ANSWERED') {
+        outcomeTxt = (c.callKind === 'VIDEO' ? (isArabic ? 'مكالمة فيديو' : 'Video Call') : (isArabic ? 'مكالمة صوتية' : 'Voice Call')) + ' • ' + (c.durationText || '00:00');
+      } else if (c.outcome === 'CANCELED') {
+        outcomeTxt = isArabic ? 'تم إلغاء المكالمة' : 'Canceled';
+      } else if (c.outcome === 'MISSED') {
+        outcomeTxt = isArabic ? 'مكالمة فائتة' : 'Missed call';
+      } else {
+        outcomeTxt = isArabic ? 'مفيش رد' : 'No answer';
+      }
+      const acts = document.createElement('div');
+      acts.className = 'row-wrap';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = selectedCallIds.has(c.id);
+      chk.onchange = () => {
+        if (chk.checked) selectedCallIds.add(c.id);
+        else selectedCallIds.delete(c.id);
+      };
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-outline btn-sm';
+      delBtn.textContent = isArabic ? 'حذف' : 'Delete';
+      delBtn.onclick = async () => {
+        selectedCallIds.delete(c.id);
+        await apiFetch('/api/call-logs/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: c.id })
+        });
+        await refreshState();
+      };
+      acts.appendChild(chk);
+      acts.appendChild(delBtn);
+      list.appendChild(makeInfoCard(icon + ' ' + outcomeTxt + ' (' + dir + ')', [c.dateGroupText || c.timeText], [acts]));
+    }
   }
 
   function renderMemories(d) {
@@ -3279,9 +3580,9 @@ class LocalWebPortalServer(
     activeTab = nextTab;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
     document.querySelectorAll('.side-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
-    ['home','chat','memories','notes','calendar','letters','profile'].forEach(t => {
+    ['home','chat','calls','memories','notes','calendar','letters','profile'].forEach(t => {
       const el = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
-      el.classList.toggle('hidden', t !== activeTab);
+      if (el) el.classList.toggle('hidden', t !== activeTab);
     });
   }
 
@@ -3427,6 +3728,38 @@ class LocalWebPortalServer(
   document.getElementById('chatCancelReplyBtn').addEventListener('click', () => {
     replyToMsg = null;
     document.getElementById('chatReplyBanner').classList.add('hidden');
+  });
+  document.getElementById('chatEditCancelBtn').addEventListener('click', () => {
+    editingChatMsgId = null;
+    document.getElementById('chatEditBar').classList.add('hidden');
+  });
+  document.getElementById('chatEditSaveBtn').addEventListener('click', async () => {
+    const newText = document.getElementById('chatEditInput').value.trim();
+    if (!editingChatMsgId || !newText) return;
+    await apiFetch('/api/chat/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'edit', id: editingChatMsgId, text: newText })
+    });
+    editingChatMsgId = null;
+    document.getElementById('chatEditBar').classList.add('hidden');
+    await refreshState();
+  });
+  document.getElementById('callsSelectAllBtn').addEventListener('click', () => {
+    if (!lastSnapshot || !lastSnapshot.callLogs) return;
+    for (const c of lastSnapshot.callLogs) selectedCallIds.add(c.id);
+    renderCalls(lastSnapshot);
+  });
+  document.getElementById('callsDeleteSelectedBtn').addEventListener('click', async () => {
+    const ids = Array.from(selectedCallIds);
+    if (!ids.length) return;
+    await apiFetch('/api/call-logs/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids })
+    });
+    selectedCallIds.clear();
+    await refreshState();
   });
   document.getElementById('chatSearchInput').addEventListener('input', () => {
     if (lastSnapshot) renderChat(lastSnapshot);

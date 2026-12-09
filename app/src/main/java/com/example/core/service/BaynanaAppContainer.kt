@@ -1,11 +1,16 @@
 package com.example.core.service
 
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.PowerManager
 import android.util.Base64
+import androidx.core.graphics.scale
+import com.example.MainActivity
 import com.example.core.audio.AmbientMusicPlayer
 import com.example.core.audio.VoiceNoteRecorder
 import com.example.core.crypto.CryptoManager
@@ -102,7 +107,7 @@ class BaynanaAppContainer(application: Application) {
         db = db,
         prefs = prefsStore,
         isAppLockedProvider = { isLocked.value && !settingsSnapshot.webAccessEnabled },
-        isPartnerOnlineProvider = { p2p.state.value.isConnected },
+        isPartnerOnlineProvider = { p2p.state.value.isPartnerOnline },
         isArabicProvider = { isArabicNow() },
         verifyAppPinProvider = { pin -> crypto.verifyPin(pin) },
         onSendChatText = { text -> sendChatMessage(msgType = "TEXT", text = text) },
@@ -375,12 +380,14 @@ class BaynanaAppContainer(application: Application) {
                     photoQuality = cur.photoUploadQuality,
                     previewDayCount = previewDayCountInNotif
                 )
-                BaynanaBackgroundService.refreshNotification(appContext)
             }
-        }
+        },
+        onEditChatMessage = { id, newText -> editChatMessage(id, newText) },
+        onDeleteCallLogs = { ids -> p2p.deleteCallLogsByIds(ids) }
     )
 
     init {
+        p2p.voiceCallEngine.customRingtonePathProvider = { settingsSnapshot.customRingtonePath }
         appScope.launch {
             runCatching {
                 myPublicKeyBase64.value = crypto.getPublicKeyBase64()
@@ -402,7 +409,6 @@ class BaynanaAppContainer(application: Application) {
                         runCatching {
                             if (shouldRun) {
                                 webPortal.start()
-                                BaynanaBackgroundService.ensureStarted(appContext)
                             } else {
                                 webPortal.stop()
                             }
@@ -413,18 +419,19 @@ class BaynanaAppContainer(application: Application) {
         appScope.launch {
             runCatching {
                 combine(
-                    prefsStore.settingsFlow.map {
-                        Triple(it.onboardingCompleted, it.webAccessEnabled, it.previewDayCountInNotif)
-                    }.distinctUntilChanged(),
-                    p2p.state.map { it.isConnected }.distinctUntilChanged()
-                ) { (onboarded, webOn, previewDay), connected ->
-                    onboarded && (webOn || previewDay || connected || settingsSnapshot.isPaired)
-                }
-                    .collect { active ->
-                        if (active) {
-                            BaynanaBackgroundService.refreshNotification(appContext)
+                    prefsStore.settingsFlow.map { it.webAccessEnabled && it.onboardingCompleted }.distinctUntilChanged(),
+                    p2p.state.map { it.isScreenSharing }.distinctUntilChanged()
+                ) { webOn, screenSharing ->
+                    webOn || screenSharing
+                }.distinctUntilChanged().collect { shouldRunForeground ->
+                    runCatching {
+                        if (shouldRunForeground) {
+                            BaynanaBackgroundService.ensureStarted(appContext)
+                        } else {
+                            BaynanaBackgroundService.stop(appContext)
                         }
                     }
+                }
             }
         }
         appScope.launch {
@@ -447,15 +454,35 @@ class BaynanaAppContainer(application: Application) {
                 .distinctUntilChanged()
                 .collect { (callStatus, isVideo) ->
                     if (callStatus == VoiceCallStatus.INCOMING_RINGING && settingsSnapshot.notifyCalls) {
-                        val partnerLabel = settingsSnapshot.partnerCustomNickname
-                            .ifBlank { settingsSnapshot.partnerNickname }
-                            .ifBlank { settingsSnapshot.partnerName }
-                            .ifBlank { if (isArabicNow()) "شريكك" else "Partner" }
-                        notificationHelper.showIncomingCallNotification(
-                            partnerName = partnerLabel,
-                            isVideo = isVideo,
-                            isArabic = isArabicNow()
-                        )
+                        val keyguard = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        val power = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val deviceLockedOrOff = (keyguard?.isKeyguardLocked == true) || (power?.isInteractive == false)
+                        if (deviceLockedOrOff) {
+                            notificationHelper.cancelIncomingCallNotification()
+                            runCatching {
+                                val intent = Intent(appContext, MainActivity::class.java).apply {
+                                    addFlags(
+                                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    )
+                                    putExtra("extra_incoming_call", true)
+                                }
+                                appContext.startActivity(intent)
+                            }
+                        } else if (!isAppForeground.value) {
+                            val partnerLabel = settingsSnapshot.partnerCustomNickname
+                                .ifBlank { settingsSnapshot.partnerNickname }
+                                .ifBlank { settingsSnapshot.partnerName }
+                                .ifBlank { if (isArabicNow()) "شريكك" else "Partner" }
+                            notificationHelper.showIncomingCallNotification(
+                                partnerName = partnerLabel,
+                                isVideo = isVideo,
+                                isArabic = isArabicNow()
+                            )
+                        } else {
+                            notificationHelper.cancelIncomingCallNotification()
+                        }
                     } else {
                         notificationHelper.cancelIncomingCallNotification()
                     }
@@ -472,7 +499,6 @@ class BaynanaAppContainer(application: Application) {
         appScope.launch {
             runCatching {
                 prefsStore.ensureDeviceId()
-                seedInitialSpecialDayIfEmpty()
                 val s = prefsStore.settingsFlow.first()
                 if (!lockCheckedOnce && (s.pinLockEnabled || s.biometricLockEnabled)) {
                     isLocked.value = true
@@ -523,27 +549,6 @@ class BaynanaAppContainer(application: Application) {
             LanguageMode.AR_EG -> true
             LanguageMode.EN -> false
             LanguageMode.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
-        }
-    }
-
-    suspend fun seedInitialSpecialDayIfEmpty() {
-        val existing = db.calendarDao().getAllItems()
-        if (existing.isEmpty()) {
-            val todayEpoch = EpochDayUtils.localTodayEpochDay()
-            db.calendarDao().upsert(
-                CalendarItemEntity(
-                    id = "special_first_day",
-                    kind = "SPECIAL_DAY",
-                    title = "Our First Day",
-                    notes = "First chapter in Baynana",
-                    epochDay = todayEpoch,
-                    countFromDayOne = true,
-                    repeatAnnually = false,
-                    showOnHome = true,
-                    colorTag = "rose",
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
         }
     }
 
@@ -694,6 +699,10 @@ class BaynanaAppContainer(application: Application) {
             db.chatDao().markRecalled(id)
             p2p.sendEncryptedAction(P2pSessionManager.ACTION_RECALL, id, "")
         }
+    }
+
+    fun editChatMessage(id: String, newText: String) {
+        p2p.editChatMessage(id, newText)
     }
 
     fun deleteMessageLocally(id: String) {
@@ -1167,6 +1176,9 @@ class BaynanaAppContainer(application: Application) {
             if (showOnHome && kind == "SPECIAL_DAY") {
                 db.calendarDao().clearHomePins()
             }
+            val existingCreatedAt = id?.let { targetId ->
+                db.calendarDao().getAllItems().firstOrNull { it.id == targetId }?.createdAt?.takeIf { it > 0L }
+            } ?: now
             val entity = CalendarItemEntity(
                 id = itemId,
                 kind = kind,
@@ -1179,6 +1191,7 @@ class BaynanaAppContainer(application: Application) {
                 repeatAnnually = repeatAnnually,
                 showOnHome = showOnHome,
                 colorTag = colorTag,
+                createdAt = existingCreatedAt,
                 updatedAt = now
             )
             db.calendarDao().upsert(entity)
@@ -1194,6 +1207,7 @@ class BaynanaAppContainer(application: Application) {
                 repeatAnnually = repeatAnnually,
                 showOnHome = showOnHome,
                 colorTag = colorTag,
+                createdAt = existingCreatedAt,
                 updatedAt = now
             )
             p2p.sendEncryptedAction(
@@ -1239,11 +1253,11 @@ class BaynanaAppContainer(application: Application) {
                         repeatAnnually = updated.repeatAnnually,
                         showOnHome = true,
                         colorTag = updated.colorTag,
+                        createdAt = updated.createdAt,
                         updatedAt = now
                     )
                 )
             )
-            BaynanaBackgroundService.refreshNotification(appContext)
         }
     }
 
@@ -1389,11 +1403,9 @@ class BaynanaAppContainer(application: Application) {
             val longest = maxOf(bmp.width, bmp.height).coerceAtLeast(1)
             val scaled = if (longest > maxDim) {
                 val scale = maxDim.toFloat() / longest.toFloat()
-                Bitmap.createScaledBitmap(
-                    bmp,
+                bmp.scale(
                     (bmp.width * scale).toInt().coerceAtLeast(1),
-                    (bmp.height * scale).toInt().coerceAtLeast(1),
-                    true
+                    (bmp.height * scale).toInt().coerceAtLeast(1)
                 )
             } else bmp
             file.outputStream().use { out ->

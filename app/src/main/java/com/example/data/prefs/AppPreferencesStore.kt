@@ -38,7 +38,8 @@ data class SocialLinkItem(
 @JsonClass(generateAdapter = true)
 data class HomeCoverEntry(
     val id: String = UUID.randomUUID().toString(),
-    val path: String
+    val path: String,
+    val addedBy: String = "ME"
 )
 
 @JsonClass(generateAdapter = true)
@@ -102,14 +103,17 @@ data class AppSettings(
     val homeCoverPreset: Int = 0,
     val homeCoverGallery: List<HomeCoverEntry> = emptyList(),
     val homeCoverMode: String = "AUTO_25S",
+    val floatingHomeHeartsEnabled: Boolean = false,
     val walkieTalkieMode: Boolean = false,
-    val stickerSuggestionsEnabled: Boolean = true,
+    val stickerSuggestionsEnabled: Boolean = false,
     val pinLockEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val temperatureUnit: String = "C",
     val photoUploadQuality: String = "ORIGINAL",
     val previewDayCountInNotif: Boolean = true,
+    val customRingtonePath: String? = null,
+    val pendingHeartPulseForHome: Boolean = false,
     val webAccessEnabled: Boolean = false,
     val trustedWebDevices: List<TrustedWebDevice> = emptyList(),
     val holidayCountries: Set<String> = setOf("EG"),
@@ -207,14 +211,17 @@ class AppPreferencesStore(private val context: Context) {
             homeCoverPreset = (prefs[KEY_HOME_PRESET] ?: 0L).toInt(),
             homeCoverGallery = parsedGallery,
             homeCoverMode = prefs[KEY_HOME_COVER_MODE] ?: "AUTO_25S",
+            floatingHomeHeartsEnabled = prefs[KEY_FLOATING_HOME_HEARTS] ?: false,
             walkieTalkieMode = prefs[KEY_WALKIE_TALKIE] ?: false,
-            stickerSuggestionsEnabled = prefs[KEY_STICKER_SUGGEST] ?: true,
+            stickerSuggestionsEnabled = prefs[KEY_STICKER_SUGGEST] ?: false,
             pinLockEnabled = prefs[KEY_PIN_LOCK] ?: false,
             biometricLockEnabled = prefs[KEY_BIOMETRIC_LOCK] ?: false,
             onboardingCompleted = prefs[KEY_ONBOARDED] ?: false,
             temperatureUnit = prefs[KEY_TEMP_UNIT] ?: "C",
-            photoUploadQuality = prefs[KEY_PHOTO_QUALITY] ?: "ORIGINAL",
+            photoUploadQuality = "ORIGINAL",
             previewDayCountInNotif = prefs[KEY_PREVIEW_DAY_NOTIF] ?: true,
+            customRingtonePath = prefs[KEY_CUSTOM_RINGTONE_PATH],
+            pendingHeartPulseForHome = prefs[KEY_PENDING_HEART_PULSE_HOME] ?: false,
             webAccessEnabled = prefs[KEY_WEB_ACCESS_ENABLED] ?: false,
             trustedWebDevices = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES]),
             holidayCountries = (prefs[KEY_HOLIDAY_COUNTRIES] ?: "EG")
@@ -416,6 +423,58 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun resetSettingsOnDisconnect(wipeAllData: Boolean) {
+        context.dataStore.edit { prefs ->
+            if (wipeAllData) {
+                prefs.clear()
+            } else {
+                prefs[KEY_IS_PAIRED] = false
+                prefs.remove(KEY_PARTNER_NAME)
+                prefs.remove(KEY_PARTNER_NICKNAME)
+                prefs.remove(KEY_PARTNER_CUSTOM_NICKNAME)
+                prefs.remove(KEY_PARTNER_DEVICE)
+                prefs.remove(KEY_PARTNER_MOOD)
+                prefs.remove(KEY_PARTNER_STATUS_MSG)
+                prefs.remove(KEY_PARTNER_STATUS_EMOJI)
+                prefs.remove(KEY_PARTNER_GENDER)
+                prefs.remove(KEY_PARTNER_WEATHER)
+                prefs.remove(KEY_PARTNER_WEATHER_TEMP)
+                prefs.remove(KEY_PARTNER_WEATHER_MAX)
+                prefs.remove(KEY_PARTNER_WEATHER_MIN)
+                prefs.remove(KEY_PARTNER_WEATHER_COND)
+                prefs.remove(KEY_PARTNER_AGE)
+                prefs.remove(KEY_PARTNER_BDAY)
+                prefs.remove(KEY_PARTNER_AVATAR)
+                prefs.remove(KEY_PARTNER_LOC)
+                prefs.remove(KEY_PARTNER_SOCIAL)
+                prefs.remove(KEY_LAST_PARTNER_HOST)
+                prefs.remove(KEY_LAST_PARTNER_PORT)
+                prefs.remove(KEY_LAST_PAIRED_AT)
+                prefs[KEY_THEME_MODE] = ThemeMode.AUTO.name
+                prefs[KEY_LANG_MODE] = LanguageMode.AUTO.name
+                prefs[KEY_TEMP_UNIT] = "C"
+                prefs[KEY_PHOTO_QUALITY] = "ORIGINAL"
+                prefs[KEY_PREVIEW_DAY_NOTIF] = true
+                prefs[KEY_STICKER_SUGGEST] = false
+                prefs[KEY_WALKIE_TALKIE] = false
+                prefs[KEY_FLOATING_HOME_HEARTS] = false
+                prefs[KEY_HOME_COVER_MODE] = "AUTO_25S"
+                prefs[KEY_WEB_ACCESS_ENABLED] = false
+                prefs.remove(KEY_TRUSTED_WEB_DEVICES)
+                prefs[KEY_HOLIDAY_COUNTRIES] = "EG"
+                prefs[KEY_NOTIFY_CHAT] = true
+                prefs[KEY_NOTIFY_CALLS] = true
+                prefs[KEY_NOTIFY_CALENDAR] = true
+                prefs[KEY_NOTIFY_HEART] = true
+                prefs[KEY_LOGIN_ALERT] = true
+                prefs[KEY_PIN_LOCK] = false
+                prefs[KEY_BIOMETRIC_LOCK] = false
+                prefs.remove(KEY_CUSTOM_RINGTONE_PATH)
+                prefs.remove(KEY_PENDING_HEART_PULSE_HOME)
+            }
+        }
+    }
+
     suspend fun clearAllData() {
         context.dataStore.edit { it.clear() }
     }
@@ -482,6 +541,28 @@ class AppPreferencesStore(private val context: Context) {
     suspend fun setHomeCoverMode(mode: String) {
         context.dataStore.edit {
             it[KEY_HOME_COVER_MODE] = if (mode == "SWIPE") "SWIPE" else "AUTO_25S"
+        }
+    }
+
+    suspend fun setFloatingHomeHearts(enabled: Boolean) {
+        context.dataStore.edit {
+            it[KEY_FLOATING_HOME_HEARTS] = enabled
+        }
+    }
+
+    suspend fun setCustomRingtonePath(path: String?) {
+        context.dataStore.edit {
+            if (path.isNullOrBlank()) {
+                it.remove(KEY_CUSTOM_RINGTONE_PATH)
+            } else {
+                it[KEY_CUSTOM_RINGTONE_PATH] = path
+            }
+        }
+    }
+
+    suspend fun setPendingHeartPulseForHome(pending: Boolean) {
+        context.dataStore.edit {
+            it[KEY_PENDING_HEART_PULSE_HOME] = pending
         }
     }
 
@@ -682,6 +763,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_HOME_PRESET = longPreferencesKey("home_preset")
         private val KEY_HOME_COVER_GALLERY = stringPreferencesKey("home_cover_gallery")
         private val KEY_HOME_COVER_MODE = stringPreferencesKey("home_cover_mode")
+        private val KEY_FLOATING_HOME_HEARTS = booleanPreferencesKey("floating_home_hearts")
         private val KEY_WALKIE_TALKIE = booleanPreferencesKey("walkie_talkie")
         private val KEY_STICKER_SUGGEST = booleanPreferencesKey("sticker_suggest")
         private val KEY_PIN_LOCK = booleanPreferencesKey("pin_lock")
@@ -690,6 +772,8 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_TEMP_UNIT = stringPreferencesKey("temp_unit")
         private val KEY_PHOTO_QUALITY = stringPreferencesKey("photo_quality")
         private val KEY_PREVIEW_DAY_NOTIF = booleanPreferencesKey("preview_day_notif")
+        private val KEY_CUSTOM_RINGTONE_PATH = stringPreferencesKey("custom_ringtone_path")
+        private val KEY_PENDING_HEART_PULSE_HOME = booleanPreferencesKey("pending_heart_pulse_home")
         private val KEY_WEB_ACCESS_ENABLED = booleanPreferencesKey("web_access_enabled")
         private val KEY_TRUSTED_WEB_DEVICES = stringPreferencesKey("trusted_web_devices")
         private val KEY_HOLIDAY_COUNTRIES = stringPreferencesKey("holiday_countries")

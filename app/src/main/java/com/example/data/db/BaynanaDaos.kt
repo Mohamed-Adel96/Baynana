@@ -8,19 +8,22 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM chat_messages ORDER BY createdAt ASC")
+    @Query("SELECT * FROM chat_messages WHERE msgType != 'CALL' ORDER BY createdAt ASC")
     fun observeMessages(): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE msgType = 'CALL' ORDER BY createdAt DESC")
+    fun observeCallLogs(): Flow<List<ChatMessageEntity>>
 
     @Query("SELECT * FROM chat_messages ORDER BY createdAt ASC")
     suspend fun getAllMessages(): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE text LIKE '%' || :query || '%' AND recalled = 0 ORDER BY createdAt DESC")
+    @Query("SELECT * FROM chat_messages WHERE msgType != 'CALL' AND text LIKE '%' || :query || '%' AND recalled = 0 ORDER BY createdAt DESC")
     suspend fun searchMessages(query: String): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE epochDay = :epochDay ORDER BY createdAt ASC")
+    @Query("SELECT * FROM chat_messages WHERE msgType != 'CALL' AND epochDay = :epochDay ORDER BY createdAt ASC")
     suspend fun getMessagesByDate(epochDay: Long): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE isFavorite = 1 AND recalled = 0 ORDER BY createdAt DESC LIMIT 32")
+    @Query("SELECT * FROM chat_messages WHERE msgType != 'CALL' AND isFavorite = 1 AND recalled = 0 ORDER BY createdAt DESC LIMIT 32")
     fun observeFavoriteStickersAndSelfies(): Flow<List<ChatMessageEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -29,7 +32,7 @@ interface ChatDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(msgs: List<ChatMessageEntity>)
 
-    @Query("SELECT COUNT(*) FROM chat_messages WHERE senderId = 'PARTNER' AND recalled = 0 AND status != 'READ'")
+    @Query("SELECT COUNT(*) FROM chat_messages WHERE msgType != 'CALL' AND senderId = 'PARTNER' AND recalled = 0 AND status != 'READ'")
     fun observeUnreadPartnerCount(): Flow<Int>
 
     @Query("SELECT id FROM chat_messages WHERE senderId = 'PARTNER' AND status != 'READ'")
@@ -47,11 +50,17 @@ interface ChatDao {
     @Query("UPDATE chat_messages SET recalled = 1, text = '' WHERE id = :id")
     suspend fun markRecalled(id: String)
 
+    @Query("UPDATE chat_messages SET text = :text, isEdited = 1, editedAt = :editedAt WHERE id = :id")
+    suspend fun editMessageText(id: String, text: String, editedAt: Long)
+
     @Query("UPDATE chat_messages SET isFavorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)
 
     @Query("DELETE FROM chat_messages WHERE id = :id")
     suspend fun deleteLocal(id: String)
+
+    @Query("DELETE FROM chat_messages WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Query("DELETE FROM chat_messages")
     suspend fun clearAll()

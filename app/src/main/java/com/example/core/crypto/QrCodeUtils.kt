@@ -1,7 +1,10 @@
 package com.example.core.crypto
 
 import android.graphics.Bitmap
-import android.graphics.Color
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.core.graphics.set
+import androidx.core.graphics.toColorInt
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -20,12 +23,12 @@ object QrCodeUtils {
             EncodeHintType.MARGIN to 2
         )
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val dark = Color.parseColor("#5C1F2E")
-        val light = Color.parseColor("#FFFDFC")
+        val bitmap = createBitmap(sizePx, sizePx)
+        val dark = "#5C1F2E".toColorInt()
+        val light = "#FFFDFC".toColorInt()
         for (x in 0 until sizePx) {
             for (y in 0 until sizePx) {
-                bitmap.setPixel(x, y, if (matrix.get(x, y)) dark else light)
+                bitmap[x, y] = if (matrix.get(x, y)) dark else light
             }
         }
         return bitmap
@@ -60,11 +63,9 @@ object QrCodeUtils {
         val maxDim = 1024
         val scaled = if (bitmap.width > maxDim || bitmap.height > maxDim) {
             val ratio = minOf(maxDim.toFloat() / bitmap.width, maxDim.toFloat() / bitmap.height)
-            Bitmap.createScaledBitmap(
-                bitmap,
+            bitmap.scale(
                 (bitmap.width * ratio).toInt().coerceAtLeast(1),
-                (bitmap.height * ratio).toInt().coerceAtLeast(1),
-                true
+                (bitmap.height * ratio).toInt().coerceAtLeast(1)
             )
         } else {
             bitmap

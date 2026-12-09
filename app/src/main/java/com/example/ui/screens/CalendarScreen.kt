@@ -27,13 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
@@ -106,12 +106,14 @@ fun CalendarScreen(
     onDeleteItem: (String) -> Unit,
     onExportToSystemCalendar: (CalendarItemEntity) -> Unit,
     holidayCountries: Set<String> = setOf("EG"),
-    onToggleHolidayCountry: (String) -> Unit = {}
+    onToggleHolidayCountry: (String) -> Unit = {},
+    pairingAnchorMs: Long = 0L
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditor by remember { mutableStateOf(false) }
     var showHolidayDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<CalendarItemEntity?>(null) }
+    var pendingDeleteItemId by remember { mutableStateOf<String?>(null) }
 
     val todayEpoch = EpochDayUtils.localTodayEpochDay()
 
@@ -277,7 +279,7 @@ fun CalendarScreen(
                                             Text(item.title, style = MaterialTheme.typography.titleMedium)
                                             Text(
                                                 text = if (item.kind == "EVENT") {
-                                                    "${EpochDayUtils.formatEpochDayUtc(item.epochDay)} • ${EpochDayUtils.formatTimeMinutes(item.timeMinutes)}"
+                                                    "${EpochDayUtils.formatEpochDayUtc(item.epochDay)} • ${EpochDayUtils.formatTimeMinutes(item.timeMinutes, isArabic)}"
                                                 } else {
                                                     EpochDayUtils.formatEpochDayUtc(item.epochDay)
                                                 },
@@ -301,15 +303,20 @@ fun CalendarScreen(
 
                                 if (item.kind == "SPECIAL_DAY") {
                                     Spacer(Modifier.height(8.dp))
+                                    val anchorMs = item.createdAt.takeIf { it > 0L }
+                                        ?: pairingAnchorMs.takeIf { it > 0L }
+                                        ?: item.updatedAt
                                     val counterState = EpochDayUtils.computeSpecialDayCounter(
                                         epochDay = item.epochDay,
                                         countFromDayOne = item.countFromDayOne,
                                         repeatAnnually = item.repeatAnnually,
-                                        todayEpochDay = todayEpoch
+                                        todayEpochDay = todayEpoch,
+                                        anchorTimestampMs = anchorMs
                                     )
                                     val daysLabel = when {
                                         counterState.isCountdown && counterState.isToday -> strings.todayCountdownLabel
                                         counterState.isCountdown -> "${strings.daysLeftPrefix} ${counterState.days} ${strings.dayLabel}"
+                                        counterState.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
                                         else -> "${strings.togetherForDays} ${counterState.days} ${strings.dayLabel}"
                                     }
                                     Text(
@@ -354,11 +361,14 @@ fun CalendarScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     TextButton(onClick = { onExportToSystemCalendar(item) }) {
-                                        Icon(Icons.Default.OpenInNew, contentDescription = null)
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
                                         Spacer(Modifier.width(6.dp))
                                         Text(strings.exportToPhoneCal)
                                     }
-                                    IconButton(onClick = { onDeleteItem(item.id) }) {
+                                    IconButton(
+                                        onClick = { pendingDeleteItemId = item.id },
+                                        modifier = Modifier.testTag("calendar_delete_item_btn_${item.id}")
+                                    ) {
                                         Icon(Icons.Default.Delete, contentDescription = strings.deleteBtn)
                                     }
                                 }
@@ -435,7 +445,7 @@ fun CalendarScreen(
                         ) {
                             Icon(Icons.Default.Schedule, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("${strings.eventTimeLabel}: ${EpochDayUtils.formatTimeMinutes(timeMinutes)}")
+                            Text("${strings.eventTimeLabel}: ${EpochDayUtils.formatTimeMinutes(timeMinutes, isArabic)}")
                         }
                     }
                     Text(strings.alertLabel, style = MaterialTheme.typography.labelLarge)
@@ -457,15 +467,21 @@ fun CalendarScreen(
                         }
                     }
                     if (kind == "SPECIAL_DAY") {
+                        val previewAnchorMs = ex?.createdAt?.takeIf { it > 0L }
+                            ?: pairingAnchorMs.takeIf { it > 0L }
+                            ?: ex?.updatedAt
+                            ?: 0L
                         val previewState = EpochDayUtils.computeSpecialDayCounter(
                             epochDay = epochDay,
                             countFromDayOne = countDayOne,
                             repeatAnnually = repeatAnnual,
-                            todayEpochDay = todayEpoch
+                            todayEpochDay = todayEpoch,
+                            anchorTimestampMs = previewAnchorMs
                         )
                         val previewText = when {
                             previewState.isCountdown && previewState.isToday -> strings.todayCountdownLabel
                             previewState.isCountdown -> "${strings.daysLeftPrefix} ${previewState.days} ${strings.dayLabel}"
+                            previewState.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
                             else -> "${strings.togetherForDays} ${previewState.days} ${strings.dayLabel}"
                         }
                         Surface(
@@ -598,6 +614,30 @@ fun CalendarScreen(
             }
         )
     }
+
+    pendingDeleteItemId?.let { targetId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteItemId = null },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteCalendarItemConfirmBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteItem(targetId)
+                        pendingDeleteItemId = null
+                    },
+                    modifier = Modifier.testTag("calendar_confirm_delete_btn")
+                ) {
+                    Text(strings.deleteBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteItemId = null }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -623,7 +663,7 @@ private fun MonthlyCalendarGridCard(
         }
     }
     val monthTitle = remember(year, month, isArabic) {
-        val locale = if (isArabic) Locale("ar", "EG") else Locale.ENGLISH
+        val locale = if (isArabic) Locale.forLanguageTag("ar-EG") else Locale.ENGLISH
         SimpleDateFormat("MMMM yyyy", locale).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
         }.format(cal.time)

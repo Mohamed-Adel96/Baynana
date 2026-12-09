@@ -47,7 +47,8 @@ data class HandshakePayload(
     val weatherCondition: String = "",
     val avatarBase64: String? = null,
     val listeningPort: Int = 0,
-    val isPairedReconnect: Boolean = false
+    val isPairedReconnect: Boolean = false,
+    val isForeground: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
@@ -68,7 +69,9 @@ data class ChatSyncPayload(
     val mediaName: String? = null,
     val replyToId: String? = null,
     val createdAt: Long,
-    val recalled: Boolean = false
+    val recalled: Boolean = false,
+    val isEdited: Boolean = false,
+    val editedAt: Long = 0L
 )
 
 @JsonClass(generateAdapter = true)
@@ -149,6 +152,7 @@ data class CalendarSyncPayload(
     val showOnHome: Boolean,
     val colorTag: String,
     val alertMinutes: Int = -1,
+    val createdAt: Long = 0L,
     val updatedAt: Long
 )
 
@@ -181,7 +185,25 @@ data class HomeCoverSyncPayload(
     val coverBase64: String? = null,
     val preset: Int = 0,
     val displayMode: String? = null, // "AUTO_25S" or "SWIPE"
+    val addedBy: String = "ME",
     val isReset: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatEditSyncPayload(
+    val id: String,
+    val text: String,
+    val editedAt: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class PresenceSyncPayload(
+    val online: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class TypingSyncPayload(
+    val typing: Boolean
 )
 
 @JsonClass(generateAdapter = true)

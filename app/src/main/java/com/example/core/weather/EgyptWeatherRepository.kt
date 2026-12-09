@@ -436,13 +436,72 @@ object EgyptLocationsCatalog {
         ))
     )
 
+    fun findGovernorate(governorateName: String): EgyptGovernorate? {
+        val clean = governorateName.trim()
+        return governorates.firstOrNull {
+            it.nameAr.equals(clean, ignoreCase = true) ||
+                it.nameEn.equals(clean, ignoreCase = true) ||
+                it.id.equals(clean, ignoreCase = true)
+        }
+    }
+
     fun findCity(governorateName: String, cityName: String): EgyptCity {
-        val gov = governorates.firstOrNull {
-            it.nameAr == governorateName || it.nameEn.equals(governorateName, ignoreCase = true)
-        } ?: governorates.first()
+        val gov = findGovernorate(governorateName) ?: governorates.first()
+        val cleanCity = cityName.trim()
         return gov.cities.firstOrNull {
-            it.nameAr == cityName || it.nameEn.equals(cityName, ignoreCase = true)
+            it.nameAr.equals(cleanCity, ignoreCase = true) ||
+                it.nameEn.equals(cleanCity, ignoreCase = true)
         } ?: gov.cities.first()
+    }
+
+    fun localizeGovernorate(governorateName: String, isArabic: Boolean): String {
+        val gov = findGovernorate(governorateName) ?: return governorateName
+        return if (isArabic) gov.nameAr else gov.nameEn
+    }
+
+    fun localizeCity(governorateName: String, cityName: String, isArabic: Boolean): String {
+        val cleanCity = cityName.trim()
+        val gov = findGovernorate(governorateName)
+        val city = gov?.cities?.firstOrNull {
+            it.nameAr.equals(cleanCity, ignoreCase = true) ||
+                it.nameEn.equals(cleanCity, ignoreCase = true)
+        } ?: governorates.asSequence().flatMap { it.cities.asSequence() }.firstOrNull {
+            it.nameAr.equals(cleanCity, ignoreCase = true) ||
+                it.nameEn.equals(cleanCity, ignoreCase = true)
+        }
+        return city?.let { if (isArabic) it.nameAr else it.nameEn } ?: cityName
+    }
+
+    fun localizeLocationLabel(
+        rawLabel: String,
+        governorateName: String = "",
+        cityName: String = "",
+        isArabic: Boolean
+    ): String {
+        val sep = if (isArabic) "، " else ", "
+        val parts = rawLabel.split("،", ",").map { it.trim() }.filter { it.isNotBlank() }
+        if (parts.size >= 2) {
+            val rawCity = parts[0]
+            val rawGov = parts[1]
+            val locGov = findGovernorate(rawGov)
+            val locCity = locGov?.cities?.firstOrNull {
+                it.nameAr.equals(rawCity, ignoreCase = true) ||
+                    it.nameEn.equals(rawCity, ignoreCase = true)
+            }
+            if (locGov != null && locCity != null) {
+                return if (isArabic) "${locCity.nameAr}، ${locGov.nameAr}" else "${locCity.nameEn}, ${locGov.nameEn}"
+            }
+            val matchedGov = localizeGovernorate(rawGov, isArabic)
+            val matchedCity = localizeCity(rawGov, rawCity, isArabic)
+            return "$matchedCity$sep$matchedGov"
+        }
+        if (cityName.isNotBlank() || governorateName.isNotBlank()) {
+            val g = localizeGovernorate(governorateName, isArabic)
+            val c = localizeCity(governorateName, cityName, isArabic)
+            if (c.isNotBlank() && g.isNotBlank()) return "$c$sep$g"
+            return c.ifBlank { g }
+        }
+        return rawLabel
     }
 }
 

@@ -51,12 +51,12 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `weather display shows only high during daytime and only low at night`() {
+  fun `weather display shows clean current temperature without min-max arrows or labels`() {
     val dayHeader = formatHeaderWeatherRange(tempC = 24.0, maxC = 29.0, minC = 14.0, unit = "C", isDaytime = true)
-    assertEquals("↑29°C", dayHeader)
+    assertEquals("24°C", dayHeader)
 
     val nightHeader = formatHeaderWeatherRange(tempC = 16.0, maxC = 29.0, minC = 14.0, unit = "C", isDaytime = false)
-    assertEquals("↓14°C", nightHeader)
+    assertEquals("16°C", nightHeader)
 
     val dayDetailed = formatDetailedWeatherTemp(
       tempC = 24.0,
@@ -66,9 +66,9 @@ class ExampleRobolectricTest {
       isDaytime = true,
       isArabic = true
     )!!
-    assertTrue(dayDetailed.contains("↑29°C"))
-    assertFalse("Daytime must not show العظمى label", dayDetailed.contains("العظمى"))
-    assertFalse("Daytime must not show Low simultaneously", dayDetailed.contains("↓"))
+    assertEquals("24°C", dayDetailed)
+    assertFalse("Must not show العظمى label", dayDetailed.contains("العظمى"))
+    assertFalse("Must not show up/down arrows", dayDetailed.contains("↑") || dayDetailed.contains("↓"))
 
     val nightDetailed = formatDetailedWeatherTemp(
       tempC = 16.0,
@@ -78,9 +78,9 @@ class ExampleRobolectricTest {
       isDaytime = false,
       isArabic = true
     )!!
-    assertTrue(nightDetailed.contains("↓14°C"))
-    assertFalse("Nighttime must not show الصغرى label", nightDetailed.contains("الصغرى"))
-    assertFalse("Nighttime must not show High simultaneously", nightDetailed.contains("↑"))
+    assertEquals("16°C", nightDetailed)
+    assertFalse("Must not show الصغرى label", nightDetailed.contains("الصغرى"))
+    assertFalse("Must not show up/down arrows", nightDetailed.contains("↑") || nightDetailed.contains("↓"))
   }
 
   @Test
@@ -149,10 +149,10 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `intro video playback speed is 1_37x and scales watchdog duration`() {
-    assertEquals(1.37f, com.example.ui.screens.INTRO_PLAYBACK_SPEED, 0.001f)
-    assertEquals(7_299, com.example.ui.screens.computeScaledVideoDurationMs(10_000))
-    assertEquals(5_109, com.example.ui.screens.computeScaledVideoDurationMs(7_000))
+  fun `intro video playback speed is 1_50x and scales watchdog duration`() {
+    assertEquals(1.50f, com.example.ui.screens.INTRO_PLAYBACK_SPEED, 0.001f)
+    assertEquals(6_666, com.example.ui.screens.computeScaledVideoDurationMs(10_000))
+    assertEquals(4_666, com.example.ui.screens.computeScaledVideoDurationMs(7_000))
   }
 
   @Test
@@ -198,7 +198,8 @@ class ExampleRobolectricTest {
       .allowMainThreadQueries()
       .addMigrations(
         com.example.data.db.BaynanaDatabase.MIGRATION_1_2,
-        com.example.data.db.BaynanaDatabase.MIGRATION_2_3
+        com.example.data.db.BaynanaDatabase.MIGRATION_2_3,
+        com.example.data.db.BaynanaDatabase.MIGRATION_3_4
       )
       .fallbackToDestructiveMigration(dropAllTables = true)
       .build()
@@ -320,23 +321,97 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `foreground notification includes browser portal url and day counter summary`() {
+  fun `foreground notification includes browser portal url and screen sharing status`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val helper = BaynanaNotificationHelper(context)
-    val notif = helper.buildForegroundServiceNotification(
+    val webNotif = helper.buildForegroundServiceNotification(
       isArabic = true,
-      isPartnerConnected = true,
       webAccessEnabled = true,
       webUrl = "http://192.168.1.10:7272",
-      dayCounterSummary = "مع بعض بقالنا 12 يوم"
+      isScreenSharing = false
     )
-    val title = notif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
-    val text = notif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
-    val bigText = notif.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-    assertTrue("Notification title should include day counter summary", title.contains("12 يوم"))
-    assertTrue(
-      "Notification text should include active web URL",
-      text.contains("http://192.168.1.10:7272") || bigText.contains("http://192.168.1.10:7272")
+    val webTitle = webNotif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+    val webText = webNotif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+    assertTrue("Notification title should not be blank", webTitle.isNotBlank())
+    assertTrue("Web server notification text should include active web URL", webText.contains("http://192.168.1.10:7272"))
+
+    val shareNotif = helper.buildForegroundServiceNotification(
+      isArabic = true,
+      webAccessEnabled = false,
+      webUrl = null,
+      isScreenSharing = true
     )
+    val shareTitle = shareNotif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+    assertTrue("Screen share notification title should mention screen sharing", shareTitle.contains("مشاركة الشاشة"))
+  }
+
+  @Test
+  fun `voice call engine uses 24kHz HD wideband sample rate and 20ms frame size`() {
+    assertEquals(24_000, com.example.core.audio.VoiceCallEngine.SAMPLE_RATE)
+    assertEquals(960, com.example.core.audio.VoiceCallEngine.FRAME_BYTES)
+  }
+
+  @Test
+  fun `epochDayUtils formats 12h AM-PM times zodiac signs and localizes locations`() {
+    assertEquals("06:30 م", EpochDayUtils.formatTimeMinutes(18 * 60 + 30, isArabic = true))
+    assertEquals("06:30 PM", EpochDayUtils.formatTimeMinutes(18 * 60 + 30, isArabic = false))
+    assertEquals("12:05 ص", EpochDayUtils.formatTimeMinutes(5, isArabic = true))
+
+    val libraDay = EpochDayUtils.ymdToEpochDay(1996, java.util.Calendar.OCTOBER, 10)
+    val zodiac = EpochDayUtils.getZodiacSign(libraDay)
+    assertNotNull(zodiac)
+    assertEquals("libra", zodiac!!.id)
+    assertEquals("الميزان", zodiac.nameAr)
+
+    val locEn = com.example.core.weather.EgyptLocationsCatalog.localizeLocationLabel(
+      rawLabel = "حلوان، القاهرة",
+      isArabic = false
+    )
+    assertEquals("Helwan, Cairo", locEn)
+  }
+
+  @Test
+  fun `baynanaDatabase separates call logs from chat and supports editMessageText`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.example.data.db.BaynanaDatabase::class.java
+    ).allowMainThreadQueries().build()
+
+    db.chatDao().upsert(
+      com.example.data.db.ChatMessageEntity(
+        id = "msg_1",
+        senderId = "ME",
+        msgType = "TEXT",
+        text = "Original",
+        epochDay = 20500L,
+        createdAt = 1000L
+      )
+    )
+    db.chatDao().upsert(
+      com.example.data.db.ChatMessageEntity(
+        id = "call_1",
+        senderId = "ME",
+        msgType = "CALL",
+        text = "ANSWERED|02:10|VIDEO",
+        epochDay = 20500L,
+        createdAt = 2000L
+      )
+    )
+
+    val chatOnly = db.chatDao().observeMessages().first()
+    val callOnly = db.chatDao().observeCallLogs().first()
+    assertEquals(1, chatOnly.size)
+    assertEquals("msg_1", chatOnly.first().id)
+    assertEquals(1, callOnly.size)
+    assertEquals("call_1", callOnly.first().id)
+
+    db.chatDao().editMessageText("msg_1", "Updated text", 3000L)
+    val edited = db.chatDao().observeMessages().first().first()
+    assertEquals("Updated text", edited.text)
+    assertTrue(edited.isEdited)
+    assertEquals(3000L, edited.editedAt)
+
+    db.close()
   }
 }

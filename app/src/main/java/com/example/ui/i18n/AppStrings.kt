@@ -312,6 +312,35 @@ interface AppStrings {
     val enableLoginAlertDesc: String
     val registeredDateLabel: String
     val lastAccessDateLabel: String
+    val callLogBtn: String
+    val noCallLogsMsg: String
+    val deleteConfirmTitle: String
+    val deleteCalendarItemConfirmBody: String
+    val deleteCallLogsConfirmBody: String
+    val editAction: String
+    val editedLabel: String
+    val editingMessageHint: String
+    val onlineLabel: String
+    val offlineLabel: String
+    val typingNowLabel: String
+    val webServerRunningNotifTitle: String
+    val webServerRunningNotifBody: String
+    val floatingHeartsToggleLabel: String
+    val chooseCallTypeTitle: String
+    val screenShareBtn: String
+    val stopScreenShareBtn: String
+    val screenShareConfirmTitle: String
+    val screenShareConfirmBody: String
+    val screenShareActiveLabel: String
+    val customRingtoneLabel: String
+    val chooseRingtoneBtn: String
+    val resetRingtoneBtn: String
+    val defaultRingtoneLabel: String
+    val voiceSlideUpCancelHint: String
+    val voiceRecordingCanceledMsg: String
+    val displayPrefsTitle: String
+    val stickersToolLabel: String
+    val zodiacSignLabel: String
     val saveBtn: String
     val cancelBtn: String
     val closeBtn: String
@@ -617,6 +646,35 @@ object EgyptianArabicStrings : AppStrings {
     override val enableLoginAlertDesc = "يبعتلك إشعار فوراً لو في متصفح أو جهاز جديد فتح حسابك"
     override val registeredDateLabel = "تاريخ التسجيل"
     override val lastAccessDateLabel = "آخر دخول"
+    override val callLogBtn = "سجل المكالمات"
+    override val noCallLogsMsg = "مفيش مكالمات مسجلة لسه"
+    override val deleteConfirmTitle = "تأكيد الحذف"
+    override val deleteCalendarItemConfirmBody = "متأكد إنك عايز تحذف العنصر ده؟"
+    override val deleteCallLogsConfirmBody = "متأكد إنك عايز تحذف المكالمات المحددة من السجل؟"
+    override val editAction = "تعديل"
+    override val editedLabel = "معدلة"
+    override val editingMessageHint = "تعديل الرسالة..."
+    override val onlineLabel = "متصل"
+    override val offlineLabel = "غير متصل"
+    override val typingNowLabel = "يكتب الآن..."
+    override val webServerRunningNotifTitle = "خادم التطبيق يعمل الان"
+    override val webServerRunningNotifBody = "تقدر تفتح بيننا من المتصفح على نفس الشبكة أو ZeroTier"
+    override val floatingHeartsToggleLabel = "تفعيل القلوب المتحركة"
+    override val chooseCallTypeTitle = "اختار نوع المكالمة"
+    override val screenShareBtn = "مشاركة الشاشة"
+    override val stopScreenShareBtn = "إيقاف مشاركة الشاشة"
+    override val screenShareConfirmTitle = "مشاركة الشاشة"
+    override val screenShareConfirmBody = "شريكك هيشوف محتوى شاشتك أثناء المكالمة. متأكد إنك عايز تبدأ مشاركة الشاشة؟"
+    override val screenShareActiveLabel = "مشاركة الشاشة شغالة"
+    override val customRingtoneLabel = "نغمة الرنين المخصصة"
+    override val chooseRingtoneBtn = "اختيار نغمة من الجهاز"
+    override val resetRingtoneBtn = "الرجوع للنغمة الافتراضية"
+    override val defaultRingtoneLabel = "النغمة الافتراضية"
+    override val voiceSlideUpCancelHint = "اسحب لفوق للإلغاء"
+    override val voiceRecordingCanceledMsg = "تم إلغاء التسجيل"
+    override val displayPrefsTitle = "تفضيلات العرض"
+    override val stickersToolLabel = "ملصقات"
+    override val zodiacSignLabel = "البرج"
     override val saveBtn = "حفظ"
     override val cancelBtn = "إلغاء"
     override val closeBtn = "إغلاق"
@@ -922,6 +980,35 @@ object EnglishStrings : AppStrings {
     override val enableLoginAlertDesc = "Notify me immediately whenever a new browser logs into Baynana"
     override val registeredDateLabel = "Registered"
     override val lastAccessDateLabel = "Last Access"
+    override val callLogBtn = "Call Log"
+    override val noCallLogsMsg = "No calls recorded yet"
+    override val deleteConfirmTitle = "Confirm Delete"
+    override val deleteCalendarItemConfirmBody = "Are you sure you want to delete this item?"
+    override val deleteCallLogsConfirmBody = "Are you sure you want to delete the selected calls?"
+    override val editAction = "Edit"
+    override val editedLabel = "Edited"
+    override val editingMessageHint = "Edit message..."
+    override val onlineLabel = "Online"
+    override val offlineLabel = "Offline"
+    override val typingNowLabel = "Typing..."
+    override val webServerRunningNotifTitle = "Baynana web server is running"
+    override val webServerRunningNotifBody = "Browser access is active on local Wi-Fi or ZeroTier"
+    override val floatingHeartsToggleLabel = "Enable Floating Hearts"
+    override val chooseCallTypeTitle = "Choose Call Type"
+    override val screenShareBtn = "Share Screen"
+    override val stopScreenShareBtn = "Stop Sharing"
+    override val screenShareConfirmTitle = "Share Your Screen"
+    override val screenShareConfirmBody = "Your partner will see your screen during the call. Start screen sharing?"
+    override val screenShareActiveLabel = "Screen Sharing Active"
+    override val customRingtoneLabel = "Custom Ringtone"
+    override val chooseRingtoneBtn = "Choose Audio File"
+    override val resetRingtoneBtn = "Reset to Default"
+    override val defaultRingtoneLabel = "Default Ringtone"
+    override val voiceSlideUpCancelHint = "Slide up to cancel"
+    override val voiceRecordingCanceledMsg = "Recording canceled"
+    override val displayPrefsTitle = "Display Preferences"
+    override val stickersToolLabel = "Stickers"
+    override val zodiacSignLabel = "Zodiac"
     override val saveBtn = "Save"
     override val cancelBtn = "Cancel"
     override val closeBtn = "Close"

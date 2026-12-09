@@ -178,11 +178,99 @@ object EpochDayUtils {
         )
     }
 
-    fun formatTimeMinutes(timeMinutes: Int): String {
+    data class ZodiacSignInfo(
+        val id: String,
+        val symbol: String,
+        val nameAr: String,
+        val nameEn: String,
+        val colorHex: Long
+    )
+
+    fun getZodiacSign(birthdayEpochDay: Long?): ZodiacSignInfo? {
+        if (birthdayEpochDay == null) return null
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = epochDayToUtcMillis(birthdayEpochDay)
+        }
+        val month = cal.get(Calendar.MONTH) + 1 // 1..12
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        return when {
+            (month == 3 && day >= 21) || (month == 4 && day <= 19) ->
+                ZodiacSignInfo("aries", "♈", "الحمل", "Aries", 0xFFE11D48)
+            (month == 4 && day >= 20) || (month == 5 && day <= 20) ->
+                ZodiacSignInfo("taurus", "♉", "الثور", "Taurus", 0xFF16A34A)
+            (month == 5 && day >= 21) || (month == 6 && day <= 20) ->
+                ZodiacSignInfo("gemini", "♊", "الجوزاء", "Gemini", 0xFFD97706)
+            (month == 6 && day >= 21) || (month == 7 && day <= 22) ->
+                ZodiacSignInfo("cancer", "♋", "السرطان", "Cancer", 0xFF0284C7)
+            (month == 7 && day >= 23) || (month == 8 && day <= 22) ->
+                ZodiacSignInfo("leo", "♌", "الأسد", "Leo", 0xFFEA580C)
+            (month == 8 && day >= 23) || (month == 9 && day <= 22) ->
+                ZodiacSignInfo("virgo", "♍", "العذراء", "Virgo", 0xFF0D9488)
+            (month == 9 && day >= 23) || (month == 10 && day <= 22) ->
+                ZodiacSignInfo("libra", "♎", "الميزان", "Libra", 0xFFDB2777)
+            (month == 10 && day >= 23) || (month == 11 && day <= 21) ->
+                ZodiacSignInfo("scorpio", "♏", "العقرب", "Scorpio", 0xFF7C3AED)
+            (month == 11 && day >= 22) || (month == 12 && day <= 21) ->
+                ZodiacSignInfo("sagittarius", "♐", "القوس", "Sagittarius", 0xFF9333EA)
+            (month == 12 && day >= 22) || (month == 1 && day <= 19) ->
+                ZodiacSignInfo("capricorn", "♑", "الجدي", "Capricorn", 0xFF475569)
+            (month == 1 && day >= 20) || (month == 2 && day <= 18) ->
+                ZodiacSignInfo("aquarius", "♒", "الدلو", "Aquarius", 0xFF2563EB)
+            else ->
+                ZodiacSignInfo("pisces", "♓", "الحوت", "Pisces", 0xFF0891B2)
+        }
+    }
+
+    fun formatDate12h(millis: Long): String {
+        val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+        return sdf.format(Date(millis))
+    }
+
+    fun formatTime12h(millis: Long, isArabic: Boolean): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+        val hour24 = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val isPm = hour24 >= 12
+        val hour12 = when {
+            hour24 == 0 -> 12
+            hour24 > 12 -> hour24 - 12
+            else -> hour24
+        }
+        val suffix = if (isArabic) (if (isPm) "م" else "ص") else (if (isPm) "PM" else "AM")
+        return String.format(Locale.US, "%02d:%02d %s", hour12, minute, suffix)
+    }
+
+    fun formatDateTime12h(millis: Long, isArabic: Boolean): String {
+        return "${formatDate12h(millis)} • ${formatTime12h(millis, isArabic)}"
+    }
+
+    fun formatDayHeaderWithWeekday(epochDay: Long, isArabic: Boolean): String {
+        val locale = if (isArabic) Locale.forLanguageTag("ar") else Locale.ENGLISH
+        val utcMillis = epochDayToUtcMillis(epochDay)
+        val weekday = SimpleDateFormat("EEEE", locale).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(utcMillis))
+        val dayNum = SimpleDateFormat("d", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(utcMillis))
+        val monthName = SimpleDateFormat("MMMM", locale).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(utcMillis))
+        return "$weekday $dayNum $monthName"
+    }
+
+    fun formatTimeMinutes(timeMinutes: Int, isArabic: Boolean = false): String {
         val safe = timeMinutes.coerceIn(0, 23 * 60 + 59)
         val h24 = safe / 60
         val min = safe % 60
-        return String.format(Locale.US, "%02d:%02d", h24, min)
+        val isPm = h24 >= 12
+        val h12 = when {
+            h24 == 0 -> 12
+            h24 > 12 -> h24 - 12
+            else -> h24
+        }
+        val suffix = if (isArabic) (if (isPm) "م" else "ص") else (if (isPm) "PM" else "AM")
+        return String.format(Locale.US, "%02d:%02d %s", h12, min, suffix)
     }
 
     fun isDaytimeLocalHour(

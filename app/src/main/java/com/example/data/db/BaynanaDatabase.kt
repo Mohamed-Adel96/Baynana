@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActivityNotificationEntity::class,
         PendingSyncEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class BaynanaDatabase : RoomDatabase() {
@@ -63,6 +63,15 @@ abstract class BaynanaDatabase : RoomDatabase() {
             if (!hasColumn(db, "memory_photos", "isFavorite")) {
                 db.execSQL("ALTER TABLE memory_photos ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
             }
+            if (!hasColumn(db, "chat_messages", "isEdited")) {
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN isEdited INTEGER NOT NULL DEFAULT 0")
+            }
+            if (!hasColumn(db, "chat_messages", "editedAt")) {
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN editedAt INTEGER NOT NULL DEFAULT 0")
+            }
+            if (!hasColumn(db, "calendar_items", "createdAt")) {
+                db.execSQL("ALTER TABLE calendar_items ADD COLUMN createdAt INTEGER NOT NULL DEFAULT 0")
+            }
             db.execSQL("CREATE TABLE IF NOT EXISTS custom_albums (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, coverPath TEXT, updatedAt INTEGER NOT NULL)")
         }
 
@@ -78,6 +87,12 @@ abstract class BaynanaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureSchemaIntegrityColumns(db)
+            }
+        }
+
         @Volatile
         private var INSTANCE: BaynanaDatabase? = null
 
@@ -88,7 +103,7 @@ abstract class BaynanaDatabase : RoomDatabase() {
                     BaynanaDatabase::class.java,
                     "baynana_couple.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

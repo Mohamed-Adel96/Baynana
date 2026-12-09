@@ -1,11 +1,15 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +19,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,6 +29,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,6 +101,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -107,6 +115,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -129,6 +138,8 @@ import com.example.ui.i18n.EnglishStrings
 import com.example.ui.screens.AppLockScreen
 import com.example.ui.screens.BaynanaIntroVideoSplash
 import com.example.ui.screens.CalendarScreen
+import com.example.ui.screens.CallLogScreen
+import com.example.ui.screens.ChatFavoritesScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LoveLettersScreen
@@ -141,7 +152,9 @@ import com.example.ui.screens.PairingSuccessHeartsScreen
 import com.example.ui.screens.ProfileAndSettingsScreen
 import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.SasVerificationDialog
+import com.example.ui.screens.UnpairChoiceFullScreen
 import com.example.ui.screens.VoiceCallOverlay
+import com.example.ui.stickers.RomanticSticker
 import com.example.ui.theme.BaynanaTheme
 import com.example.ui.theme.HeartGlow
 import kotlinx.coroutines.delay
@@ -155,6 +168,15 @@ private const val ROUTE_MEMORIES = "memories"
 private const val ROUTE_CALENDAR = "calendar"
 private const val ROUTE_PROFILE = "profile"
 private const val ROUTE_LOVE_LETTERS = "love_letters"
+private const val ROUTE_CALL_LOG = "call_log"
+private const val ROUTE_FAVORITES = "favorites"
+private const val ROUTE_UNPAIR_CHOICE = "unpair_choice"
+
+private enum class SplashStage {
+    LOGO,
+    VIDEO,
+    DONE
+}
 
 private enum class OnboardingStep {
     WALKTHROUGH,
@@ -182,6 +204,9 @@ private data class SkyHeartParticle(
 class MainActivity : FragmentActivity() {
     private var intentRouteState by mutableStateOf<String?>(null)
     private var intentIncomingCallState by mutableStateOf(false)
+    private val activityVm: BaynanaViewModel by lazy {
+        ViewModelProvider(this)[BaynanaViewModel::class.java]
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -189,6 +214,7 @@ class MainActivity : FragmentActivity() {
         handleLaunchIntent(intent)
         setContent {
             BaynanaRootApp(
+                vm = activityVm,
                 pendingOpenRoute = intentRouteState,
                 pendingIncomingCall = intentIncomingCallState,
                 onConsumeOpenRoute = {
@@ -197,6 +223,16 @@ class MainActivity : FragmentActivity() {
                 }
             )
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) &&
+            activityVm.p2pState.value.callStatus == VoiceCallStatus.INCOMING_RINGING
+        ) {
+            activityVm.p2p.voiceCallEngine.muteIncomingRingtone()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -229,6 +265,8 @@ fun BaynanaRootApp(
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
+    val callLogs by vm.callLogs.collectAsStateWithLifecycle()
+    val partnerTyping by vm.partnerTyping.collectAsStateWithLifecycle()
     val favoriteMedia by vm.favoriteMediaMessages.collectAsStateWithLifecycle()
     val loveLetters by vm.loveLetters.collectAsStateWithLifecycle()
     val memories by vm.memories.collectAsStateWithLifecycle()
@@ -267,7 +305,14 @@ fun BaynanaRootApp(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
-    var showSplash by remember { mutableStateOf(true) }
+    var splashStage by remember { mutableStateOf(SplashStage.LOGO) }
+    val showSplash = splashStage != SplashStage.DONE
+    LaunchedEffect(splashStage) {
+        if (splashStage == SplashStage.LOGO) {
+            delay(800L)
+            splashStage = SplashStage.VIDEO
+        }
+    }
     var onboardingStep by remember { mutableStateOf(OnboardingStep.WALKTHROUGH) }
     var showInitialPairingFlow by remember { mutableStateOf(false) }
     var showPairingSuccessScreen by remember { mutableStateOf(false) }
@@ -491,12 +536,70 @@ fun BaynanaRootApp(
         }
     }
 
+    val screenShareLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val dataIntent = res.data
+        if (res.resultCode == Activity.RESULT_OK && dataIntent != null) {
+            vm.p2p.setScreenSharingActive(true)
+            BaynanaBackgroundService.startScreenShare(context, res.resultCode, dataIntent)
+        }
+    }
+
+    val triggerScreenShare = {
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mpm != null) {
+            screenShareLauncher.launch(mpm.createScreenCaptureIntent())
+        }
+    }
+
+    LaunchedEffect(p2pState.callStatus) {
+        if (p2pState.callStatus == VoiceCallStatus.IDLE) {
+            if (BaynanaBackgroundService.isScreenSharingActive || p2pState.isScreenSharing) {
+                BaynanaBackgroundService.stopScreenShare(context)
+                vm.p2p.setScreenSharingActive(false)
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         BaynanaTheme(themeMode = settings.themeMode, isArabic = isArabic) {
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
-                    showSplash -> {
-                        BaynanaIntroVideoSplash(onFinished = { showSplash = false })
+                    splashStage == SplashStage.LOGO -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(116.dp)
+                                        .clip(RoundedCornerShape(32.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                        contentDescription = strings.appName,
+                                        modifier = Modifier.size(96.dp)
+                                    )
+                                }
+                                Text(
+                                    text = strings.appName,
+                                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    splashStage == SplashStage.VIDEO -> {
+                        BaynanaIntroVideoSplash(onFinished = { splashStage = SplashStage.DONE })
                     }
                     !settings.onboardingCompleted -> {
                         when (onboardingStep) {
@@ -645,10 +748,16 @@ fun BaynanaRootApp(
                             isHomeShowcaseMode = false
                         }
 
+                        val fullScreenSubRoutes = setOf(
+                            ROUTE_LOVE_LETTERS,
+                            ROUTE_CALL_LOG,
+                            ROUTE_FAVORITES,
+                            ROUTE_UNPAIR_CHOICE
+                        )
                         BackHandler(
                             enabled = !isHomeShowcaseMode &&
                                 currentRoute != ROUTE_HOME &&
-                                currentRoute != ROUTE_LOVE_LETTERS &&
+                                currentRoute !in fullScreenSubRoutes &&
                                 !showPairingSheet &&
                                 !partnerDisconnectPrompt
                         ) {
@@ -668,7 +777,7 @@ fun BaynanaRootApp(
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val useRail = maxWidth >= 600.dp
                             val imeVisible = WindowInsets.isImeVisible
-                            val showNavChrome = currentRoute != ROUTE_LOVE_LETTERS &&
+                            val showNavChrome = currentRoute !in fullScreenSubRoutes &&
                                 !(isHomeShowcaseMode && currentRoute == ROUTE_HOME)
 
                             Scaffold(
@@ -693,7 +802,15 @@ fun BaynanaRootApp(
                                                         selected = currentRoute == tab.route,
                                                         onClick = { navigateToTab(tab.route) },
                                                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                        label = {
+                                                            Text(
+                                                                tab.label,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                fontSize = 11.sp,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        },
                                                         modifier = Modifier.testTag(tab.testTag)
                                                     )
                                                 }
@@ -749,7 +866,15 @@ fun BaynanaRootApp(
                                                         selected = currentRoute == tab.route,
                                                         onClick = { navigateToTab(tab.route) },
                                                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                        label = {
+                                                            Text(
+                                                                tab.label,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                fontSize = 11.sp,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        },
                                                         modifier = Modifier.testTag(tab.testTag)
                                                     )
                                                 }
@@ -760,10 +885,10 @@ fun BaynanaRootApp(
                                     NavHost(
                                         navController = navController,
                                         startDestination = ROUTE_HOME,
-                                        enterTransition = { fadeIn(animationSpec = tween(140)) },
-                                        exitTransition = { fadeOut(animationSpec = tween(110)) },
-                                        popEnterTransition = { fadeIn(animationSpec = tween(140)) },
-                                        popExitTransition = { fadeOut(animationSpec = tween(110)) },
+                                        enterTransition = { EnterTransition.None },
+                                        exitTransition = { ExitTransition.None },
+                                        popEnterTransition = { EnterTransition.None },
+                                        popExitTransition = { ExitTransition.None },
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         composable(ROUTE_HOME) {
@@ -790,12 +915,15 @@ fun BaynanaRootApp(
                                                 },
                                                 onStartVoiceCall = triggerVoiceCall,
                                                 onStartVideoCall = triggerVideoCall,
+                                                onOpenCallLog = { navController.navigate(ROUTE_CALL_LOG) },
                                                 onOpenCalendarTab = { navigateToTab(ROUTE_CALENDAR) },
                                                 onPinSpecialDay = vm::pinSpecialDayToHome,
                                                 onAddCoverPhotos = vm::addHomeCoverUris,
                                                 onSaveEditedCover = vm::saveEditedHomeCover,
                                                 onRemoveCoverPhoto = vm::removeHomeCover,
                                                 onSetCoverMode = vm::setHomeCoverMode,
+                                                onSetFloatingHearts = vm::setFloatingHomeHearts,
+                                                onClearPendingHeartPulse = vm::clearPendingHeartPulseForHome,
                                                 onResetCover = vm::resetHomeCover,
                                                 onRequestOpenEditProfile = {
                                                     openEditProfileTrigger++
@@ -836,6 +964,7 @@ fun BaynanaRootApp(
                                                 p2pState = p2pState,
                                                 messages = messages,
                                                 favoriteMessages = favoriteMedia,
+                                                partnerTyping = partnerTyping,
                                                 isRecordingAudio = isRecordingAudio,
                                                 voiceNoteRecorder = vm.voiceNoteRecorder,
                                                 onSendText = { txt, replyId ->
@@ -857,14 +986,18 @@ fun BaynanaRootApp(
                                                 onSendVideo = vm::sendVideoInChat,
                                                 onSendFile = vm::sendFileInChat,
                                                 onToggleVoiceRecord = vm::toggleVoiceRecording,
+                                                onCancelVoiceRecord = vm::cancelVoiceRecording,
                                                 onStartVoiceCall = triggerVoiceCall,
                                                 onStartVideoCall = triggerVideoCall,
                                                 onSaveGifSelfie = vm::saveGifSelfieBurst,
+                                                onEditMessage = vm::editChatMessage,
                                                 onRecallMessage = vm::recallMessageForBoth,
                                                 onDeleteLocal = vm::deleteMessageLocally,
                                                 onToggleFavorite = vm::toggleMessageFavorite,
                                                 onUpdateChatToggles = vm::setChatToggles,
-                                                onToggleStickerPack = vm::toggleStickerPack
+                                                onToggleStickerPack = vm::toggleStickerPack,
+                                                onTypingChanged = vm::sendTyping,
+                                                onOpenFavoritesScreen = { navController.navigate(ROUTE_FAVORITES) }
                                             )
                                         }
 
@@ -904,7 +1037,8 @@ fun BaynanaRootApp(
                                                     exportItemToSystemCalendar(context, item)
                                                 },
                                                 holidayCountries = settings.holidayCountries,
-                                                onToggleHolidayCountry = vm::toggleHolidayCountry
+                                                onToggleHolidayCountry = vm::toggleHolidayCountry,
+                                                pairingAnchorMs = settings.lastPairedAt
                                             )
                                         }
 
@@ -917,6 +1051,7 @@ fun BaynanaRootApp(
                                                 myPublicKeyBase64 = myPublicKeyBase64,
                                                 partnerPublicKeyBase64 = vm.crypto.getSavedPartnerPublicKey(),
                                                 openEditProfileTrigger = openEditProfileTrigger,
+                                                onEditProfileTriggerConsumed = { openEditProfileTrigger = 0 },
                                                 onSelectThemeMode = vm::setThemeMode,
                                                 onSelectLanguageMode = vm::setLanguageMode,
                                                 onSaveProfile = vm::updateProfileAndSync,
@@ -926,6 +1061,9 @@ fun BaynanaRootApp(
                                                 onToggleStickerSuggestions = { enabled ->
                                                     vm.setChatToggles(settings.walkieTalkieMode, enabled)
                                                 },
+                                                onSelectCustomRingtone = vm::setCustomRingtoneFromUri,
+                                                onResetCustomRingtone = { vm.setCustomRingtoneFromUri(null) },
+                                                onOpenUnpairScreen = { navController.navigate(ROUTE_UNPAIR_CHOICE) },
                                                 onExportEncryptedBackup = { uri, pass ->
                                                     vm.exportEncryptedBackup(
                                                         uri = uri,
@@ -1001,6 +1139,68 @@ fun BaynanaRootApp(
                                                 onBack = { navController.popBackStack() }
                                             )
                                         }
+
+                                        composable(ROUTE_CALL_LOG) {
+                                            BackHandler { navController.popBackStack() }
+                                            CallLogScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                partnerName = settings.partnerCustomNickname.ifBlank {
+                                                    formatNameWithNickname(
+                                                        settings.partnerName,
+                                                        settings.partnerNickname,
+                                                        if (isArabic) "شريكي" else "Partner"
+                                                    )
+                                                },
+                                                callLogs = callLogs,
+                                                onRedialCall = { isVideo ->
+                                                    if (isVideo) triggerVideoCall() else triggerVoiceCall()
+                                                },
+                                                onDeleteCallLogs = vm::deleteCallLogs,
+                                                onBack = { navController.popBackStack() }
+                                            )
+                                        }
+
+                                        composable(ROUTE_FAVORITES) {
+                                            BackHandler { navController.popBackStack() }
+                                            ChatFavoritesScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                favoriteMessages = favoriteMedia,
+                                                onToggleFavorite = vm::toggleMessageFavorite,
+                                                onSendSticker = { sticker ->
+                                                    vm.sendChatMessage(
+                                                        msgType = "STICKER",
+                                                        text = sticker.emoji,
+                                                        stickerId = sticker.id
+                                                    )
+                                                    navController.popBackStack()
+                                                },
+                                                onBack = { navController.popBackStack() }
+                                            )
+                                        }
+
+                                        composable(ROUTE_UNPAIR_CHOICE) {
+                                            BackHandler { navController.popBackStack() }
+                                            UnpairChoiceFullScreen(
+                                                strings = strings,
+                                                onUnpairKeepLocalData = {
+                                                    navController.popBackStack()
+                                                    vm.p2p.unpairKeepLocalData()
+                                                    showInitialPairingFlow = true
+                                                },
+                                                onUnpairAndWipeAllData = {
+                                                    navController.popBackStack()
+                                                    vm.disconnectAndWipeAllData {
+                                                        onboardingStep = OnboardingStep.WALKTHROUGH
+                                                        showInitialPairingFlow = false
+                                                        showPairingSheet = false
+                                                        showPairingSuccessScreen = false
+                                                    }
+                                                },
+                                                onBack = { navController.popBackStack() }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1019,12 +1219,13 @@ fun BaynanaRootApp(
                         )
                     },
                     partnerAvatarPath = settings.partnerAvatarPath,
-                    isPartnerOnline = p2pState.isConnected,
+                    isPartnerOnline = p2pState.isPartnerOnline,
                     callStatus = p2pState.callStatus,
                     callStartedAtMs = p2pState.callStartedAtMs,
                     isVideoCall = p2pState.isVideoCall,
                     isLocalVideoEnabled = p2pState.isLocalVideoEnabled,
                     isRemoteVideoEnabled = p2pState.isRemoteVideoEnabled,
+                    isScreenSharing = p2pState.isScreenSharing,
                     isFrontCamera = p2pState.isFrontCamera,
                     remoteVideoFrame = remoteVideoFrame,
                     isMuted = isMuted,
@@ -1035,6 +1236,11 @@ fun BaynanaRootApp(
                     onToggleSpeaker = vm.p2p.voiceCallEngine::toggleSpeaker,
                     onToggleVideo = handleToggleCallVideo,
                     onSwitchCamera = vm.p2p::switchCallCamera,
+                    onStartScreenShare = triggerScreenShare,
+                    onStopScreenShare = {
+                        BaynanaBackgroundService.stopScreenShare(context)
+                        vm.p2p.setScreenSharingActive(false)
+                    },
                     onLocalVideoFrame = vm.p2p::sendVideoFrame
                 )
 
@@ -1491,10 +1697,12 @@ private fun HeartChatNavBarItem(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp
             ),
             color = labelColor,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }

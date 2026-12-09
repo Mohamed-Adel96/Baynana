@@ -1,43 +1,87 @@
 package com.example.core.service
 
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
 import com.example.BaynanaApplication
-import com.example.core.time.EpochDayUtils
 import com.example.data.prefs.LanguageMode
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 class BaynanaBackgroundService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+    private val frameSeq = AtomicLong(1L)
+    @Volatile private var lastCapturedFrameMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as? BaynanaApplication ?: return START_NOT_STICKY
         val container = app.container
-        postForeground(container)
-        serviceScope.launch {
-            runCatching {
-                refreshDayCountAndNotification(container)
+        val action = intent?.action.orEmpty()
+
+        if (action == ACTION_START_SCREEN_SHARE) {
+            val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                ?: Activity.RESULT_CANCELED
+            @Suppress("DEPRECATION")
+            val dataIntent: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent?.getParcelableExtra(EXTRA_DATA_INTENT, Intent::class.java)
+            } else {
+                intent?.getParcelableExtra(EXTRA_DATA_INTENT)
             }
+            if (resultCode == Activity.RESULT_OK && dataIntent != null) {
+                isScreenSharingActive = true
+                postForeground(container, includeMediaProjection = true)
+                startProjectionCapture(container, resultCode, dataIntent)
+                return START_STICKY
+            }
+        } else if (action == ACTION_STOP_SCREEN_SHARE) {
+            stopProjectionCapture(container)
+            val settings = container.latestSettingsSnapshot()
+            if (!(settings.webAccessEnabled && settings.onboardingCompleted)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            postForeground(container, includeMediaProjection = false)
+            return START_STICKY
         }
-        container.p2p.startLocalServices()
+
         val settings = container.latestSettingsSnapshot()
-        if (settings.webAccessEnabled && settings.onboardingCompleted) {
+        val webShouldRun = settings.webAccessEnabled && settings.onboardingCompleted
+        if (!webShouldRun && !isScreenSharingActive) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        postForeground(container, includeMediaProjection = isScreenSharingActive)
+        if (webShouldRun) {
             container.webPortal.start()
         }
         return START_STICKY
@@ -48,12 +92,10 @@ class BaynanaBackgroundService : Service() {
         val container = app?.container
         if (container != null) {
             val settings = container.latestSettingsSnapshot()
-            val shouldKeepAlive = settings.onboardingCompleted && (settings.webAccessEnabled || settings.isPaired)
-            if (shouldKeepAlive) {
+            val shouldKeepWebAlive = settings.onboardingCompleted && settings.webAccessEnabled
+            if (shouldKeepWebAlive) {
                 container.p2p.startLocalServices()
-                if (settings.webAccessEnabled) {
-                    container.webPortal.start()
-                }
+                container.webPortal.start()
                 scheduleRestartPing(applicationContext)
             }
         }
@@ -61,11 +103,12 @@ class BaynanaBackgroundService : Service() {
     }
 
     override fun onDestroy() {
-        serviceScope.cancel()
+        val app = application as? BaynanaApplication
+        stopProjectionCapture(app?.container)
         super.onDestroy()
     }
 
-    private fun postForeground(container: BaynanaAppContainer, dayCounterSummary: String? = null) {
+    private fun postForeground(container: BaynanaAppContainer, includeMediaProjection: Boolean) {
         val settings = container.latestSettingsSnapshot()
         val isArabic = when (settings.languageMode) {
             LanguageMode.AR_EG -> true
@@ -76,71 +119,151 @@ class BaynanaBackgroundService : Service() {
         val webUrl = (p2pState.localIp ?: p2pState.zeroTierIp)?.let { ip ->
             "http://$ip:${container.webPortal.serverPort.value}"
         }
+        val webOn = settings.webAccessEnabled && settings.onboardingCompleted
         val notif = container.notificationHelper.buildForegroundServiceNotification(
             isArabic = isArabic,
-            isPartnerConnected = p2pState.isConnected,
-            webAccessEnabled = settings.webAccessEnabled && settings.onboardingCompleted,
+            webAccessEnabled = webOn,
             webUrl = webUrl,
-            dayCounterSummary = dayCounterSummary
+            isScreenSharing = includeMediaProjection
         )
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    BaynanaNotificationHelper.NOTIF_ID_SERVICE,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                )
+                val serviceType = when {
+                    includeMediaProjection && webOn ->
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    includeMediaProjection ->
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    else ->
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                }
+                startForeground(BaynanaNotificationHelper.NOTIF_ID_SERVICE, notif, serviceType)
             } else {
                 startForeground(BaynanaNotificationHelper.NOTIF_ID_SERVICE, notif)
             }
         }
     }
 
-    private suspend fun refreshDayCountAndNotification(container: BaynanaAppContainer) {
-        val settings = container.latestSettingsSnapshot()
-        val isArabic = when (settings.languageMode) {
-            LanguageMode.AR_EG -> true
-            LanguageMode.EN -> false
-            LanguageMode.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
-        }
-        val summary = if (settings.previewDayCountInNotif && settings.onboardingCompleted) {
-            val allCal = runCatching { container.db.calendarDao().getAllItems() }.getOrDefault(emptyList())
-            val mainSpecial = allCal.firstOrNull { it.kind == "SPECIAL_DAY" && it.showOnHome }
-                ?: allCal.firstOrNull { it.kind == "SPECIAL_DAY" }
-            mainSpecial?.let { item ->
-                val now = System.currentTimeMillis()
-                val todayEpoch = EpochDayUtils.localTodayEpochDay(nowMillis = now)
-                val rawAnchor = if (item.id == "special_first_day") {
-                    settings.lastPairedAt.takeIf { it > 0L } ?: item.updatedAt
-                } else {
-                    0L
-                }
-                val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == item.epochDay) {
-                    rawAnchor
-                } else {
-                    0L
-                }
-                val cs = EpochDayUtils.computeSpecialDayCounter(
-                    epochDay = item.epochDay,
-                    countFromDayOne = item.countFromDayOne,
-                    repeatAnnually = item.repeatAnnually,
-                    todayEpochDay = todayEpoch,
-                    anchorTimestampMs = anchorMs,
-                    nowMillis = now
-                )
-                val label = when {
-                    cs.isCountdown && cs.isToday -> if (isArabic) "النهاردة 🎉" else "Today 🎉"
-                    cs.isCountdown -> if (isArabic) "فاضل ${cs.days} يوم" else "In ${cs.days}d"
-                    cs.days == 0L -> if (isArabic) "أقل من يوم" else "< 1d"
-                    else -> if (isArabic) "${cs.days} يوم" else "${cs.days}d"
-                }
-                "${item.title}: $label"
+    private fun startProjectionCapture(
+        container: BaynanaAppContainer,
+        resultCode: Int,
+        data: Intent
+    ) {
+        stopProjectionCapture(null)
+        runCatching {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = mpm.getMediaProjection(resultCode, data) ?: run {
+                isScreenSharingActive = false
+                container.p2p.setScreenSharingActive(false)
+                return
             }
-        } else null
-        postForeground(container, summary)
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            val rawW = metrics.widthPixels.coerceAtLeast(360)
+            val rawH = metrics.heightPixels.coerceAtLeast(640)
+            val scale = minOf(540f / rawW.toFloat(), 960f / rawH.toFloat(), 1f)
+            val capW = ((rawW * scale).toInt() and 0xFFFE).coerceAtLeast(240)
+            val capH = ((rawH * scale).toInt() and 0xFFFE).coerceAtLeast(320)
+            val dpi = metrics.densityDpi.coerceAtLeast(160)
+
+            val thread = HandlerThread("baynana_screen_share").apply { start() }
+            val handler = Handler(thread.looper)
+            captureThread = thread
+            captureHandler = handler
+
+            val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+            imageReader = reader
+            reader.setOnImageAvailableListener({ r ->
+                val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                try {
+                    val now = System.currentTimeMillis()
+                    if (now - lastCapturedFrameMs < 130L) return@setOnImageAvailableListener
+                    lastCapturedFrameMs = now
+                    val plane = img.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                    val pixelStride = plane.pixelStride
+                    val rowStride = plane.rowStride
+                    val rowPadding = (rowStride - pixelStride * img.width).coerceAtLeast(0)
+                    val bmpWidth = img.width + rowPadding / pixelStride.coerceAtLeast(1)
+                    val fullBmp = createBitmap(bmpWidth, img.height)
+                    fullBmp.copyPixelsFromBuffer(plane.buffer)
+                    val cropped = if (bmpWidth != img.width) {
+                        Bitmap.createBitmap(fullBmp, 0, 0, img.width, img.height).also {
+                            fullBmp.recycle()
+                        }
+                    } else {
+                        fullBmp
+                    }
+                    val baos = ByteArrayOutputStream()
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 55, baos)
+                    cropped.recycle()
+                    val bytes = baos.toByteArray()
+                    if (bytes.isNotEmpty()) {
+                        container.p2p.sendScreenShareFrame(bytes, frameSeq.incrementAndGet())
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    runCatching { img.close() }
+                }
+            }, handler)
+
+            projection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stopProjectionCapture(container)
+                    val s = container.latestSettingsSnapshot()
+                    if (!(s.webAccessEnabled && s.onboardingCompleted)) {
+                        stopSelf()
+                    } else {
+                        postForeground(container, includeMediaProjection = false)
+                    }
+                }
+            }, handler)
+
+            val display = projection.createVirtualDisplay(
+                "BaynanaScreenShare",
+                capW,
+                capH,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                handler
+            )
+            mediaProjection = projection
+            virtualDisplay = display
+            isScreenSharingActive = true
+            container.p2p.setScreenSharingActive(true)
+        }.onFailure {
+            isScreenSharingActive = false
+            container.p2p.setScreenSharingActive(false)
+        }
+    }
+
+    private fun stopProjectionCapture(container: BaynanaAppContainer?) {
+        isScreenSharingActive = false
+        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        runCatching { imageReader?.close() }
+        imageReader = null
+        runCatching { mediaProjection?.stop() }
+        mediaProjection = null
+        runCatching { captureThread?.quitSafely() }
+        captureThread = null
+        captureHandler = null
+        container?.p2p?.setScreenSharingActive(false)
     }
 
     companion object {
+        const val ACTION_START_SCREEN_SHARE = "com.example.action.START_SCREEN_SHARE"
+        const val ACTION_STOP_SCREEN_SHARE = "com.example.action.STOP_SCREEN_SHARE"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_DATA_INTENT = "data_intent"
+
+        @Volatile
+        var isScreenSharingActive: Boolean = false
+            private set
+
         fun ensureStarted(context: Context) {
             runCatching {
                 val intent = Intent(context, BaynanaBackgroundService::class.java)
@@ -152,11 +275,36 @@ class BaynanaBackgroundService : Service() {
             }
         }
 
+        fun startScreenShare(context: Context, resultCode: Int, data: Intent) {
+            runCatching {
+                val intent = Intent(context, BaynanaBackgroundService::class.java).apply {
+                    action = ACTION_START_SCREEN_SHARE
+                    putExtra(EXTRA_RESULT_CODE, resultCode)
+                    putExtra(EXTRA_DATA_INTENT, data)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ContextCompat.startForegroundService(context, intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun stopScreenShare(context: Context) {
+            runCatching {
+                val intent = Intent(context, BaynanaBackgroundService::class.java).apply {
+                    action = ACTION_STOP_SCREEN_SHARE
+                }
+                context.startService(intent)
+            }
+        }
+
         fun refreshNotification(context: Context) {
             ensureStarted(context)
         }
 
         fun stop(context: Context) {
+            isScreenSharingActive = false
             runCatching {
                 context.stopService(Intent(context, BaynanaBackgroundService::class.java))
             }

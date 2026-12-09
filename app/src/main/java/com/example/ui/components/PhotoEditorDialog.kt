@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.core.graphics.toColorInt
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Title
@@ -109,6 +111,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.weather.EgyptLocationsCatalog
+import com.example.ui.stickers.RomanticStickerCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -472,6 +475,7 @@ private enum class EditorTool {
     BRUSH,
     TEXT,
     EMOJI,
+    STICKER,
     LOCATION
 }
 
@@ -502,6 +506,19 @@ private data class EmojiStickerItem(
     val scale: Float = 1f
 )
 
+private data class RomanticStickerItem(
+    val id: String = UUID.randomUUID().toString(),
+    val stickerId: String,
+    val emoji: String,
+    val labelAr: String,
+    val labelEn: String,
+    val primaryHex: Long,
+    val secondaryHex: Long,
+    val normX: Float = 0.5f,
+    val normY: Float = 0.6f,
+    val scale: Float = 1f
+)
+
 private data class LocationStickerItem(
     val id: String = UUID.randomUUID().toString(),
     val locationName: String,
@@ -514,6 +531,7 @@ private data class EditorSnapshot(
     val strokes: List<DoodleStroke>,
     val texts: List<TextStickerItem>,
     val emojis: List<EmojiStickerItem>,
+    val romanticStickers: List<RomanticStickerItem>,
     val locations: List<LocationStickerItem>
 )
 
@@ -554,6 +572,7 @@ fun PhotoEditorDialog(
     val strokes = remember { mutableStateListOf<DoodleStroke>() }
     val textStickers = remember { mutableStateListOf<TextStickerItem>() }
     val emojiStickers = remember { mutableStateListOf<EmojiStickerItem>() }
+    val romanticStickers = remember { mutableStateListOf<RomanticStickerItem>() }
     val locationStickers = remember { mutableStateListOf<LocationStickerItem>() }
 
     val undoStack = remember { mutableStateListOf<EditorSnapshot>() }
@@ -576,6 +595,7 @@ fun PhotoEditorDialog(
             strokes = strokes.toList(),
             texts = textStickers.toList(),
             emojis = emojiStickers.toList(),
+            romanticStickers = romanticStickers.toList(),
             locations = locationStickers.toList()
         )
         undoStack.add(snap)
@@ -590,6 +610,8 @@ fun PhotoEditorDialog(
         textStickers.addAll(snap.texts)
         emojiStickers.clear()
         emojiStickers.addAll(snap.emojis)
+        romanticStickers.clear()
+        romanticStickers.addAll(snap.romanticStickers)
         locationStickers.clear()
         locationStickers.addAll(snap.locations)
         selectedStickerId = null
@@ -601,6 +623,7 @@ fun PhotoEditorDialog(
             strokes = strokes.toList(),
             texts = textStickers.toList(),
             emojis = emojiStickers.toList(),
+            romanticStickers = romanticStickers.toList(),
             locations = locationStickers.toList()
         )
         redoStack.add(current)
@@ -614,6 +637,7 @@ fun PhotoEditorDialog(
             strokes = strokes.toList(),
             texts = textStickers.toList(),
             emojis = emojiStickers.toList(),
+            romanticStickers = romanticStickers.toList(),
             locations = locationStickers.toList()
         )
         undoStack.add(current)
@@ -673,8 +697,10 @@ fun PhotoEditorDialog(
                                         strokes = strokes.toList(),
                                         texts = textStickers.toList(),
                                         emojis = emojiStickers.toList(),
+                                        romanticStickers = romanticStickers.toList(),
                                         locations = locationStickers.toList(),
-                                        canvasSize = canvasSize
+                                        canvasSize = canvasSize,
+                                        isArabic = isArabic
                                     )
                                 }
                                 isSaving = false
@@ -852,6 +878,59 @@ fun PhotoEditorDialog(
                                     }
                                 }
 
+                                // Romantic Stickers
+                                romanticStickers.forEachIndexed { idx, stk ->
+                                    val isSelected = selectedStickerId == stk.id
+                                    DraggableStickerContainer(
+                                        normX = stk.normX,
+                                        normY = stk.normY,
+                                        boxWidthPx = boxW,
+                                        boxHeightPx = boxH,
+                                        isSelected = isSelected,
+                                        onTap = { selectedStickerId = stk.id },
+                                        onTransform = { dx, dy, zoom ->
+                                            val cur = romanticStickers.getOrNull(idx) ?: return@DraggableStickerContainer
+                                            romanticStickers[idx] = cur.copy(
+                                                normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                scale = (cur.scale * zoom).coerceIn(0.55f, 2.8f)
+                                            )
+                                        }
+                                    ) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides contentDir) {
+                                            Surface(
+                                                color = Color(stk.secondaryHex).copy(alpha = 0.94f),
+                                                shape = RoundedCornerShape((18 * stk.scale).dp),
+                                                shadowElevation = 4.dp,
+                                                border = androidx.compose.foundation.BorderStroke(
+                                                    width = (1.5f * stk.scale).dp,
+                                                    color = Color(stk.primaryHex).copy(alpha = 0.85f)
+                                                )
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = (12 * stk.scale).dp,
+                                                        vertical = (7 * stk.scale).dp
+                                                    )
+                                                ) {
+                                                    Text(
+                                                        text = stk.emoji,
+                                                        fontSize = (28f * stk.scale).sp
+                                                    )
+                                                    Text(
+                                                        text = if (isArabic) stk.labelAr else stk.labelEn,
+                                                        color = Color(stk.primaryHex),
+                                                        fontSize = (13f * stk.scale).sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // Rich Social-Media Text Stickers
                                 textStickers.forEachIndexed { idx, item ->
                                     val isSelected = selectedStickerId == item.id
@@ -906,7 +985,7 @@ fun PhotoEditorDialog(
                                 IconButton(
                                     onClick = {
                                         pushUndoCheckpoint()
-                                        resizeSticker(selectedStickerId!!, 0.85f, textStickers, emojiStickers, locationStickers)
+                                        resizeSticker(selectedStickerId!!, 0.85f, textStickers, emojiStickers, romanticStickers, locationStickers)
                                     }
                                 ) {
                                     Icon(Icons.Default.Remove, contentDescription = "Smaller", tint = Color.White)
@@ -919,7 +998,7 @@ fun PhotoEditorDialog(
                                 IconButton(
                                     onClick = {
                                         pushUndoCheckpoint()
-                                        resizeSticker(selectedStickerId!!, 1.18f, textStickers, emojiStickers, locationStickers)
+                                        resizeSticker(selectedStickerId!!, 1.18f, textStickers, emojiStickers, romanticStickers, locationStickers)
                                     }
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = "Larger", tint = Color.White)
@@ -942,6 +1021,7 @@ fun PhotoEditorDialog(
                                         pushUndoCheckpoint()
                                         textStickers.removeAll { it.id == selectedStickerId }
                                         emojiStickers.removeAll { it.id == selectedStickerId }
+                                        romanticStickers.removeAll { it.id == selectedStickerId }
                                         locationStickers.removeAll { it.id == selectedStickerId }
                                         selectedStickerId = null
                                     }
@@ -1013,6 +1093,64 @@ fun PhotoEditorDialog(
                                                 }
                                         ) {
                                             Text(emoji, fontSize = 26.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Romantic Stickers Tray (only when Sticker tool is active)
+                    if (activeTool == EditorTool.STICKER) {
+                        Surface(
+                            color = Color(0xFF211C1F),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                                    .testTag("photo_editor_sticker_grid")
+                            ) {
+                                items(RomanticStickerCatalog.allStickers, key = { it.id }) { stk ->
+                                    Surface(
+                                        color = Color(stk.secondaryHex),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                pushUndoCheckpoint()
+                                                val created = RomanticStickerItem(
+                                                    stickerId = stk.id,
+                                                    emoji = stk.emoji,
+                                                    labelAr = stk.labelAr,
+                                                    labelEn = stk.labelEn,
+                                                    primaryHex = stk.primaryHex,
+                                                    secondaryHex = stk.secondaryHex
+                                                )
+                                                romanticStickers.add(created)
+                                                selectedStickerId = created.id
+                                                activeTool = EditorTool.NONE
+                                            }
+                                            .testTag("photo_editor_sticker_${stk.id}")
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                        ) {
+                                            Text(stk.emoji, fontSize = 24.sp)
+                                            Text(
+                                                text = if (isArabic) stk.labelAr else stk.labelEn,
+                                                color = Color(stk.primaryHex),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }
@@ -1111,6 +1249,18 @@ fun PhotoEditorDialog(
                                 Icons.Default.EmojiEmotions,
                                 contentDescription = "Emoji",
                                 tint = if (activeTool == EditorTool.EMOJI || emojiStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                activeTool = if (activeTool == EditorTool.STICKER) EditorTool.NONE else EditorTool.STICKER
+                            },
+                            modifier = Modifier.testTag("photo_editor_stickers")
+                        ) {
+                            Icon(
+                                Icons.Default.Favorite,
+                                contentDescription = if (isArabic) "ملصقات" else "Stickers",
+                                tint = if (activeTool == EditorTool.STICKER || romanticStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White
                             )
                         }
                         IconButton(
@@ -1536,6 +1686,7 @@ private fun resizeSticker(
     factor: Float,
     texts: MutableList<TextStickerItem>,
     emojis: MutableList<EmojiStickerItem>,
+    romanticStickers: MutableList<RomanticStickerItem>,
     locations: MutableList<LocationStickerItem>
 ) {
     val tIdx = texts.indexOfFirst { it.id == id }
@@ -1548,6 +1699,12 @@ private fun resizeSticker(
     if (eIdx >= 0) {
         val cur = emojis[eIdx]
         emojis[eIdx] = cur.copy(scale = (cur.scale * factor).coerceIn(0.45f, 3.4f))
+        return
+    }
+    val rIdx = romanticStickers.indexOfFirst { it.id == id }
+    if (rIdx >= 0) {
+        val cur = romanticStickers[rIdx]
+        romanticStickers[rIdx] = cur.copy(scale = (cur.scale * factor).coerceIn(0.55f, 2.8f))
         return
     }
     val lIdx = locations.indexOfFirst { it.id == id }
@@ -1581,8 +1738,10 @@ private fun renderAndSaveEditedBitmap(
     strokes: List<DoodleStroke>,
     texts: List<TextStickerItem>,
     emojis: List<EmojiStickerItem>,
+    romanticStickers: List<RomanticStickerItem>,
     locations: List<LocationStickerItem>,
-    canvasSize: IntSize
+    canvasSize: IntSize,
+    isArabic: Boolean
 ): String? {
     return runCatching {
         val outBmp = base.copy(Bitmap.Config.ARGB_8888, true)
@@ -1615,7 +1774,7 @@ private fun renderAndSaveEditedBitmap(
             val cy = loc.normY * outBmp.height
             val label = "📍 ${loc.locationName}"
             val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.parseColor("#1F1B1D")
+                color = "#1F1B1D".toColorInt()
                 textSize = (outBmp.width * 0.042f * loc.scale).coerceAtLeast(24f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
@@ -1647,6 +1806,51 @@ private fun renderAndSaveEditedBitmap(
             }
             val baseline = cy - (emoPaint.descent() + emoPaint.ascent()) / 2f
             canvas.drawText(emo.emoji, cx, baseline, emoPaint)
+        }
+
+        // Draw Romantic Stickers
+        romanticStickers.forEach { stk ->
+            val cx = stk.normX * outBmp.width
+            val cy = stk.normY * outBmp.height
+            val label = if (isArabic) stk.labelAr else stk.labelEn
+            val emojiPx = (minOf(outBmp.width, outBmp.height) * 0.085f * stk.scale).coerceAtLeast(30f)
+            val labelPx = (minOf(outBmp.width, outBmp.height) * 0.036f * stk.scale).coerceAtLeast(20f)
+            val emoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = emojiPx
+                textAlign = Paint.Align.CENTER
+            }
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = stk.primaryHex.toInt()
+                textSize = labelPx
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val maxTxtW = maxOf(emoPaint.measureText(stk.emoji), labelPaint.measureText(label))
+            val padH = labelPx * 0.85f
+            val padV = labelPx * 0.55f
+            val cardW = maxTxtW + padH * 2f
+            val cardH = emojiPx + labelPx * 1.35f + padV * 2f
+            val rect = RectF(cx - cardW / 2f, cy - cardH / 2f, cx + cardW / 2f, cy + cardH / 2f)
+            val radius = (cardH * 0.28f)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = stk.secondaryHex.toInt()
+                alpha = 242
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = stk.primaryHex.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = (labelPx * 0.12f).coerceAtLeast(3f)
+            }
+            canvas.drawRoundRect(rect, radius, radius, bgPaint)
+            canvas.drawRoundRect(rect, radius, radius, borderPaint)
+
+            val emoCenterY = rect.top + padV + emojiPx * 0.52f
+            val emoBaseline = emoCenterY - (emoPaint.descent() + emoPaint.ascent()) / 2f
+            canvas.drawText(stk.emoji, cx, emoBaseline, emoPaint)
+
+            val lblCenterY = rect.bottom - padV - labelPx * 0.45f
+            val lblBaseline = lblCenterY - (labelPaint.descent() + labelPaint.ascent()) / 2f
+            canvas.drawText(label, cx, lblBaseline, labelPaint)
         }
 
         // Draw Rich Social-Media Text Stickers

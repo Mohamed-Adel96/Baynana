@@ -9,10 +9,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -44,6 +48,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Cake
@@ -57,7 +63,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -78,6 +84,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MenuAnchorType
+import androidx.core.net.toUri
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -174,6 +182,7 @@ fun ProfileAndSettingsScreen(
     myPublicKeyBase64: String,
     partnerPublicKeyBase64: String?,
     openEditProfileTrigger: Int = 0,
+    onEditProfileTriggerConsumed: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectLanguageMode: (LanguageMode) -> Unit,
     onSaveProfile: (
@@ -197,6 +206,9 @@ fun ProfileAndSettingsScreen(
     onUpdateExtraSettings: (tempUnit: String, photoQuality: String, previewDayCount: Boolean) -> Unit,
     onUpdateAlertSettings: (notifyChat: Boolean, notifyCalls: Boolean, notifyCalendar: Boolean, notifyHeartPulse: Boolean, loginAlertEnabled: Boolean) -> Unit = { _, _, _, _, _ -> },
     onToggleStickerSuggestions: (Boolean) -> Unit = {},
+    onSelectCustomRingtone: (Uri) -> Unit = {},
+    onResetCustomRingtone: () -> Unit = {},
+    onOpenUnpairScreen: () -> Unit = {},
     onExportEncryptedBackup: (Uri, String) -> Unit,
     onRestoreEncryptedBackup: (Uri, String) -> Unit,
     onExportChatTxt: (Uri) -> Unit = {},
@@ -220,7 +232,6 @@ fun ProfileAndSettingsScreen(
     var showProfileDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showDeviceInfoDialog by remember { mutableStateOf(false) }
-    var showUnpairConfirmDialog by remember { mutableStateOf(false) }
     var showBrowserQrScanner by remember { mutableStateOf(false) }
     var pendingRemoveTrustedDevice by remember { mutableStateOf<TrustedWebDevice?>(null) }
     var zoomPhotoModel by remember { mutableStateOf<Any?>(null) }
@@ -228,7 +239,14 @@ fun ProfileAndSettingsScreen(
     LaunchedEffect(openEditProfileTrigger) {
         if (openEditProfileTrigger > 0) {
             showProfileDialog = true
+            onEditProfileTriggerConsumed()
         }
+    }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onSelectCustomRingtone(uri)
     }
 
     var pendingBackupMode by remember { mutableStateOf<String?>(null) } // "EXPORT" or "RESTORE"
@@ -346,44 +364,37 @@ fun ProfileAndSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Box(modifier = Modifier.size(30.dp)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .align(Alignment.Center)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer)
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                                .clickable(enabled = partnerAvatarFile != null) {
-                                                    if (partnerAvatarFile != null) zoomPhotoModel = partnerAvatarFile
-                                                },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (partnerAvatarFile != null) {
-                                                AsyncImage(
-                                                    model = partnerAvatarFile,
-                                                    contentDescription = partnerLabel,
-                                                    contentScale = ContentScale.Fit,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                Icon(
-                                                    Icons.Default.Person,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .border(
+                                                width = 2.dp,
+                                                color = if (p2pState.isPartnerOnline) Color(0xFF22C55E) else MaterialTheme.colorScheme.outlineVariant,
+                                                shape = CircleShape
+                                            )
+                                            .clickable(enabled = partnerAvatarFile != null) {
+                                                if (partnerAvatarFile != null) zoomPhotoModel = partnerAvatarFile
                                             }
+                                            .testTag("profile_partner_online_dot"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (partnerAvatarFile != null) {
+                                            AsyncImage(
+                                                model = partnerAvatarFile,
+                                                contentDescription = partnerLabel,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Default.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .align(Alignment.BottomEnd)
-                                                .clip(CircleShape)
-                                                .background(if (p2pState.isConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF))
-                                                .border(1.5.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                                                .testTag("profile_partner_online_dot")
-                                        )
                                     }
                                     Text(
                                         text = if (isArabic) "شريكي: $partnerLabel" else "Partner: $partnerLabel",
@@ -398,10 +409,16 @@ fun ProfileAndSettingsScreen(
                                     "FEMALE" -> "♀ ${strings.genderFemale}"
                                     else -> null
                                 }
+                                val localizedLoc = EgyptLocationsCatalog.localizeLocationLabel(
+                                    rawLabel = settings.myLocationLabel,
+                                    governorateName = settings.myGovernorate,
+                                    cityName = settings.myCity,
+                                    isArabic = isArabic
+                                )
                                 val metaParts = buildList {
                                     genderTag?.let { add(it) }
                                     settings.myAge?.let { add(if (isArabic) "$it سنة" else "Age $it") }
-                                    if (settings.myCity.isNotBlank()) add("${settings.myCity}، ${settings.myGovernorate}")
+                                    if (localizedLoc.isNotBlank()) add(localizedLoc)
                                 }
                                 if (metaParts.isNotEmpty()) {
                                     Text(
@@ -436,19 +453,15 @@ fun ProfileAndSettingsScreen(
                                     }
                                 }
                             }
-                            IconButton(
-                                onClick = { showProfileDialog = true },
-                                modifier = Modifier.testTag("edit_profile_button")
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = strings.editProfileBtn)
-                            }
                         }
 
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { showProfileDialog = true },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("edit_profile_button")
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -532,7 +545,7 @@ fun ProfileAndSettingsScreen(
                 }
             }
 
-            // Extra Display & Media Settings (Weather unit, Photo upload quality, Notification Day Count)
+            // Display & Call Ringtone Preferences
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -543,7 +556,7 @@ fun ProfileAndSettingsScreen(
                             Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (isArabic) "تفضيلات العرض والصور" else "Weather & Media Preferences",
+                                strings.displayPrefsTitle,
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
@@ -575,29 +588,6 @@ fun ProfileAndSettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(if (isArabic) "جودة رفع الصور" else "Photo Upload Quality")
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(
-                                    selected = settings.photoUploadQuality == "ORIGINAL",
-                                    onClick = {
-                                        onUpdateExtraSettings(settings.temperatureUnit, "ORIGINAL", settings.previewDayCountInNotif)
-                                    },
-                                    label = { Text(if (isArabic) "الأصلية" else "Original") }
-                                )
-                                FilterChip(
-                                    selected = settings.photoUploadQuality == "STANDARD",
-                                    onClick = {
-                                        onUpdateExtraSettings(settings.temperatureUnit, "STANDARD", settings.previewDayCountInNotif)
-                                    },
-                                    label = { Text(if (isArabic) "متوسطة" else "Standard") }
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             Text(
                                 text = if (isArabic) "عرض عداد الأيام في الإشعارات" else "Preview Day Count in Notifications",
                                 modifier = Modifier.weight(1f)
@@ -609,25 +599,45 @@ fun ProfileAndSettingsScreen(
                                 }
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(strings.stickerSuggestionsLabel)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(strings.customRingtoneLabel, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = strings.stickerSuggestionsDesc,
+                                    text = if (!settings.customRingtonePath.isNullOrBlank()) {
+                                        File(settings.customRingtonePath).name
+                                    } else {
+                                        strings.defaultRingtoneLabel
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Switch(
-                                checked = settings.stickerSuggestionsEnabled,
-                                onCheckedChange = onToggleStickerSuggestions,
-                                modifier = Modifier.testTag("settings_sticker_suggest_switch")
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { ringtonePickerLauncher.launch(arrayOf("audio/*")) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("choose_ringtone_button")
+                                ) {
+                                    Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.chooseRingtoneBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (!settings.customRingtonePath.isNullOrBlank()) {
+                                    TextButton(
+                                        onClick = onResetCustomRingtone,
+                                        modifier = Modifier.testTag("reset_ringtone_button")
+                                    ) {
+                                        Text(strings.resetRingtoneBtn, maxLines = 1)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -682,7 +692,41 @@ fun ProfileAndSettingsScreen(
                             Switch(
                                 checked = settings.biometricLockEnabled,
                                 onCheckedChange = { enabled ->
-                                    onUpdateSecurityLocks(null, settings.pinLockEnabled, enabled)
+                                    if (!enabled) {
+                                        onUpdateSecurityLocks(null, settings.pinLockEnabled, false)
+                                    } else {
+                                        val act = context as? FragmentActivity
+                                        val bm = act?.let { BiometricManager.from(it) }
+                                        val canAuth = bm?.canAuthenticate(
+                                            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                        )
+                                        if (act != null && canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
+                                            val executor = ContextCompat.getMainExecutor(act)
+                                            val prompt = BiometricPrompt(
+                                                act,
+                                                executor,
+                                                object : BiometricPrompt.AuthenticationCallback() {
+                                                    override fun onAuthenticationSucceeded(
+                                                        result: BiometricPrompt.AuthenticationResult
+                                                    ) {
+                                                        onUpdateSecurityLocks(null, settings.pinLockEnabled, true)
+                                                    }
+                                                }
+                                            )
+                                            val info = BiometricPrompt.PromptInfo.Builder()
+                                                .setTitle(strings.enableBiometric)
+                                                .setSubtitle(strings.useBiometricBtn)
+                                                .setAllowedAuthenticators(
+                                                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                                )
+                                                .build()
+                                            prompt.authenticate(info)
+                                        } else if (act == null) {
+                                            onUpdateSecurityLocks(null, settings.pinLockEnabled, true)
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.testTag("biometric_lock_switch")
                             )
@@ -856,14 +900,14 @@ fun ProfileAndSettingsScreen(
                                             onClick = {
                                                 runCatching {
                                                     context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                        Intent(Intent.ACTION_VIEW, url.toUri()).apply {
                                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                         }
                                                     )
                                                 }
                                             }
                                         ) {
-                                            Icon(Icons.Default.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
+                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
                                         }
                                     }
                                 }
@@ -898,14 +942,14 @@ fun ProfileAndSettingsScreen(
                                             onClick = {
                                                 runCatching {
                                                     context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(ztUrl)).apply {
+                                                        Intent(Intent.ACTION_VIEW, ztUrl.toUri()).apply {
                                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                         }
                                                     )
                                                 }
                                             }
                                         ) {
-                                            Icon(Icons.Default.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
+                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = strings.webAccessOpenBrowserBtn)
                                         }
                                     }
                                 }
@@ -1091,7 +1135,7 @@ fun ProfileAndSettingsScreen(
 
                         if (settings.isPaired || p2pState.isConnected || !partnerPublicKeyBase64.isNullOrBlank()) {
                             OutlinedButton(
-                                onClick = { showUnpairConfirmDialog = true },
+                                onClick = onOpenUnpairScreen,
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = HeartGlow),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1179,11 +1223,21 @@ fun ProfileAndSettingsScreen(
                             text = "${strings.birthdayLabel}: ${EpochDayUtils.formatEpochDayUtc(epoch)}",
                             style = MaterialTheme.typography.bodyLarge
                         )
+                        EpochDayUtils.getZodiacSign(epoch)?.let { zodiac ->
+                            ZodiacBadgeRow(zodiac = zodiac, strings = strings, isArabic = isArabic)
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("${settings.myCity}، ${settings.myGovernorate}")
+                        Text(
+                            EgyptLocationsCatalog.localizeLocationLabel(
+                                rawLabel = settings.myLocationLabel,
+                                governorateName = settings.myGovernorate,
+                                cityName = settings.myCity,
+                                isArabic = isArabic
+                            )
+                        )
                     }
                     if (settings.mySocialLinks.isNotEmpty()) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1201,16 +1255,32 @@ fun ProfileAndSettingsScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showMyFullDetailsDialog = false
-                    showProfileDialog = true
-                }) {
-                    Text(strings.editProfileBtn)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showMyFullDetailsDialog = false },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("my_details_close_button")
+                    ) {
+                        Text(strings.closeBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = {
+                            showMyFullDetailsDialog = false
+                            showProfileDialog = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("my_details_edit_button")
+                    ) {
+                        Text(strings.editProfileBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showMyFullDetailsDialog = false }) { Text(strings.closeBtn) }
-            }
+            dismissButton = null
         )
     }
 
@@ -1260,9 +1330,8 @@ fun ProfileAndSettingsScreen(
         val partnerFingerprint = remember(partnerPublicKeyBase64) {
             partnerPublicKeyBase64?.let { keyFingerprint(it) } ?: "—"
         }
-        val tsFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
-        val regText = settings.firstRegisteredAt.takeIf { it > 0L }?.let { tsFmt.format(Date(it)) } ?: "—"
-        val lastText = settings.lastAccessAt.takeIf { it > 0L }?.let { tsFmt.format(Date(it)) } ?: "—"
+        val regText = settings.firstRegisteredAt.takeIf { it > 0L }?.let { EpochDayUtils.formatDateTime12h(it, isArabic) } ?: "—"
+        val lastText = settings.lastAccessAt.takeIf { it > 0L }?.let { EpochDayUtils.formatDateTime12h(it, isArabic) } ?: "—"
         AlertDialog(
             onDismissRequest = { showDeviceInfoDialog = false },
             title = { Text(strings.deviceInfoBtn) },
@@ -1283,25 +1352,6 @@ fun ProfileAndSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(strings.enableLoginAlertLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = settings.loginAlertEnabled,
-                            onCheckedChange = {
-                                onUpdateAlertSettings(
-                                    settings.notifyChat,
-                                    settings.notifyCalls,
-                                    settings.notifyCalendar,
-                                    settings.notifyHeartPulse,
-                                    it
-                                )
-                            }
-                        )
-                    }
                     Text(
                         if (isArabic) "خوارزمية التشفير: Paranoia C4 (2048-bit)\nبصمة المفتاح:\n$myFingerprint"
                         else "Cipher: Paranoia C4 (2048-bit)\nKey Fingerprint:\n$myFingerprint",
@@ -1394,45 +1444,6 @@ fun ProfileAndSettingsScreen(
         )
     }
 
-    if (showUnpairConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showUnpairConfirmDialog = false },
-            title = { Text(strings.unpairKeepDataBtn) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(strings.disconnectDialogBody)
-                    OutlinedButton(
-                        onClick = {
-                            showUnpairConfirmDialog = false
-                            onUnpairKeepLocalData()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("disconnect_keep_data_button")
-                    ) {
-                        Text(strings.disconnectKeepDataGoPairingBtn)
-                    }
-                    Button(
-                        colors = ButtonDefaults.buttonColors(containerColor = HeartGlow),
-                        onClick = {
-                            showUnpairConfirmDialog = false
-                            onUnpairAndWipeAllData()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("disconnect_wipe_all_button")
-                    ) {
-                        Text(strings.disconnectDeleteAllDataBtn)
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showUnpairConfirmDialog = false }) { Text(strings.cancelBtn) }
-            }
-        )
-    }
-
     if (showBrowserQrScanner) {
         AlertDialog(
             onDismissRequest = { showBrowserQrScanner = false },
@@ -1494,6 +1505,106 @@ fun ProfileAndSettingsScreen(
     }
 }
 
+@Composable
+fun UnpairChoiceFullScreen(
+    strings: AppStrings,
+    onUnpairKeepLocalData: () -> Unit,
+    onUnpairAndWipeAllData: () -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler { onBack() }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("unpair_screen_back_btn")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.cancelBtn)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = strings.unpairKeepDataBtn,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LinkOff,
+                    contentDescription = null,
+                    tint = HeartGlow,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = strings.disconnectDialogBody,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                OutlinedButton(
+                    onClick = onUnpairKeepLocalData,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("disconnect_keep_data_button")
+                ) {
+                    Text(strings.disconnectKeepDataGoPairingBtn)
+                }
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = HeartGlow),
+                    onClick = onUnpairAndWipeAllData,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("disconnect_wipe_all_button")
+                ) {
+                    Text(strings.disconnectDeleteAllDataBtn)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZodiacBadgeRow(
+    zodiac: EpochDayUtils.ZodiacSignInfo,
+    strings: AppStrings,
+    isArabic: Boolean
+) {
+    val badgeColor = Color(zodiac.colorHex)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(badgeColor.copy(alpha = 0.16f))
+                .border(1.dp, badgeColor, CircleShape)
+        ) {
+            Text(text = zodiac.symbol, fontSize = 14.sp, color = badgeColor)
+        }
+        Text(
+            text = "${strings.zodiacSignLabel}: ${if (isArabic) zodiac.nameAr else zodiac.nameEn}",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = badgeColor
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditProfileDialog(
@@ -1534,15 +1645,15 @@ fun EditProfileDialog(
     }
     var selectedGov by remember {
         mutableStateOf(
-            EgyptLocationsCatalog.governorates.firstOrNull {
-                it.nameAr == settings.myGovernorate || it.nameEn == settings.myGovernorate
-            } ?: EgyptLocationsCatalog.governorates.first()
+            EgyptLocationsCatalog.findGovernorate(settings.myGovernorate)
+                ?: EgyptLocationsCatalog.governorates.first()
         )
     }
     var selectedCity by remember {
         mutableStateOf(
             selectedGov.cities.firstOrNull {
-                it.nameAr == settings.myCity || it.nameEn == settings.myCity
+                it.nameAr.equals(settings.myCity.trim(), ignoreCase = true) ||
+                    it.nameEn.equals(settings.myCity.trim(), ignoreCase = true)
             } ?: selectedGov.cities.first()
         )
     }
@@ -1778,6 +1889,10 @@ fun EditProfileDialog(
                     )
                 }
 
+                EpochDayUtils.getZodiacSign(bdayEpoch)?.let { zodiac ->
+                    ZodiacBadgeRow(zodiac = zodiac, strings = strings, isArabic = isArabic)
+                }
+
                 ExposedDropdownMenuBox(
                     expanded = govExpanded,
                     onExpandedChange = { govExpanded = !govExpanded },
@@ -1789,7 +1904,9 @@ fun EditProfileDialog(
                         readOnly = true,
                         label = { Text(strings.governorateLabel) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = govExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                            .fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = govExpanded, onDismissRequest = { govExpanded = false }) {
                         EgyptLocationsCatalog.governorates.forEach { gov ->
@@ -1816,7 +1933,9 @@ fun EditProfileDialog(
                         readOnly = true,
                         label = { Text(strings.cityLabel) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cityExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                            .fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = cityExpanded, onDismissRequest = { cityExpanded = false }) {
                         selectedGov.cities.forEach { city ->
@@ -2349,7 +2468,7 @@ private fun SocialLinkRow(
                 )
             }
             IconButton(onClick = onOpen) {
-                Icon(Icons.Default.OpenInNew, contentDescription = item.platform)
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = item.platform)
             }
             IconButton(onClick = onCopy) {
                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
@@ -2386,7 +2505,7 @@ private fun openSocialLink(context: Context, item: SocialLinkItem) {
             else -> "https://$raw"
         }
     }
-    val parsed = Uri.parse(url)
+    val parsed = url.toUri()
     val scheme = parsed.scheme?.lowercase(Locale.US)
     if (scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return
     runCatching {
