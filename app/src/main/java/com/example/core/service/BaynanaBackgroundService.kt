@@ -29,6 +29,11 @@ import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
 class BaynanaBackgroundService : Service() {
 
     private var mediaProjection: MediaProjection? = null
@@ -42,7 +47,10 @@ class BaynanaBackgroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val app = application as? BaynanaApplication ?: return START_NOT_STICKY
+        val app = application as? BaynanaApplication ?: run {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val container = app.container
         val action = intent?.action.orEmpty()
 
@@ -65,6 +73,7 @@ class BaynanaBackgroundService : Service() {
             stopProjectionCapture(container)
             val settings = container.latestSettingsSnapshot()
             if (!(settings.webAccessEnabled && settings.onboardingCompleted)) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -72,19 +81,38 @@ class BaynanaBackgroundService : Service() {
             return START_STICKY
         }
 
-        val settings = container.latestSettingsSnapshot()
-        val webShouldRun = settings.webAccessEnabled && settings.onboardingCompleted
-        if (!webShouldRun && !isScreenSharingActive) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+        // Always enter foreground immediately when started via startForegroundService/PendingIntent.getForegroundService
+        // so Android never raises ForegroundServiceDidNotStartInTimeException during cold-start DataStore loads
+        // or rapid setting toggles.
+        postForeground(container, includeMediaProjection = isScreenSharingActive)
+
+        val cached = container.latestSettingsSnapshot()
+        val cachedWebShouldRun = cached.webAccessEnabled && cached.onboardingCompleted
+        if (cachedWebShouldRun || isScreenSharingActive) {
+            if (cachedWebShouldRun) {
+                container.webPortal.start()
+            }
+            return START_STICKY
         }
 
-        postForeground(container, includeMediaProjection = isScreenSharingActive)
-        if (webShouldRun) {
-            container.webPortal.start()
+        container.appScope.launch(Dispatchers.IO) {
+            val actual = runCatching { container.prefsStore.settingsFlow.first() }.getOrDefault(cached)
+            val shouldRunWeb = actual.webAccessEnabled && actual.onboardingCompleted
+            if (shouldRunWeb || isScreenSharingActive) {
+                if (shouldRunWeb) {
+                    container.webPortal.start()
+                }
+                withContext(Dispatchers.Main) {
+                    postForeground(container, includeMediaProjection = isScreenSharingActive)
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

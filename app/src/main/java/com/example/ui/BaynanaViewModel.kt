@@ -157,8 +157,8 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 city = city,
                 avatarPath = avatarPath
             )
-            p2p.updateAdvertisedDeviceName(myName)
-            container.refreshWeatherForLocation(governorate, city)
+            runCatching { p2p.updateAdvertisedDeviceName(myName) }
+            runCatching { container.refreshWeatherForLocation(governorate, city) }
         }
     }
 

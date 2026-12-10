@@ -428,7 +428,6 @@ fun BaynanaRootApp(
     ) { }
     LaunchedEffect(settings.onboardingCompleted) {
         if (settings.onboardingCompleted) {
-            BaynanaBackgroundService.ensureStarted(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val granted = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.POST_NOTIFICATIONS

@@ -414,4 +414,78 @@ class ExampleRobolectricTest {
 
     db.close()
   }
+
+  @Test
+  fun `baynanaBackgroundService enters foreground cleanly before stopping when web access is off`(): Unit = kotlinx.coroutines.runBlocking {
+    val app = ApplicationProvider.getApplicationContext<BaynanaApplication>()
+    app.container.prefsStore.clearAllData()
+    app.container.prefsStore.setOnboardingCompleted(true)
+    app.container.prefsStore.setWebAccessEnabled(false)
+    // Wait briefly so container.settingsSnapshot catches up before onStartCommand
+    kotlinx.coroutines.delay(150)
+
+    val controller = org.robolectric.Robolectric.buildService(com.example.core.service.BaynanaBackgroundService::class.java)
+    val service = controller.create().get()
+    val startMode = service.onStartCommand(android.content.Intent(app, com.example.core.service.BaynanaBackgroundService::class.java), 0, 1)
+    assertEquals(android.app.Service.START_NOT_STICKY, startMode)
+    val shadowService = org.robolectric.Shadows.shadowOf(service as android.app.Service)
+    assertNotNull("Service must post foreground notification immediately on start", shadowService.lastForegroundNotification)
+
+    // Allow IO settings verification coroutine to post stopSelf() back on Main looper
+    kotlinx.coroutines.delay(250)
+    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    assertTrue("Service should stop itself when web access and screen sharing are both disabled", shadowService.isStoppedBySelf)
+    controller.destroy()
+  }
+
+  @Test
+  fun `baynanaBackgroundService stays running when web access is enabled after onboarding`(): Unit = kotlinx.coroutines.runBlocking {
+    val app = ApplicationProvider.getApplicationContext<BaynanaApplication>()
+    app.container.prefsStore.clearAllData()
+    app.container.prefsStore.setOnboardingCompleted(true)
+    app.container.prefsStore.setWebAccessEnabled(true)
+    kotlinx.coroutines.delay(200)
+
+    val controller = org.robolectric.Robolectric.buildService(com.example.core.service.BaynanaBackgroundService::class.java)
+    val service = controller.create().get()
+    val startMode = service.onStartCommand(android.content.Intent(app, com.example.core.service.BaynanaBackgroundService::class.java), 0, 1)
+    assertEquals(android.app.Service.START_STICKY, startMode)
+
+    val shadowService = org.robolectric.Shadows.shadowOf(service as android.app.Service)
+    assertNotNull("Foreground notification must be active for browser mode", shadowService.lastForegroundNotification)
+    assertFalse("Service must stay alive while web portal is enabled", shadowService.isStoppedBySelf)
+    app.container.webPortal.stop()
+    controller.destroy()
+  }
+
+  @Test
+  fun `mainActivity launch after profile setup does not crash or start background service when web access is off`(): Unit = kotlinx.coroutines.runBlocking {
+    val app = ApplicationProvider.getApplicationContext<BaynanaApplication>()
+    app.container.prefsStore.clearAllData()
+    app.container.prefsStore.completeOnboardingProfile(
+      myName = "Radwa",
+      gender = "FEMALE",
+      age = 26,
+      birthdayEpochDay = null,
+      governorate = "القاهرة",
+      city = "مدينة نصر",
+      avatarPath = null
+    )
+    kotlinx.coroutines.delay(150)
+
+    val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    val activity = controller.get()
+    assertNotNull(activity)
+    assertFalse("MainActivity must stay open after profile setup", activity.isFinishing)
+    assertFalse("MainActivity must not be destroyed after profile setup", activity.isDestroyed)
+
+    val startedService = org.robolectric.Shadows.shadowOf(app).peekNextStartedService()
+    assertFalse(
+      "BaynanaBackgroundService must not be started when webAccessEnabled is false",
+      startedService?.component?.className == com.example.core.service.BaynanaBackgroundService::class.java.name
+    )
+    controller.pause().stop().destroy()
+  }
 }
+

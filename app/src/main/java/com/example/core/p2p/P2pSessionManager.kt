@@ -458,7 +458,7 @@ class P2pSessionManager(
         _state.value = _state.value.copy(connectionError = null)
     }
 
-    suspend fun buildMyQrPayloadJson(): String {
+    suspend fun buildMyQrPayloadJson(): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val settings = prefs.settingsFlow.first()
         val devId = prefs.ensureDeviceId()
         if (!wifiTransport.isServerRunning()) {
@@ -477,7 +477,7 @@ class P2pSessionManager(
             zeroTierHost = wifiTransport.getZeroTierIpv4Address(),
             port = wifiTransport.getListeningPort()
         )
-        return qrAdapter.toJson(payload)
+        qrAdapter.toJson(payload)
     }
 
     suspend fun buildShareablePairingCode(): String {

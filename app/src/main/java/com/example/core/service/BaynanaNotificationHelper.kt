@@ -98,7 +98,7 @@ class BaynanaNotificationHelper(private val context: Context) {
             else -> "Browser access is active on local Wi-Fi or ZeroTier"
         }
         return NotificationCompat.Builder(context, CHANNEL_BG_SERVICE)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
             .setOngoing(isScreenSharing || webAccessEnabled)
@@ -125,7 +125,7 @@ class BaynanaNotificationHelper(private val context: Context) {
         val title = if (isArabic) entity.titleAr else entity.titleEn
         val body = if (isArabic) entity.bodyAr else entity.bodyEn
         val notif = NotificationCompat.Builder(context, CHANNEL_ACTIVITY)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -160,7 +160,7 @@ class BaynanaNotificationHelper(private val context: Context) {
         }
         val title = if (isArabic) "بيننا • مكالمة واردة" else "Baynana • Incoming Call"
         val notif = NotificationCompat.Builder(context, CHANNEL_CALLS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(label)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -191,7 +191,7 @@ class BaynanaNotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = NotificationCompat.Builder(context, CHANNEL_ACTIVITY)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(if (isArabic) "بيننا" else "Baynana")
             .setContentText(if (isArabic) "تم إنهاء المكالمة" else "Call ended")
             .setAutoCancel(true)
@@ -225,7 +225,7 @@ class BaynanaNotificationHelper(private val context: Context) {
             "Baynana opened from $deviceName ($browserName) • $clientIp"
         }
         val notif = NotificationCompat.Builder(context, CHANNEL_ACTIVITY)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -259,7 +259,7 @@ class BaynanaNotificationHelper(private val context: Context) {
             "$browserLabel ($clientIp) requested access — open Baynana to approve"
         }
         val notif = NotificationCompat.Builder(context, CHANNEL_ACTIVITY)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
