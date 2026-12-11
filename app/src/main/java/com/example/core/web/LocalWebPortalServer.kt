@@ -2,6 +2,7 @@ package com.example.core.web
 
 import android.content.Context
 import android.util.Base64
+import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.crypto.QrCodeUtils
 import com.example.core.time.EpochDayUtils
 import com.example.core.time.HolidayCatalog
@@ -11,6 +12,9 @@ import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.TrustedWebDevice
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.SafeEmojiCatalog
+import com.example.ui.components.resolveZodiacDrawableRes
+import com.example.ui.stickers.RomanticStickerCatalog
+import com.example.ui.theme.AppThemeVariant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -321,12 +325,9 @@ class LocalWebPortalServer(
             pruneExpiredLocked(now)
             val fromPending = pendingQueue.remove(cleanId)
             val fromChallenge = challenges.remove(cleanId)
-            if (fromPending == null && fromChallenge == null) {
-                return false
-            }
-            val clientIp = fromPending?.clientIp ?: fromChallenge!!.clientIp
-            val browserLabel = fromPending?.browserLabel ?: fromChallenge!!.browserLabel
-            val deviceName = fromPending?.deviceName ?: fromChallenge!!.deviceName
+            val clientIp = fromPending?.clientIp ?: fromChallenge?.clientIp ?: return false
+            val browserLabel = fromPending?.browserLabel ?: fromChallenge?.browserLabel ?: return false
+            val deviceName = fromPending?.deviceName ?: fromChallenge?.deviceName ?: return false
             val rawToken = randomHex(32)
             val tokenKey = sha256Hex(rawToken)
             sessions[tokenKey] = WebSessionState(
@@ -485,6 +486,12 @@ class LocalWebPortalServer(
             req.method == "GET" && (req.path == "/logo.svg" || req.path == "/favicon.ico") -> {
                 writeBytesResponse(out, 200, "image/svg+xml; charset=utf-8", BAYNANA_LOGO_SVG.toByteArray(Charsets.UTF_8))
             }
+            req.method == "GET" && req.path.startsWith("/zodiac/") -> {
+                handleGetZodiacIcon(req, out)
+            }
+            req.method == "GET" && req.path.startsWith("/sticker/") -> {
+                handleGetStickerAsset(req, out)
+            }
             req.method == "POST" && req.path == "/api/auth/request" -> {
                 handleAuthRequest(req, out)
             }
@@ -518,6 +525,7 @@ class LocalWebPortalServer(
                 }
                 when {
                     req.method == "GET" && req.path == "/api/state" -> handleGetState(out)
+                    req.method == "GET" && req.path == "/api/stickers" -> handleGetStickers(out)
                     req.method == "GET" && req.path == "/api/call-logs" -> handleGetCallLogs(out)
                     req.method == "POST" && req.path == "/api/call-logs/delete" -> handlePostCallLogsDelete(req, out)
                     req.method == "GET" && req.path == "/api/media" -> handleGetMedia(req, out)
@@ -780,6 +788,77 @@ class LocalWebPortalServer(
         return tempC?.let { "${conv(it)}$u" }.orEmpty()
     }
 
+    private fun handleGetZodiacIcon(req: ParsedHttpRequest, out: OutputStream) {
+        val parts = req.path.removePrefix("/zodiac/").split('/')
+        if (parts.size != 2) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        val variant = when (parts[0].lowercase(Locale.US)) {
+            "dark" -> AppThemeVariant.DARK
+            "burgundy" -> AppThemeVariant.BURGUNDY
+            else -> AppThemeVariant.LIGHT
+        }
+        val signId = parts[1].removeSuffix(".png").lowercase(Locale.US)
+        val resId = resolveZodiacDrawableRes(signId, variant)
+        val bytes = runCatching {
+            context.resources.openRawResource(resId).use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        writeBytesResponse(out, 200, "image/png", bytes)
+    }
+
+    private fun handleGetStickerAsset(req: ParsedHttpRequest, out: OutputStream) {
+        val parts = req.path.removePrefix("/sticker/").split('/')
+        if (parts.size != 3) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        val lang = parts[0].lowercase(Locale.US)
+        val kind = parts[1].lowercase(Locale.US)
+        val file = parts[2].lowercase(Locale.US)
+        if ((lang != "ar" && lang != "en") ||
+            (kind != "static" && kind != "animated") ||
+            !file.matches(Regex("^\\d{3}\\.webp$"))
+        ) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        val bytes = runCatching {
+            context.assets.open("stickers/$lang/$kind/$file").use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        writeBytesResponse(out, 200, "image/webp", bytes)
+    }
+
+    private fun handleGetStickers(out: OutputStream) {
+        RomanticStickerCatalog.ensureLoaded(context)
+        val arr = JSONArray()
+        for (stk in RomanticStickerCatalog.allStickers) {
+            val urlAr = stk.assetPathAr?.takeIf { it.isNotBlank() }?.let { "/sticker/" + it.removePrefix("stickers/") } ?: ""
+            val urlEn = stk.assetPathEn?.takeIf { it.isNotBlank() }?.let { "/sticker/" + it.removePrefix("stickers/") } ?: ""
+            arr.put(
+                JSONObject()
+                    .put("id", stk.id)
+                    .put("packId", stk.packId)
+                    .put("isAsset", urlAr.isNotEmpty() || urlEn.isNotEmpty())
+                    .put("isAnimated", stk.isAnimatedWebp)
+                    .put("labelAr", stk.labelAr)
+                    .put("labelEn", stk.labelEn)
+                    .put("emoji", stk.emoji)
+                    .put("urlAr", urlAr)
+                    .put("urlEn", urlEn)
+            )
+        }
+        writeJsonResponse(out, 200, JSONObject().put("stickers", arr))
+    }
+
     private fun buildZodiacJson(birthdayEpochDay: Long?): Any {
         val z = EpochDayUtils.getZodiacSign(birthdayEpochDay) ?: return JSONObject.NULL
         return JSONObject()
@@ -817,6 +896,7 @@ class LocalWebPortalServer(
     }
 
     private fun handleGetState(out: OutputStream) {
+        RomanticStickerCatalog.ensureLoaded(context)
         val snapshot = runBlocking(Dispatchers.IO) {
             val s = prefs.settingsFlow.first()
             val isAr = isArabicProvider()
@@ -879,15 +959,37 @@ class LocalWebPortalServer(
             val msgsJson = JSONArray()
             for (m in chatRows) {
                 val hasMedia = !m.localFilePath.isNullOrBlank() && File(m.localFilePath).exists()
+                val batchArr = JSONArray()
+                if (m.msgType == "MEDIA_BATCH" && !m.recalled) {
+                    ChatMediaBatchUtils.parseAttachments(m.mediaItemsJson).forEach { att ->
+                        if (File(att.localPath).exists()) {
+                            batchArr.put(
+                                JSONObject()
+                                    .put("id", att.id)
+                                    .put("mediaName", att.mediaName)
+                                    .put("isVideo", att.isVideo)
+                                    .put("mediaUrl", "/api/media?type=chat&id=${m.id}&itemId=${att.id}")
+                            )
+                        }
+                    }
+                }
+                val matchedSticker = RomanticStickerCatalog.findById(m.stickerId)
+                val stickerUrlAr = matchedSticker?.assetPathAr?.takeIf { it.isNotBlank() }
+                    ?.let { "/sticker/" + it.removePrefix("stickers/") } ?: ""
+                val stickerUrlEn = matchedSticker?.assetPathEn?.takeIf { it.isNotBlank() }
+                    ?.let { "/sticker/" + it.removePrefix("stickers/") } ?: ""
                 val obj = JSONObject()
                     .put("id", m.id)
                     .put("senderId", m.senderId)
                     .put("msgType", m.msgType)
                     .put("text", if (m.recalled) "" else m.text)
                     .put("stickerId", m.stickerId ?: "")
+                    .put("stickerUrlAr", stickerUrlAr)
+                    .put("stickerUrlEn", stickerUrlEn)
                     .put("replyToId", m.replyToId ?: "")
                     .put("mediaName", m.mediaName ?: "")
                     .put("mediaUrl", if (hasMedia && !m.recalled) "/api/media?type=chat&id=${m.id}" else "")
+                    .put("mediaItems", batchArr)
                     .put("isFavorite", m.isFavorite)
                     .put("isEdited", m.isEdited)
                     .put("status", m.status)
@@ -1161,13 +1263,22 @@ class LocalWebPortalServer(
     private fun handleGetMedia(req: ParsedHttpRequest, out: OutputStream) {
         val type = req.query["type"].orEmpty()
         val id = req.query["id"].orEmpty()
+        val itemId = req.query["itemId"].orEmpty()
         val path = runBlocking(Dispatchers.IO) {
             when (type) {
                 "my_avatar" -> prefs.settingsFlow.first().myAvatarPath
                 "partner_avatar" -> prefs.settingsFlow.first().partnerAvatarPath
                 "cover" -> prefs.settingsFlow.first().homeCoverGallery.firstOrNull { it.id == id }?.path
-                "chat" -> db.chatDao().getAllMessages()
-                    .firstOrNull { it.id == id && !it.recalled }?.localFilePath
+                "chat" -> {
+                    val chatMsg = db.chatDao().getById(id)?.takeIf { !it.recalled }
+                    if (chatMsg == null) null
+                    else if (itemId.isNotBlank()) {
+                        ChatMediaBatchUtils.parseAttachments(chatMsg.mediaItemsJson)
+                            .firstOrNull { it.id == itemId }?.localPath
+                    } else {
+                        chatMsg.localFilePath
+                    }
+                }
                 "memory" -> db.memoryPhotoDao().getAllMemories()
                     .firstOrNull { it.id == id }?.localImagePath
                 else -> null
@@ -1762,6 +1873,19 @@ class LocalWebPortalServer(
     --border: #4A303A;
     --me-bubble: #5B2B3C;
   }
+  body.theme-burgundy {
+    --bg: #1E0D14;
+    --surface: #2B131C;
+    --surface-var: #451F2D;
+    --primary: #F2A0B2;
+    --primary-dark: #FAD7DF;
+    --text: #FCEEF2;
+    --muted: #DFBDC6;
+    --border: #6E2D3E;
+    --me-bubble: #6E2D3E;
+  }
+  .zodiac-inline { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+  .zodiac-inline img { width: 22px; height: 22px; border-radius: 6px; object-fit: contain; flex-shrink: 0; }
   * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
   body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; transition: background .2s, color .2s; }
   .center-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
@@ -1832,7 +1956,13 @@ class LocalWebPortalServer(
   .stack { display: flex; flex-direction: column; gap: 10px; }
   .row-wrap { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .chat-img { max-width: 240px; border-radius: 12px; margin-top: 6px; display: block; cursor: zoom-in; }
+  .chat-sticker-img { width: 132px; height: 132px; object-fit: contain; display: block; border-radius: 14px; }
   .chat-video { max-width: 260px; border-radius: 12px; margin-top: 6px; display: block; }
+  .web-sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 250px; overflow-y: auto; }
+  .web-sticker-tile { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+  .web-sticker-tile:hover { background: var(--surface-var); border-color: var(--primary); }
+  .web-sticker-tile img { width: 64px; height: 64px; object-fit: contain; display: block; }
+  .web-sticker-tile span { font-size: 11px; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
   .home-desktop-dock { display: none; margin-top: 16px; }
@@ -2042,8 +2172,13 @@ class LocalWebPortalServer(
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_miss_you" data-txt="بتوحشني 🥺" type="button">🥺 بتوحشني</button>
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_kiss" data-txt="بوسة 😘" type="button">😘 بوسة</button>
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_coffee" data-txt="يلا نشرب قهوة ☕" type="button">☕ قهوة سوا</button>
+          <button id="webStickerToggleBtn" class="btn-outline btn-sm" type="button">🎨 الملصقات (120+)</button>
           <input id="chatFileInput" type="file" accept="image/*,video/*,audio/*,*/*" class="hidden">
           <button id="chatAttachBtn" class="btn-outline btn-sm" type="button">📎 إرفاق صورة / فيديو / ملف</button>
+        </div>
+        <div id="webStickerDrawer" class="emoji-drawer hidden">
+          <div id="webStickerFilterRow" class="emoji-cats"></div>
+          <div id="webStickerGrid" class="web-sticker-grid"></div>
         </div>
         <form id="chatForm" class="chat-form">
           <input id="chatInput" class="input-field" placeholder="اكتب رسالة للشريك...">
@@ -2188,6 +2323,7 @@ class LocalWebPortalServer(
                 <option value="AUTO">الثيم: تلقائي</option>
                 <option value="LIGHT">الثيم: نهاري هادئ</option>
                 <option value="DARK">الثيم: ليلي مريح</option>
+                <option value="BURGUNDY">الثيم: عنابي رومانسي</option>
               </select>
               <select id="profLangSelect" class="input-field">
                 <option value="AR_EG">اللغة: العامية المصرية</option>
@@ -2276,6 +2412,9 @@ class LocalWebPortalServer(
   const blobCache = new Map();
   let isArabic = ${if (arabicDefault) "true" else "false"};
   let isDesktopMode = window.innerWidth >= 900;
+  let activeThemeVariant = 'light';
+  let webStickersCache = [];
+  let activeStickerFilter = 'all';
 
   const authScreen = document.getElementById('authScreen');
   const appScreen = document.getElementById('appScreen');
@@ -2316,8 +2455,11 @@ class LocalWebPortalServer(
 
   function applyTheme(themeMode) {
     const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isBurgundy = themeMode === 'BURGUNDY';
     const useDark = themeMode === 'DARK' || (themeMode === 'AUTO' && prefersDark);
-    document.body.classList.toggle('theme-dark', useDark);
+    document.body.classList.toggle('theme-burgundy', isBurgundy);
+    document.body.classList.toggle('theme-dark', !isBurgundy && useDark);
+    activeThemeVariant = isBurgundy ? 'burgundy' : (useDark ? 'dark' : 'light');
   }
 
   function setLabels(ar) {
@@ -2374,6 +2516,8 @@ class LocalWebPortalServer(
     document.getElementById('dockChatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
     document.getElementById('sendChatBtn').textContent = ar ? 'إرسال' : 'Send';
     document.getElementById('dockSendBtn').textContent = ar ? 'إرسال' : 'Send';
+    document.getElementById('webStickerToggleBtn').textContent = ar ? '🎨 الملصقات (120+)' : '🎨 Stickers (120+)';
+    document.getElementById('chatAttachBtn').textContent = ar ? '📎 إرفاق صورة / فيديو / ملف' : '📎 Attach photo / video / file';
     document.getElementById('chatSelectModeBtn').textContent = ar ? '☑️ تحديد الرسائل' : '☑️ Select';
     document.getElementById('chatSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('chatCopySelectedBtn').textContent = ar ? 'نسخ' : 'Copy';
@@ -2396,6 +2540,13 @@ class LocalWebPortalServer(
     document.getElementById('composeLetterHeading').textContent = ar ? 'اكتب جواب حب جديد 💌' : 'Write a Love Letter 💌';
     document.getElementById('sendLetterWebBtn').textContent = ar ? 'إرسال الجواب' : 'Send Love Letter';
     document.getElementById('profileHeading').textContent = ar ? 'حسابي والإعدادات' : 'Profile & Settings';
+    const themeOpts = document.getElementById('profThemeSelect').options;
+    if (themeOpts.length >= 4) {
+      themeOpts[0].textContent = ar ? 'الثيم: تلقائي' : 'Theme: Auto';
+      themeOpts[1].textContent = ar ? 'الثيم: نهاري هادئ' : 'Theme: Light';
+      themeOpts[2].textContent = ar ? 'الثيم: ليلي مريح' : 'Theme: Dark';
+      themeOpts[3].textContent = ar ? 'الثيم: عنابي رومانسي' : 'Theme: Burgundy';
+    }
     document.getElementById('profPartnerNickInput').placeholder = ar ? 'اسم دلع شريكك (يظهر لك)' : 'Partner nickname (optional)';
     document.getElementById('saveProfileWebBtn').textContent = ar ? 'حفظ ومزامنة' : 'Save & Sync';
     document.getElementById('alertSettingsHeading').textContent = ar ? '🔔 إعدادات التنبيهات والطقس' : '🔔 Alert & Weather Settings';
@@ -2555,6 +2706,7 @@ class LocalWebPortalServer(
     authScreen.classList.add('hidden');
     appScreen.classList.remove('hidden');
     await refreshState(true);
+    loadWebStickers();
     clearInterval(stateTimer);
     stateTimer = setInterval(() => refreshState(false), 3000);
   }
@@ -2988,21 +3140,55 @@ class LocalWebPortalServer(
       box.appendChild(makeInfoCard('💞 ' + s.title, [label], [changeDayBtn]));
     }
     const genderTxt = (g) => g === 'MALE' ? (isArabic ? '👨 ذكر' : '👨 Male') : (g === 'FEMALE' ? (isArabic ? '👩 أنثى' : '👩 Female') : '');
-    const zodiacTxt = (z) => z ? (z.symbol + ' ' + (isArabic ? z.nameAr : z.nameEn)) : '';
-    const myStatusLine = [d.me.statusEmoji || d.me.mood, d.me.statusMessage].filter(Boolean).join(' ');
-    const partnerStatusLine = [d.partner.statusEmoji || d.partner.mood, d.partner.statusMessage].filter(Boolean).join(' ');
-    box.appendChild(makeInfoCard(d.me.name, [
-      [genderTxt(d.me.gender), zodiacTxt(d.me.zodiac)].filter(Boolean).join(' • '),
-      myStatusLine,
-      [d.me.weather, d.me.weatherDisplay, d.me.condition].filter(Boolean).join(' '),
-      d.me.location
-    ]));
-    box.appendChild(makeInfoCard(d.partner.name, [
-      [genderTxt(d.partner.gender), zodiacTxt(d.partner.zodiac)].filter(Boolean).join(' • '),
-      partnerStatusLine,
-      [d.partner.weather, d.partner.weatherDisplay, d.partner.condition].filter(Boolean).join(' '),
-      d.partner.location
-    ]));
+    const makePersonMetaRow = (person) => {
+      const g = genderTxt(person.gender);
+      const z = person.zodiac;
+      if (!g && !z) return null;
+      const p = document.createElement('p');
+      p.style.display = 'flex';
+      p.style.alignItems = 'center';
+      p.style.flexWrap = 'wrap';
+      p.style.gap = '6px';
+      if (g) {
+        const gs = document.createElement('span');
+        gs.textContent = g;
+        p.appendChild(gs);
+      }
+      if (g && z) {
+        const sep = document.createElement('span');
+        sep.textContent = '•';
+        p.appendChild(sep);
+      }
+      if (z) {
+        const zWrap = document.createElement('span');
+        zWrap.className = 'zodiac-inline';
+        const zImg = document.createElement('img');
+        zImg.src = '/zodiac/' + encodeURIComponent(activeThemeVariant) + '/' + encodeURIComponent(z.id) + '.png';
+        zImg.alt = isArabic ? z.nameAr : z.nameEn;
+        zWrap.appendChild(zImg);
+        const zTxt = document.createElement('span');
+        zTxt.textContent = isArabic ? z.nameAr : z.nameEn;
+        zWrap.appendChild(zTxt);
+        p.appendChild(zWrap);
+      }
+      return p;
+    };
+    const buildPersonCard = (person) => {
+      const statusLine = [person.statusEmoji || person.mood, person.statusMessage].filter(Boolean).join(' ');
+      const weatherLine = [person.weather, person.weatherDisplay, person.condition].filter(Boolean).join(' ');
+      const extras = [];
+      const metaNode = makePersonMetaRow(person);
+      if (metaNode) extras.push(metaNode);
+      for (const ln of [statusLine, weatherLine, person.location]) {
+        if (!ln) continue;
+        const p = document.createElement('p');
+        p.textContent = ln;
+        extras.push(p);
+      }
+      return makeInfoCard(person.name, [], extras);
+    };
+    box.appendChild(buildPersonCard(d.me));
+    box.appendChild(buildPersonCard(d.partner));
 
     const nBox = document.getElementById('homeNotifList');
     nBox.textContent = '';
@@ -3112,29 +3298,79 @@ class LocalWebPortalServer(
           cp.style.fontWeight = '700';
           cp.textContent = icon + label;
           div.appendChild(cp);
-        } else if (m.text) {
-          const p = document.createElement('div');
-          p.textContent = m.text;
-          div.appendChild(p);
-        }
-        if ((m.msgType === 'IMAGE' || m.msgType === 'GIF_SELFIE') && m.mediaUrl) {
+        } else if (m.msgType === 'MEDIA_BATCH' && m.mediaItems && m.mediaItems.length) {
+          const batchWrap = document.createElement('div');
+          batchWrap.style.display = 'flex';
+          batchWrap.style.flexDirection = 'column';
+          batchWrap.style.gap = '6px';
+          const photoUrls = m.mediaItems.filter(it => !it.isVideo).map(it => ({ url: it.mediaUrl }));
+          m.mediaItems.forEach((it) => {
+            if (it.isVideo) {
+              const vid = document.createElement('video');
+              vid.className = 'chat-video';
+              vid.controls = true;
+              loadAuthMedia(vid, it.mediaUrl, false);
+              batchWrap.appendChild(vid);
+            } else {
+              const img = document.createElement('img');
+              img.className = 'chat-img';
+              const galIdx = photoUrls.findIndex(p => p.url === it.mediaUrl);
+              loadAuthMedia(img, it.mediaUrl, !selectMode, photoUrls, Math.max(0, galIdx));
+              batchWrap.appendChild(img);
+            }
+          });
+          div.appendChild(batchWrap);
+          if (m.text) {
+            const cap = document.createElement('div');
+            cap.style.marginTop = '6px';
+            cap.textContent = m.text;
+            div.appendChild(cap);
+          }
+        } else if ((m.msgType === 'IMAGE' || m.msgType === 'GIF_SELFIE') && m.mediaUrl) {
           const img = document.createElement('img');
           img.className = 'chat-img';
           loadAuthMedia(img, m.mediaUrl, !selectMode);
           div.appendChild(img);
+          if (m.text && m.msgType !== 'GIF_SELFIE') {
+            const cap = document.createElement('div');
+            cap.style.marginTop = '6px';
+            cap.textContent = m.text;
+            div.appendChild(cap);
+          }
         } else if (m.msgType === 'VIDEO' && m.mediaUrl) {
           const vid = document.createElement('video');
           vid.className = 'chat-video';
           vid.controls = true;
           loadAuthMedia(vid, m.mediaUrl, false);
           div.appendChild(vid);
+          if (m.text) {
+            const cap = document.createElement('div');
+            cap.style.marginTop = '6px';
+            cap.textContent = m.text;
+            div.appendChild(cap);
+          }
         } else if (m.msgType === 'AUDIO' && m.mediaUrl) {
+          if (m.text) {
+            const p = document.createElement('div');
+            p.textContent = m.text;
+            div.appendChild(p);
+          }
           const aud = document.createElement('audio');
           aud.controls = true;
           aud.style.marginTop = '6px';
           loadAuthMedia(aud, m.mediaUrl, false);
           div.appendChild(aud);
-        } else if (m.msgType !== 'TEXT' && !m.text) {
+        } else if ((m.msgType === 'STICKER' || m.msgType === 'ANIMATED_EMOJI' || m.msgType === 'HEART_BURST') && (m.stickerUrlAr || m.stickerUrlEn)) {
+          const stkImg = document.createElement('img');
+          stkImg.className = 'chat-sticker-img';
+          stkImg.src = isArabic ? (m.stickerUrlAr || m.stickerUrlEn) : (m.stickerUrlEn || m.stickerUrlAr);
+          stkImg.alt = m.text || m.stickerId || 'sticker';
+          div.appendChild(stkImg);
+        } else if (m.text) {
+          const p = document.createElement('div');
+          p.textContent = m.text;
+          div.appendChild(p);
+        } else if (m.msgType !== 'TEXT') {
           const tag = document.createElement('div');
           tag.textContent = '[' + (m.mediaName || m.msgType) + ']';
           div.appendChild(tag);
@@ -3769,6 +4005,92 @@ class LocalWebPortalServer(
     document.getElementById('chatFavOnlyBtn').classList.toggle('btn', chatFavOnly);
     if (lastSnapshot) renderChat(lastSnapshot);
   });
+  async function loadWebStickers() {
+    if (!sessionToken) return;
+    try {
+      const res = await apiFetch('/api/stickers');
+      const data = await res.json();
+      webStickersCache = data.stickers || [];
+      renderWebStickerDrawer();
+    } catch (_) {}
+  }
+
+  function renderWebStickerDrawer() {
+    const filterRow = document.getElementById('webStickerFilterRow');
+    const grid = document.getElementById('webStickerGrid');
+    if (!filterRow || !grid) return;
+    const filters = [
+      { id: 'all', ar: 'الكل', en: 'All' },
+      { id: 'baynana_animated', ar: '✨ متحركة', en: '✨ Animated' },
+      { id: 'baynana_static', ar: '🐾 ثابتة', en: '🐾 Static' },
+      { id: 'legacy', ar: '💖 كلاسيك', en: '💖 Classic' }
+    ];
+    filterRow.textContent = '';
+    for (const f of filters) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = (activeStickerFilter === f.id ? 'btn btn-sm' : 'btn-outline btn-sm');
+      b.textContent = isArabic ? f.ar : f.en;
+      b.onclick = () => {
+        activeStickerFilter = f.id;
+        renderWebStickerDrawer();
+      };
+      filterRow.appendChild(b);
+    }
+    const list = webStickersCache.filter(s => {
+      if (activeStickerFilter === 'all') return true;
+      if (activeStickerFilter === 'legacy') return !s.isAsset;
+      return s.packId === activeStickerFilter;
+    });
+    grid.textContent = '';
+    for (const s of list) {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'web-sticker-tile';
+      if (s.isAsset && (s.urlAr || s.urlEn)) {
+        const img = document.createElement('img');
+        img.src = isArabic ? (s.urlAr || s.urlEn) : (s.urlEn || s.urlAr);
+        img.alt = isArabic ? s.labelAr : s.labelEn;
+        img.loading = 'lazy';
+        tile.appendChild(img);
+      } else {
+        const em = document.createElement('div');
+        em.style.fontSize = '30px';
+        em.textContent = s.emoji || '💖';
+        tile.appendChild(em);
+      }
+      const lbl = document.createElement('span');
+      lbl.textContent = isArabic ? s.labelAr : s.labelEn;
+      tile.appendChild(lbl);
+      tile.onclick = async () => {
+        await apiFetch('/api/chat/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            msgType: 'STICKER',
+            text: isArabic ? s.labelAr : s.labelEn,
+            stickerId: s.id
+          })
+        });
+        document.getElementById('webStickerDrawer').classList.add('hidden');
+        await refreshState();
+      };
+      grid.appendChild(tile);
+    }
+  }
+
+  document.getElementById('webStickerToggleBtn').addEventListener('click', async () => {
+    const drawer = document.getElementById('webStickerDrawer');
+    drawer.classList.toggle('hidden');
+    if (!drawer.classList.contains('hidden')) {
+      if (!webStickersCache.length) {
+        await loadWebStickers();
+      } else {
+        renderWebStickerDrawer();
+      }
+    }
+  });
+
   document.querySelectorAll('.sticker-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       await apiFetch('/api/chat/send', {

@@ -128,7 +128,8 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         } else {
             p2p.onAppBackgrounded()
         }
-        val shouldForeground = (settings.value.webAccessEnabled && settings.value.onboardingCompleted) ||
+        val shouldForeground = ((settings.value.webAccessEnabled || settings.value.isPaired) &&
+            settings.value.onboardingCompleted) ||
             p2p.state.value.isScreenSharing
         if (shouldForeground) {
             BaynanaBackgroundService.ensureStarted(appContext)
@@ -248,7 +249,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 BaynanaBackgroundService.ensureStarted(appContext)
             } else {
                 webPortal.stop()
-                if (!p2p.state.value.isScreenSharing) {
+                if (!p2p.state.value.isScreenSharing && !(settings.value.isPaired && settings.value.onboardingCompleted)) {
                     BaynanaBackgroundService.stop(appContext)
                 }
             }
@@ -256,8 +257,18 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setFloatingHomeHearts(enabled: Boolean) {
-        container.appScope.launch {
+        container.appScope.launch(Dispatchers.IO) {
             prefsStore.setFloatingHomeHearts(enabled)
+            p2p.sendEncryptedAction(
+                P2pSessionManager.ACTION_HOME_COVER,
+                "home_floating_hearts",
+                container.homeCoverPayloadAdapter.toJson(
+                    HomeCoverSyncPayload(
+                        actionType = "FLOATING_HEARTS",
+                        floatingHeartsEnabled = enabled
+                    )
+                )
+            )
         }
     }
 
@@ -523,6 +534,23 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 ?: return@launch
             sendChatMessage(msgType = "FILE", text = fileName, localFilePath = path, mediaName = fileName)
         }
+    }
+
+    suspend fun copyChatDraftMedia(uri: Uri, isVideo: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            container.copyMediaDraftSync(uri, isVideo)
+        }
+
+    fun sendMediaBatchInChat(
+        items: List<Pair<String, Boolean>>,
+        caption: String,
+        replyToId: String? = null
+    ) {
+        container.sendMediaBatchInChat(items, caption, replyToId)
+    }
+
+    fun deleteBatchMediaItems(msgId: String, itemIds: Set<String>) {
+        container.deleteBatchMediaItems(msgId, itemIds)
     }
 
     fun toggleVoiceRecording() {

@@ -12,6 +12,7 @@ data class ChatMessageEntity(
     val stickerId: String? = null,
     val localFilePath: String? = null,
     val mediaName: String? = null,
+    val mediaItemsJson: String? = null,
     val replyToId: String? = null,
     val status: String = "PENDING",
     val recalled: Boolean = false,

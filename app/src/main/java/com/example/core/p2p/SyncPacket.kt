@@ -47,6 +47,7 @@ data class HandshakePayload(
     val weatherCondition: String = "",
     val avatarBase64: String? = null,
     val listeningPort: Int = 0,
+    val zeroTierIp: String? = null,
     val isPairedReconnect: Boolean = false,
     val isForeground: Boolean = true
 )
@@ -59,6 +60,14 @@ data class InnerAction(
 )
 
 @JsonClass(generateAdapter = true)
+data class ChatMediaSyncItem(
+    val id: String,
+    val mediaBase64: String,
+    val mediaName: String,
+    val isVideo: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
 data class ChatSyncPayload(
     val id: String,
     val senderId: String,
@@ -67,6 +76,7 @@ data class ChatSyncPayload(
     val stickerId: String? = null,
     val mediaBase64: String? = null,
     val mediaName: String? = null,
+    val mediaItems: List<ChatMediaSyncItem> = emptyList(),
     val replyToId: String? = null,
     val createdAt: Long,
     val recalled: Boolean = false,
@@ -180,13 +190,14 @@ data class ProfileSyncPayload(
 
 @JsonClass(generateAdapter = true)
 data class HomeCoverSyncPayload(
-    val actionType: String = "", // "ADD", "UPDATE", "DELETE", "MODE", "RESET", "PRESET"
+    val actionType: String = "", // "ADD", "UPDATE", "DELETE", "MODE", "RESET", "PRESET", "FLOATING_HEARTS"
     val coverId: String = "",
     val coverBase64: String? = null,
     val preset: Int = 0,
     val displayMode: String? = null, // "AUTO_25S" or "SWIPE"
     val addedBy: String = "ME",
-    val isReset: Boolean = false
+    val isReset: Boolean = false,
+    val floatingHeartsEnabled: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)

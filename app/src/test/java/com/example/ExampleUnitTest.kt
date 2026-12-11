@@ -1,7 +1,11 @@
 package com.example
 
+import com.example.core.p2p.HomeCoverSyncPayload
+import com.example.core.p2p.P2pUiState
 import com.example.core.time.EpochDayUtils
 import com.example.ui.components.SafeEmojiCatalog
+import com.example.ui.i18n.EgyptianArabicStrings
+import com.example.ui.i18n.EnglishStrings
 import com.example.ui.stickers.RomanticStickerCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -134,5 +138,32 @@ class ExampleUnitTest {
         SafeEmojiCatalog.FORBIDDEN_EMOJIS.forEach { forbidden ->
             assertFalse("Forbidden emoji must not appear: $forbidden", forbidden in allEmojis)
         }
+    }
+
+    @Test
+    fun homeCoverSyncAndPresenceAndEmptyPrompt_behaveAsExpected() {
+        val syncPayload = HomeCoverSyncPayload(
+            actionType = "FLOATING_HEARTS",
+            floatingHeartsEnabled = true
+        )
+        assertEquals("FLOATING_HEARTS", syncPayload.actionType)
+        assertEquals(true, syncPayload.floatingHeartsEnabled)
+
+        val offlineState = P2pUiState(isConnected = false, isVerifiedSession = true)
+        val connectedUnverified = P2pUiState(
+            isConnected = true,
+            isVerifiedSession = false
+        )
+        val connectedPartnerBackground = P2pUiState(
+            isConnected = true,
+            isVerifiedSession = true,
+            isPartnerForeground = false
+        )
+        assertFalse(offlineState.isPartnerOnline)
+        assertFalse(connectedUnverified.isPartnerOnline)
+        assertTrue(connectedPartnerBackground.isPartnerOnline)
+
+        assertFalse("Arabic empty cover prompt should not contain 💞", EgyptianArabicStrings.emptyHomeCoverPrompt.contains("💞"))
+        assertFalse("English empty cover prompt should not contain 💞", EnglishStrings.emptyHomeCoverPrompt.contains("💞"))
     }
 }

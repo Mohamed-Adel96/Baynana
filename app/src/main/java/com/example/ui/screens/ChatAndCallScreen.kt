@@ -43,9 +43,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -54,6 +56,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -64,6 +69,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -78,15 +84,14 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -142,10 +147,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.core.audio.VoiceNoteRecorder
+import com.example.core.chat.ChatMediaAttachment
+import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.p2p.P2pUiState
 import com.example.data.db.ChatMessageEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.formatNameWithNickname
+import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.stickers.AnimatedRomanticStickerView
@@ -154,12 +162,19 @@ import com.example.ui.stickers.RomanticStickerCatalog
 import com.example.ui.theme.HeartGlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import kotlin.math.abs
+import java.util.UUID
 import kotlin.math.roundToInt
+
+data class DraftChatMediaItem(
+    val id: String,
+    val localPath: String,
+    val isVideo: Boolean
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -179,6 +194,9 @@ fun ChatScreen(
     onSendPhoto: (Uri) -> Unit,
     onSendVideo: (Uri) -> Unit,
     onSendFile: (Uri, String) -> Unit,
+    onCopyChatDraftMedia: suspend (Uri, Boolean) -> String? = { _, _ -> null },
+    onSendMediaBatch: (List<Pair<String, Boolean>>, String, String?) -> Unit = { _, _, _ -> },
+    onDeleteBatchMediaItems: (String, Set<String>) -> Unit = { _, _ -> },
     onToggleVoiceRecord: () -> Unit,
     onCancelVoiceRecord: () -> Unit = {},
     onStartVoiceCall: () -> Unit,
@@ -217,6 +235,9 @@ fun ChatScreen(
     var playingMsgId by remember { mutableStateOf<String?>(null) }
     var zoomImagePath by remember { mutableStateOf<String?>(null) }
     var playingVideoPath by remember { mutableStateOf<String?>(null) }
+    var draftBatchItems by remember { mutableStateOf<List<DraftChatMediaItem>>(emptyList()) }
+    var showBatchComposer by remember { mutableStateOf(false) }
+    var activeBatchViewerMsgId by remember { mutableStateOf<String?>(null) }
     var voiceDragY by remember { mutableFloatStateOf(0f) }
     var cancelZoneActive by remember { mutableStateOf(false) }
     var recordElapsedSec by remember { mutableIntStateOf(0) }
@@ -236,9 +257,27 @@ fun ChatScreen(
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri -> uri?.let { onSendPhoto(it) } }
+    val mediaBatchPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(12)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            coroutineScope.launch {
+                val copied = uris.mapNotNull { uri ->
+                    val isVid = ChatMediaBatchUtils.isVideoUri(context, uri)
+                    val path = onCopyChatDraftMedia(uri, isVid) ?: return@mapNotNull null
+                    DraftChatMediaItem(
+                        id = UUID.randomUUID().toString(),
+                        localPath = path,
+                        isVideo = isVid
+                    )
+                }
+                if (copied.isNotEmpty()) {
+                    draftBatchItems = draftBatchItems + copied
+                    showBatchComposer = true
+                }
+            }
+        }
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -296,12 +335,14 @@ fun ChatScreen(
 
     val imeVisible = WindowInsets.isImeVisible
 
-    // Typing indicator emitter
-    LaunchedEffect(inputText, editingMessage) {
-        if (inputText.isNotBlank() && editingMessage == null) {
-            onTypingChanged(true)
-            delay(2500L)
-            onTypingChanged(false)
+    // Continuous typing indicator emitter while text remains in the box
+    val isTypingHeartbeatActive = inputText.isNotBlank() && editingMessage == null && p2pState.isVerifiedSession
+    LaunchedEffect(isTypingHeartbeatActive) {
+        if (isTypingHeartbeatActive) {
+            while (isActive) {
+                onTypingChanged(true)
+                delay(4_000L)
+            }
         } else {
             onTypingChanged(false)
         }
@@ -341,7 +382,9 @@ fun ChatScreen(
             settings.partnerCustomNickname.ifBlank { settings.partnerNickname },
             if (isArabic) "شريكك" else "Partner"
         )
-        val partnerAvatarFile = settings.partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+        val partnerAvatarFile = remember(settings.partnerAvatarPath) {
+            settings.partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+        }
         if (isSelectionMode) {
             Surface(
                 tonalElevation = 4.dp,
@@ -435,7 +478,7 @@ fun ChatScreen(
                         .background(MaterialTheme.colorScheme.primaryContainer)
                         .border(
                             width = 2.5.dp,
-                            color = if (p2pState.isPartnerOnline) Color(0xFF22C55E) else MaterialTheme.colorScheme.outline,
+                            color = if (p2pState.isPartnerOnline) Color(0xFF22C55E) else HeartGlow,
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -758,6 +801,7 @@ fun ChatScreen(
                         },
                         onZoomImage = { path -> zoomImagePath = path },
                         onPlayVideo = { path -> playingVideoPath = path },
+                        onOpenBatchViewer = { batchMsg -> activeBatchViewerMsgId = batchMsg.id },
                         onRedialCall = { isVideo ->
                             if (isVideo) onStartVideoCall() else onStartVoiceCall()
                         },
@@ -997,10 +1041,17 @@ fun ChatScreen(
                     IconButton(
                         onClick = {
                             showPlusActions = false
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
+                            draftBatchItems = emptyList()
+                            mediaBatchPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        modifier = Modifier.testTag("chat_media_picker_button")
                     ) {
-                        Icon(Icons.Default.Image, contentDescription = strings.addPhotoBtn)
+                        Icon(
+                            Icons.Default.PhotoLibrary,
+                            contentDescription = strings.sendPhotosAndVideosBtn
+                        )
                     }
 
                     IconButton(
@@ -1167,11 +1218,16 @@ fun ChatScreen(
         }
 
         // Expandable Stickers, Free Sticker Packs Browser & Favorites Drawer
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) {
+                RomanticStickerCatalog.ensureLoaded(context)
+            }
+        }
         AnimatedVisibility(visible = showStickerTray) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(270.dp)
+                    .height(312.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 PrimaryTabRow(selectedTabIndex = trayTab) {
@@ -1195,7 +1251,11 @@ fun ChatScreen(
 
                 when (trayTab) {
                     0 -> {
-                        val enabledStickers = remember(settings.enabledStickerPacks, selectedPackFilter) {
+                        val enabledStickers = remember(
+                            settings.enabledStickerPacks,
+                            selectedPackFilter,
+                            RomanticStickerCatalog.allStickers.size
+                        ) {
                             RomanticStickerCatalog.stickersForEnabledPacks(settings.enabledStickerPacks)
                                 .filter { selectedPackFilter == null || it.packId == selectedPackFilter }
                         }
@@ -1208,7 +1268,7 @@ fun ChatScreen(
                                     FilterChip(
                                         selected = selectedPackFilter == null,
                                         onClick = { selectedPackFilter = null },
-                                        label = { Text(if (isArabic) "الكل" else "All") }
+                                        label = { Text(if (isArabic) "الكل (${enabledStickers.size})" else "All (${enabledStickers.size})") }
                                     )
                                 }
                                 items(RomanticStickerCatalog.stickerPacks.filter { it.id in settings.enabledStickerPacks }) { pack ->
@@ -1219,25 +1279,32 @@ fun ChatScreen(
                                     )
                                 }
                             }
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 86.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("chat_sticker_grid")
                             ) {
                                 items(enabledStickers, key = { it.id }) { sticker ->
                                     Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(20.dp))
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
                                             .clickable {
                                                 onSendSticker(sticker)
                                                 showStickerTray = false
                                             }
+                                            .padding(4.dp)
+                                            .testTag("sticker_item_${sticker.id}")
                                     ) {
                                         AnimatedRomanticStickerView(
                                             sticker = sticker,
                                             isArabic = isArabic,
-                                            size = 90.dp
+                                            size = 78.dp
                                         )
                                     }
                                 }
@@ -1536,6 +1603,68 @@ fun ChatScreen(
             onDismiss = { playingVideoPath = null }
         )
     }
+
+    if (showBatchComposer && draftBatchItems.isNotEmpty()) {
+        BatchMediaComposerDialog(
+            strings = strings,
+            isArabic = isArabic,
+            items = draftBatchItems,
+            onUpdatePhotoPath = { itemId, newPath ->
+                draftBatchItems = draftBatchItems.map { item ->
+                    if (item.id == itemId) item.copy(localPath = newPath) else item
+                }
+            },
+            onRemoveItem = { itemId ->
+                val remaining = draftBatchItems.filterNot { it.id == itemId }
+                draftBatchItems = remaining
+                if (remaining.isEmpty()) showBatchComposer = false
+            },
+            onAddMore = {
+                mediaBatchPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                )
+            },
+            onPreviewVideo = { path -> playingVideoPath = path },
+            onSend = { caption ->
+                onSendMediaBatch(
+                    draftBatchItems.map { it.localPath to it.isVideo },
+                    caption,
+                    replyingTo?.id
+                )
+                replyingTo = null
+                draftBatchItems = emptyList()
+                showBatchComposer = false
+            },
+            onDismiss = {
+                draftBatchItems = emptyList()
+                showBatchComposer = false
+            }
+        )
+    }
+
+    val activeBatchMessage = remember(activeBatchViewerMsgId, messages) {
+        activeBatchViewerMsgId?.let { targetId ->
+            messages.firstOrNull { it.id == targetId && !it.recalled }
+        }
+    }
+    LaunchedEffect(activeBatchViewerMsgId, activeBatchMessage) {
+        if (activeBatchViewerMsgId != null && activeBatchMessage == null) {
+            activeBatchViewerMsgId = null
+        }
+    }
+    if (activeBatchMessage != null) {
+        BatchMediaViewerDialog(
+            strings = strings,
+            isArabic = isArabic,
+            msg = activeBatchMessage,
+            onOpenPhoto = { path -> zoomImagePath = path },
+            onOpenVideo = { path -> playingVideoPath = path },
+            onDeleteSelectedItems = { ids ->
+                onDeleteBatchMediaItems(activeBatchMessage.id, ids)
+            },
+            onDismiss = { activeBatchViewerMsgId = null }
+        )
+    }
 }
 
 @Composable
@@ -1571,7 +1700,12 @@ fun VideoPlayerDialog(
                         val mc = MediaController(ctx)
                         mc.setAnchorView(this)
                         setMediaController(mc)
-                        setVideoPath(videoPath)
+                        val fileOk = File(videoPath).exists()
+                        if (!fileOk) {
+                            onDismiss()
+                        } else {
+                            runCatching { setVideoPath(videoPath) }.onFailure { onDismiss() }
+                        }
                         setOnPreparedListener { mp ->
                             mp.isLooping = false
                             start()
@@ -1665,6 +1799,7 @@ private fun ChatBubbleRow(
     onPlayAudio: (String) -> Unit,
     onZoomImage: (String) -> Unit,
     onPlayVideo: (String) -> Unit,
+    onOpenBatchViewer: (ChatMessageEntity) -> Unit,
     onRedialCall: (Boolean) -> Unit,
     onOpenMenu: () -> Unit
 ) {
@@ -1689,17 +1824,17 @@ private fun ChatBubbleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .offset { IntOffset(swipeOffsetX.roundToInt(), 0) }
+            .absoluteOffset { IntOffset(swipeOffsetX.roundToInt(), 0) }
             .pointerInput(msg.id, msg.recalled, isSelectionMode) {
                 if (!msg.recalled && !isSelectionMode) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            if (abs(swipeOffsetX) > 60f) onSwipeReply()
+                            if (swipeOffsetX > 60f) onSwipeReply()
                             swipeOffsetX = 0f
                         },
                         onDragCancel = { swipeOffsetX = 0f }
                     ) { _, dragAmount ->
-                        swipeOffsetX = (swipeOffsetX + dragAmount).coerceIn(-110f, 110f)
+                        swipeOffsetX = (swipeOffsetX + dragAmount).coerceIn(0f, 110f)
                     }
                 }
             },
@@ -1722,7 +1857,11 @@ private fun ChatBubbleRow(
                         onLongClick = onOpenMenu
                     )
                 ) {
-                    AnimatedRomanticStickerView(sticker = sticker, isArabic = isArabic, size = 94.dp)
+                    AnimatedRomanticStickerView(
+                        sticker = sticker,
+                        isArabic = isArabic,
+                        size = if (sticker.assetPathAr != null || sticker.assetPathEn != null) 136.dp else 94.dp
+                    )
                 }
             } else {
                 Card(
@@ -1785,42 +1924,117 @@ private fun ChatBubbleRow(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        } else if ((msg.msgType == "IMAGE" || msg.msgType == "GIF_SELFIE") && !msg.localFilePath.isNullOrBlank()) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                AsyncImage(
-                                    model = File(msg.localFilePath),
-                                    contentDescription = msg.mediaName,
-                                    contentScale = ContentScale.Crop,
+                        } else if (msg.msgType == "MEDIA_BATCH") {
+                            val batchItems = remember(msg.mediaItemsJson) {
+                                ChatMediaBatchUtils.parseAttachments(msg.mediaItemsJson)
+                            }
+                            if (batchItems.isNotEmpty()) {
+                                val visibleCount = minOf(batchItems.size, 4)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(170.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .combinedClickable(
-                                            onClick = onToggleDate,
+                                            onClick = {
+                                                onToggleDate()
+                                                if (!isSelectionMode) onOpenBatchViewer(msg)
+                                            },
                                             onLongClick = onOpenMenu
                                         )
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable { onZoomImage(msg.localFilePath) },
-                                    contentAlignment = Alignment.Center
+                                        .testTag("chat_media_batch_${msg.id}")
                                 ) {
-                                    Icon(
-                                        Icons.Default.ZoomIn,
-                                        contentDescription = strings.savePhotoBtn,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    val rows = (visibleCount + 1) / 2
+                                    for (r in 0 until rows) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            for (c in 0 until 2) {
+                                                val idx = r * 2 + c
+                                                if (idx < visibleCount) {
+                                                    val att = batchItems[idx]
+                                                    val overflow = idx == 3 && batchItems.size > 4
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(if (visibleCount <= 2) 136.dp else 102.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(Color.Black.copy(alpha = 0.08f))
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = File(att.localPath),
+                                                            contentDescription = att.mediaName,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                        if (att.isVideo) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.Center)
+                                                                    .size(34.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color.Black.copy(alpha = 0.58f)),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Default.PlayArrow,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        if (overflow) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = "+${batchItems.size - 4}",
+                                                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                                                    color = Color.White
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
+                                if (msg.text.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(msg.text, style = MaterialTheme.typography.bodyLarge)
+                                }
+                            } else if (msg.text.isNotBlank()) {
+                                Text(msg.text, style = MaterialTheme.typography.bodyLarge)
                             }
+                        } else if ((msg.msgType == "IMAGE" || msg.msgType == "GIF_SELFIE") && !msg.localFilePath.isNullOrBlank()) {
+                            AsyncImage(
+                                model = File(msg.localFilePath),
+                                contentDescription = msg.mediaName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(175.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            onToggleDate()
+                                            if (!isSelectionMode) onZoomImage(msg.localFilePath)
+                                        },
+                                        onLongClick = onOpenMenu
+                                    )
+                            )
                             if (msg.msgType == "GIF_SELFIE") {
                                 Spacer(Modifier.height(4.dp))
                                 Text("GIF • ${msg.text}", style = MaterialTheme.typography.labelSmall)
+                            } else if (msg.text.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(msg.text, style = MaterialTheme.typography.bodyLarge)
                             }
                         } else if (msg.msgType == "VIDEO" && !msg.localFilePath.isNullOrBlank()) {
                             Row(
@@ -1830,7 +2044,10 @@ private fun ChatBubbleRow(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
                                     .combinedClickable(
-                                        onClick = { onPlayVideo(msg.localFilePath) },
+                                        onClick = {
+                                            onToggleDate()
+                                            if (!isSelectionMode) onPlayVideo(msg.localFilePath)
+                                        },
                                         onLongClick = onOpenMenu
                                     )
                                     .padding(10.dp)
@@ -1843,6 +2060,10 @@ private fun ChatBubbleRow(
                                     text = if (isArabic) "تشغيل الفيديو" else "Play Video",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
+                            }
+                            if (msg.text.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(msg.text, style = MaterialTheme.typography.bodyLarge)
                             }
                         } else if (msg.msgType == "AUDIO" && !msg.localFilePath.isNullOrBlank()) {
                             VoiceAudioBubble(
@@ -2098,7 +2319,7 @@ private fun MessageStatusHearts(status: String) {
     val grayTint = Color(0xFF9CA3AF)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy((-3).dp),
         modifier = Modifier
             .padding(horizontal = 4.dp, vertical = 2.dp)
             .testTag("message_status_hearts")
@@ -2109,13 +2330,13 @@ private fun MessageStatusHearts(status: String) {
                     imageVector = Icons.Default.Favorite,
                     contentDescription = "READ",
                     tint = HeartGlow,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(14.dp)
                 )
                 Icon(
                     imageVector = Icons.Default.Favorite,
                     contentDescription = null,
                     tint = HeartGlow,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
             "DELIVERED" -> {
@@ -2123,13 +2344,13 @@ private fun MessageStatusHearts(status: String) {
                     imageVector = Icons.Default.Favorite,
                     contentDescription = "DELIVERED",
                     tint = grayTint,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(14.dp)
                 )
                 Icon(
                     imageVector = Icons.Default.Favorite,
                     contentDescription = null,
                     tint = grayTint,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
             else -> {
@@ -2137,10 +2358,468 @@ private fun MessageStatusHearts(status: String) {
                     imageVector = Icons.Default.Favorite,
                     contentDescription = "SENT",
                     tint = grayTint,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BatchMediaComposerDialog(
+    strings: AppStrings,
+    isArabic: Boolean,
+    items: List<DraftChatMediaItem>,
+    onUpdatePhotoPath: (String, String) -> Unit,
+    onRemoveItem: (String) -> Unit,
+    onAddMore: () -> Unit,
+    onPreviewVideo: (String) -> Unit,
+    onSend: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var caption by remember { mutableStateOf("") }
+    var editingItem by remember { mutableStateOf<DraftChatMediaItem?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("batch_composer_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = strings.closeBtn)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.batchMediaComposerTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${items.size} • ${if (isArabic) "اضغط على أي صورة للتعديل" else "Tap any photo to edit"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onAddMore,
+                            modifier = Modifier.testTag("batch_composer_add_more_btn")
+                        ) {
+                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.addMoreMediaBtn)
+                        }
+                    }
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable {
+                                    if (item.isVideo) onPreviewVideo(item.localPath)
+                                    else editingItem = item
+                                }
+                                .testTag("batch_draft_item_${item.id}")
+                        ) {
+                            AsyncImage(
+                                model = File(item.localPath),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (item.isVideo) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.6f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.Black.copy(alpha = 0.58f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = strings.editPhotoBtn,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = strings.editPhotoBtn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { onRemoveItem(item.id) },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.6f))
+                                    .testTag("batch_draft_remove_${item.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = strings.deleteBtn,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = caption,
+                            onValueChange = { caption = it },
+                            placeholder = { Text(strings.batchCaptionHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("batch_composer_caption_input")
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        IconButton(
+                            onClick = { onSend(caption) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .testTag("batch_composer_send_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = strings.sendBtn,
+                                tint = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingItem?.let { target ->
+        PhotoEditorDialog(
+            imageUri = Uri.fromFile(File(target.localPath)),
+            isArabic = isArabic,
+            saveText = strings.saveBtn,
+            cancelText = strings.cancelBtn,
+            onSavedEditedPath = { editedPath ->
+                onUpdatePhotoPath(target.id, editedPath)
+                editingItem = null
+            },
+            onDismiss = { editingItem = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun BatchMediaViewerDialog(
+    strings: AppStrings,
+    isArabic: Boolean,
+    msg: ChatMessageEntity,
+    onOpenPhoto: (String) -> Unit,
+    onOpenVideo: (String) -> Unit,
+    onDeleteSelectedItems: (Set<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val attachments = remember(msg.mediaItemsJson) {
+        ChatMediaBatchUtils.parseAttachments(msg.mediaItemsJson)
+    }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedIds, selectionMode) {
+        if (selectionMode && selectedIds.isEmpty()) {
+            selectionMode = false
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    tonalElevation = 4.dp,
+                    color = if (selectionMode) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (selectionMode) {
+                                    selectionMode = false
+                                    selectedIds = emptySet()
+                                } else {
+                                    onDismiss()
+                                }
+                            },
+                            modifier = Modifier.testTag("batch_viewer_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = strings.closeBtn)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (selectionMode) {
+                                    "${selectedIds.size}"
+                                } else {
+                                    "${strings.batchMediaViewerTitle} (${attachments.size})"
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!selectionMode) {
+                                Text(
+                                    text = strings.longPressToSelectHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (selectionMode) {
+                            TextButton(
+                                onClick = {
+                                    selectedIds = if (selectedIds.size == attachments.size && attachments.isNotEmpty()) {
+                                        emptySet()
+                                    } else {
+                                        attachments.map { it.id }.toSet()
+                                    }
+                                },
+                                modifier = Modifier.testTag("batch_viewer_select_all_btn")
+                            ) {
+                                Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.selectAllAction)
+                            }
+                            IconButton(
+                                enabled = selectedIds.isNotEmpty(),
+                                onClick = { showDeleteConfirm = true },
+                                modifier = Modifier.testTag("batch_viewer_delete_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = strings.deleteSelectedBtn,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    items(attachments, key = { it.id }) { att ->
+                        val isSelected = att.id in selectedIds
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
+                                    } else Modifier
+                                )
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectionMode) {
+                                            selectedIds = if (isSelected) selectedIds - att.id else selectedIds + att.id
+                                        } else if (att.isVideo) {
+                                            onOpenVideo(att.localPath)
+                                        } else {
+                                            onOpenPhoto(att.localPath)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectionMode = true
+                                        selectedIds = if (isSelected) selectedIds - att.id else selectedIds + att.id
+                                    }
+                                )
+                                .testTag("batch_viewer_item_${att.id}")
+                        ) {
+                            AsyncImage(
+                                model = File(att.localPath),
+                                contentDescription = att.mediaName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 240.dp, max = 380.dp)
+                            )
+                            if (att.isVideo) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.62f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = strings.sendVideoBtn,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                            }
+                            if (selectionMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                            else Color.Black.copy(alpha = 0.14f)
+                                        )
+                                )
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = {
+                                        selectedIds = if (isSelected) selectedIds - att.id else selectedIds + att.id
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (msg.text.isNotBlank()) {
+                        item(key = "batch_viewer_caption") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = EpochDayUtils.formatDateTime12h(msg.createdAt, isArabic),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteBatchConfirmBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val toDelete = selectedIds
+                        showDeleteConfirm = false
+                        selectionMode = false
+                        selectedIds = emptySet()
+                        onDeleteSelectedItems(toDelete)
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_batch_items_btn")
+                ) {
+                    Text(strings.deleteBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
     }
 }
 

@@ -72,6 +72,7 @@ class WifiP2pTransport(
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     private val _discoveredPeers = MutableStateFlow<List<DiscoveredWifiPeer>>(emptyList())
     val discoveredPeers: StateFlow<List<DiscoveredWifiPeer>> = _discoveredPeers.asStateFlow()
@@ -174,12 +175,33 @@ class WifiP2pTransport(
                 multicastLock?.acquire()
             }
         }
+        runCatching {
+            if (wifiLock == null) {
+                @Suppress("DEPRECATION")
+                val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wifiManager?.createWifiLock(mode, "BaynanaP2pWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        }
     }
 
     private fun releaseMulticastLock() {
         runCatching {
             if (multicastLock?.isHeld == true) {
                 multicastLock?.release()
+            }
+        }
+        runCatching {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
             }
         }
     }
@@ -189,7 +211,14 @@ class WifiP2pTransport(
         acquireMulticastLock()
         serverJob = scope.launch(Dispatchers.IO) {
             runCatching {
-                val ss = ServerSocket(0)
+                val ss = runCatching {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress(PREFERRED_P2P_PORT))
+                    }
+                }.getOrElse {
+                    ServerSocket(0)
+                }
                 serverSocket = ss
                 localPort = ss.localPort
                 registerNsdService(deviceLabel, localPort)
@@ -318,12 +347,18 @@ class WifiP2pTransport(
         connectToPeerWithFallback(listOf(host), port, silent)
     }
 
-    fun connectToPeerWithFallback(hosts: List<String>, port: Int, silent: Boolean = false) {
+    fun connectToPeerWithFallback(
+        hosts: List<String>,
+        port: Int,
+        silent: Boolean = false,
+        fallbackPort: Int = 0
+    ) {
         val uniqueHosts = hosts.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (uniqueHosts.isEmpty() || port !in 1..65535) return
+        val uniquePorts = listOf(port, fallbackPort).filter { it in 1..65535 }.distinct()
+        if (uniqueHosts.isEmpty() || uniquePorts.isEmpty()) return
         val existing = activeSocket
         if (existing != null && existing.isConnected && !existing.isClosed &&
-            existing.inetAddress?.hostAddress in uniqueHosts && existing.port == port
+            existing.inetAddress?.hostAddress in uniqueHosts && existing.port in uniquePorts
         ) {
             return
         }
@@ -333,19 +368,21 @@ class WifiP2pTransport(
             try {
                 var lastErr: Throwable? = null
                 var connected = false
-                for (cleanHost in uniqueHosts) {
-                    val attempt = runCatching {
-                        val socket = Socket()
-                        socket.tcpNoDelay = true
-                        socket.keepAlive = true
-                        socket.connect(InetSocketAddress(cleanHost, port), 10_000)
-                        attachSocket(socket)
-                    }
-                    if (attempt.isSuccess) {
-                        connected = true
-                        break
-                    } else {
-                        lastErr = attempt.exceptionOrNull()
+                outer@ for (cleanHost in uniqueHosts) {
+                    for (targetPort in uniquePorts) {
+                        val attempt = runCatching {
+                            val socket = Socket()
+                            socket.tcpNoDelay = true
+                            socket.keepAlive = true
+                            socket.connect(InetSocketAddress(cleanHost, targetPort), 3_000)
+                            attachSocket(socket)
+                        }
+                        if (attempt.isSuccess) {
+                            connected = true
+                            break@outer
+                        } else {
+                            lastErr = attempt.exceptionOrNull()
+                        }
                     }
                 }
                 if (!connected) {
@@ -505,8 +542,9 @@ class WifiP2pTransport(
     }
 
     companion object {
+        const val PREFERRED_P2P_PORT = 45882
         private const val SERVICE_TYPE = "_baynana._tcp."
         private const val SERVICE_TYPE_NO_DOT = "_baynana._tcp"
-        private const val MAX_PACKET_BYTES = 32 * 1024 * 1024
+        private const val MAX_PACKET_BYTES = 64 * 1024 * 1024
     }
 }

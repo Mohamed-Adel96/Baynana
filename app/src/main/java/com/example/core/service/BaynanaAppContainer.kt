@@ -13,9 +13,12 @@ import androidx.core.graphics.scale
 import com.example.MainActivity
 import com.example.core.audio.AmbientMusicPlayer
 import com.example.core.audio.VoiceNoteRecorder
+import com.example.core.chat.ChatMediaAttachment
+import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.crypto.CryptoManager
 import com.example.core.p2p.AlbumSyncPayload
 import com.example.core.p2p.CalendarSyncPayload
+import com.example.core.p2p.ChatMediaSyncItem
 import com.example.core.p2p.ChatSyncPayload
 import com.example.core.p2p.DeleteSyncPayload
 import com.example.core.p2p.HomeCoverSyncPayload
@@ -388,6 +391,11 @@ class BaynanaAppContainer(application: Application) {
 
     init {
         p2p.voiceCallEngine.customRingtonePathProvider = { settingsSnapshot.customRingtonePath }
+        appScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.example.ui.stickers.RomanticStickerCatalog.ensureLoaded(appContext)
+            }
+        }
         appScope.launch {
             runCatching {
                 myPublicKeyBase64.value = crypto.getPublicKeyBase64()
@@ -419,10 +427,12 @@ class BaynanaAppContainer(application: Application) {
         appScope.launch {
             runCatching {
                 combine(
-                    prefsStore.settingsFlow.map { it.webAccessEnabled && it.onboardingCompleted }.distinctUntilChanged(),
+                    prefsStore.settingsFlow
+                        .map { (it.webAccessEnabled || it.isPaired) && it.onboardingCompleted }
+                        .distinctUntilChanged(),
                     p2p.state.map { it.isScreenSharing }.distinctUntilChanged()
-                ) { webOn, screenSharing ->
-                    webOn || screenSharing
+                ) { bgKeepAlive, screenSharing ->
+                    bgKeepAlive || screenSharing
                 }.distinctUntilChanged().collect { shouldRunForeground ->
                     runCatching {
                         if (shouldRunForeground) {
@@ -714,6 +724,156 @@ class BaynanaAppContainer(application: Application) {
     fun toggleMessageFavorite(msg: ChatMessageEntity) {
         appScope.launch(Dispatchers.IO) {
             db.chatDao().setFavorite(msg.id, !msg.isFavorite)
+        }
+    }
+
+    fun copyMediaDraftSync(uri: Uri, isVideo: Boolean): String? {
+        val ext = if (isVideo) "mp4" else "jpg"
+        return copyUriToInternalFile(uri, "chat_draft_${UUID.randomUUID()}.$ext")
+    }
+
+    fun sendMediaBatchInChat(
+        items: List<Pair<String, Boolean>>,
+        caption: String,
+        replyToId: String? = null
+    ) {
+        if (items.isEmpty()) return
+        appScope.launch(Dispatchers.IO) {
+            val cleanCaption = caption.trim()
+            val quality = settingsSnapshot.photoUploadQuality
+            val attachments = items.mapIndexedNotNull { idx, (rawPath, isVideo) ->
+                val file = File(rawPath)
+                if (!file.exists() || file.length() <= 0L) return@mapIndexedNotNull null
+                val finalPath = if (isVideo) rawPath else applyPhotoUploadQuality(rawPath, quality)
+                val finalFile = File(finalPath)
+                if (!finalFile.exists() || finalFile.length() <= 0L) return@mapIndexedNotNull null
+                ChatMediaAttachment(
+                    id = "m_${idx}_${UUID.randomUUID().toString().take(8)}",
+                    localPath = finalPath,
+                    mediaName = finalFile.name.ifBlank { if (isVideo) "video_$idx.mp4" else "photo_$idx.jpg" },
+                    isVideo = isVideo
+                )
+            }
+            if (attachments.isEmpty()) return@launch
+
+            if (attachments.size == 1) {
+                val single = attachments.first()
+                sendChatMessage(
+                    msgType = if (single.isVideo) "VIDEO" else "IMAGE",
+                    text = cleanCaption,
+                    localFilePath = single.localPath,
+                    mediaName = single.mediaName,
+                    replyToId = replyToId
+                )
+                return@launch
+            }
+
+            val now = System.currentTimeMillis()
+            val msgId = UUID.randomUUID().toString()
+            val batchJson = ChatMediaBatchUtils.serializeAttachments(attachments)
+            val entity = ChatMessageEntity(
+                id = msgId,
+                senderId = "ME",
+                msgType = "MEDIA_BATCH",
+                text = cleanCaption,
+                localFilePath = attachments.first().localPath,
+                mediaName = attachments.first().mediaName,
+                mediaItemsJson = batchJson,
+                replyToId = replyToId,
+                status = "SENT",
+                epochDay = EpochDayUtils.millisToLocalEpochDay(now),
+                createdAt = now
+            )
+            db.chatDao().upsert(entity)
+
+            val maxItemBytes = 15L * 1024 * 1024
+            var totalSyncBytes = 0L
+            val syncItems = attachments.mapNotNull { att ->
+                val b64 = if (att.isVideo) {
+                    val f = File(att.localPath)
+                    if (f.exists() && f.length() in 1L..maxItemBytes && (totalSyncBytes + f.length()) <= 42L * 1024 * 1024) {
+                        totalSyncBytes += f.length()
+                        Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+                    } else null
+                } else {
+                    val maxDim = if (quality.equals("STANDARD", ignoreCase = true)) 1200 else 1600
+                    val q = if (quality.equals("STANDARD", ignoreCase = true)) 78 else 85
+                    p2p.encodeImageForSync(att.localPath, maxDim = maxDim, quality = q)?.also {
+                        totalSyncBytes += (it.length * 3L) / 4L
+                    }
+                }
+                if (b64.isNullOrBlank()) null
+                else ChatMediaSyncItem(
+                    id = att.id,
+                    mediaBase64 = b64,
+                    mediaName = att.mediaName,
+                    isVideo = att.isVideo
+                )
+            }
+
+            if (syncItems.isNotEmpty()) {
+                val payload = ChatSyncPayload(
+                    id = msgId,
+                    senderId = "ME",
+                    msgType = "MEDIA_BATCH",
+                    text = cleanCaption,
+                    mediaName = syncItems.first().mediaName,
+                    mediaItems = syncItems,
+                    replyToId = replyToId,
+                    createdAt = now
+                )
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_CHAT,
+                    msgId,
+                    chatPayloadAdapter.toJson(payload)
+                )
+            }
+        }
+    }
+
+    fun deleteBatchMediaItems(msgId: String, itemIds: Set<String>) {
+        if (itemIds.isEmpty()) return
+        appScope.launch(Dispatchers.IO) {
+            val existing = db.chatDao().getById(msgId) ?: return@launch
+            if (existing.msgType != "MEDIA_BATCH") {
+                db.chatDao().deleteLocal(msgId)
+                return@launch
+            }
+            val current = ChatMediaBatchUtils.parseAttachments(existing.mediaItemsJson)
+            val remaining = current.filterNot { it.id in itemIds }
+            val internalRoot = runCatching { appContext.filesDir.canonicalPath }.getOrNull()
+            current.filter { it.id in itemIds }.forEach { removed ->
+                runCatching {
+                    val f = File(removed.localPath)
+                    if (internalRoot != null && f.canonicalPath.startsWith(internalRoot)) {
+                        f.delete()
+                    }
+                }
+            }
+            when {
+                remaining.isEmpty() -> {
+                    db.chatDao().deleteLocal(msgId)
+                }
+                remaining.size == 1 -> {
+                    val only = remaining.first()
+                    db.chatDao().updateBatchMedia(
+                        id = msgId,
+                        msgType = if (only.isVideo) "VIDEO" else "IMAGE",
+                        localFilePath = only.localPath,
+                        mediaName = only.mediaName,
+                        mediaItemsJson = null
+                    )
+                }
+                else -> {
+                    db.chatDao().updateBatchMedia(
+                        id = msgId,
+                        msgType = "MEDIA_BATCH",
+                        localFilePath = remaining.first().localPath,
+                        mediaName = remaining.first().mediaName,
+                        mediaItemsJson = ChatMediaBatchUtils.serializeAttachments(remaining)
+                    )
+                }
+            }
         }
     }
 

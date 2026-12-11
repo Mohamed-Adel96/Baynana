@@ -1,0 +1,2066 @@
+{
+ "pack": "Baynana",
+ "size": 512,
+ "count": 120,
+ "languages": [
+  "ar",
+  "en"
+ ],
+ "stickers": [
+  {
+   "id": "001",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "أهلاً",
+   "caption_en": "Hello!",
+   "ar": {
+    "webp": "stickers/ar/static/001.webp",
+    "fallback": "stickers/ar/static/001.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/001.webp",
+    "fallback": "stickers/en/static/001.png"
+   }
+  },
+  {
+   "id": "002",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "أنا الملكة",
+   "caption_en": "I'm the queen",
+   "ar": {
+    "webp": "stickers/ar/static/002.webp",
+    "fallback": "stickers/ar/static/002.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/002.webp",
+    "fallback": "stickers/en/static/002.png"
+   }
+  },
+  {
+   "id": "003",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "بحبك",
+   "caption_en": "Love you",
+   "ar": {
+    "webp": "stickers/ar/static/003.webp",
+    "fallback": "stickers/ar/static/003.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/003.webp",
+    "fallback": "stickers/en/static/003.png"
+   }
+  },
+  {
+   "id": "004",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بموت فيك",
+   "caption_en": "Crazy about you",
+   "ar": {
+    "webp": "stickers/ar/static/004.webp",
+    "fallback": "stickers/ar/static/004.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/004.webp",
+    "fallback": "stickers/en/static/004.png"
+   }
+  },
+  {
+   "id": "005",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "تصبح على خير",
+   "caption_en": "Good night",
+   "ar": {
+    "webp": "stickers/ar/static/005.webp",
+    "fallback": "stickers/ar/static/005.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/005.webp",
+    "fallback": "stickers/en/static/005.png"
+   }
+  },
+  {
+   "id": "006",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "سيلفي؟",
+   "caption_en": "Selfie?",
+   "ar": {
+    "webp": "stickers/ar/static/006.webp",
+    "fallback": "stickers/ar/static/006.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/006.webp",
+    "fallback": "stickers/en/static/006.png"
+   }
+  },
+  {
+   "id": "007",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "صباح الخير",
+   "caption_en": "Good morning",
+   "ar": {
+    "webp": "stickers/ar/static/007.webp",
+    "fallback": "stickers/ar/static/007.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/007.webp",
+    "fallback": "stickers/en/static/007.png"
+   }
+  },
+  {
+   "id": "008",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "صباح الفل",
+   "caption_en": "Morning, sunshine",
+   "ar": {
+    "webp": "stickers/ar/static/008.webp",
+    "fallback": "stickers/ar/static/008.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/008.webp",
+    "fallback": "stickers/en/static/008.png"
+   }
+  },
+  {
+   "id": "009",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "وحشتني",
+   "caption_en": "Miss you",
+   "ar": {
+    "webp": "stickers/ar/static/009.webp",
+    "fallback": "stickers/ar/static/009.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/009.webp",
+    "fallback": "stickers/en/static/009.png"
+   }
+  },
+  {
+   "id": "010",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "بيتزا الليلة؟",
+   "caption_en": "Pizza tonight?",
+   "ar": {
+    "webp": "stickers/ar/static/010.webp",
+    "fallback": "stickers/ar/static/010.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/010.webp",
+    "fallback": "stickers/en/static/010.png"
+   }
+  },
+  {
+   "id": "011",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "زعلان",
+   "caption_en": "Upset",
+   "ar": {
+    "webp": "stickers/ar/static/011.webp",
+    "fallback": "stickers/ar/static/011.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/011.webp",
+    "fallback": "stickers/en/static/011.png"
+   }
+  },
+  {
+   "id": "012",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "جايلك",
+   "caption_en": "On my way",
+   "ar": {
+    "webp": "stickers/ar/static/012.webp",
+    "fallback": "stickers/ar/static/012.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/012.webp",
+    "fallback": "stickers/en/static/012.png"
+   }
+  },
+  {
+   "id": "013",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "حزين",
+   "caption_en": "Sad",
+   "ar": {
+    "webp": "stickers/ar/static/013.webp",
+    "fallback": "stickers/ar/static/013.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/013.webp",
+    "fallback": "stickers/en/static/013.png"
+   }
+  },
+  {
+   "id": "014",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بسمع أغنيتنا",
+   "caption_en": "Our song",
+   "ar": {
+    "webp": "stickers/ar/static/014.webp",
+    "fallback": "stickers/ar/static/014.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/014.webp",
+    "fallback": "stickers/en/static/014.png"
+   }
+  },
+  {
+   "id": "015",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "بوسة",
+   "caption_en": "Kiss",
+   "ar": {
+    "webp": "stickers/ar/static/015.webp",
+    "fallback": "stickers/ar/static/015.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/015.webp",
+    "fallback": "stickers/en/static/015.png"
+   }
+  },
+  {
+   "id": "016",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "مبروك!",
+   "caption_en": "Congrats!",
+   "ar": {
+    "webp": "stickers/ar/static/016.webp",
+    "fallback": "stickers/ar/static/016.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/016.webp",
+    "fallback": "stickers/en/static/016.png"
+   }
+  },
+  {
+   "id": "017",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "هههه",
+   "caption_en": "Haha",
+   "ar": {
+    "webp": "stickers/ar/static/017.webp",
+    "fallback": "stickers/ar/static/017.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/017.webp",
+    "fallback": "stickers/en/static/017.png"
+   }
+  },
+  {
+   "id": "018",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "ضحكتني",
+   "caption_en": "You crack me up",
+   "ar": {
+    "webp": "stickers/ar/static/018.webp",
+    "fallback": "stickers/ar/static/018.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/018.webp",
+    "fallback": "stickers/en/static/018.png"
+   }
+  },
+  {
+   "id": "019",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "إيه ده؟!",
+   "caption_en": "What?!",
+   "ar": {
+    "webp": "stickers/ar/static/019.webp",
+    "fallback": "stickers/ar/static/019.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/019.webp",
+    "fallback": "stickers/en/static/019.png"
+   }
+  },
+  {
+   "id": "020",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بطلي",
+   "caption_en": "My hero",
+   "ar": {
+    "webp": "stickers/ar/static/020.webp",
+    "fallback": "stickers/ar/static/020.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/020.webp",
+    "fallback": "stickers/en/static/020.png"
+   }
+  },
+  {
+   "id": "021",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "بفكر فيكي",
+   "caption_en": "Thinking of you",
+   "ar": {
+    "webp": "stickers/ar/static/021.webp",
+    "fallback": "stickers/ar/static/021.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/021.webp",
+    "fallback": "stickers/en/static/021.png"
+   }
+  },
+  {
+   "id": "022",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بتكسف",
+   "caption_en": "So shy",
+   "ar": {
+    "webp": "stickers/ar/static/022.webp",
+    "fallback": "stickers/ar/static/022.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/022.webp",
+    "fallback": "stickers/en/static/022.png"
+   }
+  },
+  {
+   "id": "023",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "أنا جامد",
+   "caption_en": "I'm awesome",
+   "ar": {
+    "webp": "stickers/ar/static/023.webp",
+    "fallback": "stickers/ar/static/023.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/023.webp",
+    "fallback": "stickers/en/static/023.png"
+   }
+  },
+  {
+   "id": "024",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "واو",
+   "caption_en": "Wow",
+   "ar": {
+    "webp": "stickers/ar/static/024.webp",
+    "fallback": "stickers/ar/static/024.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/024.webp",
+    "fallback": "stickers/en/static/024.png"
+   }
+  },
+  {
+   "id": "025",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "برافو عليك",
+   "caption_en": "Well done!",
+   "ar": {
+    "webp": "stickers/ar/static/025.webp",
+    "fallback": "stickers/ar/static/025.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/025.webp",
+    "fallback": "stickers/en/static/025.png"
+   }
+  },
+  {
+   "id": "026",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "دي عشانك",
+   "caption_en": "For you",
+   "ar": {
+    "webp": "stickers/ar/static/026.webp",
+    "fallback": "stickers/ar/static/026.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/026.webp",
+    "fallback": "stickers/en/static/026.png"
+   }
+  },
+  {
+   "id": "027",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "هدية ليكي",
+   "caption_en": "A gift for you",
+   "ar": {
+    "webp": "stickers/ar/static/027.webp",
+    "fallback": "stickers/ar/static/027.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/027.webp",
+    "fallback": "stickers/en/static/027.png"
+   }
+  },
+  {
+   "id": "028",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "كل سنة وانت طيب",
+   "caption_en": "Happy birthday!",
+   "ar": {
+    "webp": "stickers/ar/static/028.webp",
+    "fallback": "stickers/ar/static/028.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/028.webp",
+    "fallback": "stickers/en/static/028.png"
+   }
+  },
+  {
+   "id": "029",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "جواب ليك",
+   "caption_en": "A letter for you",
+   "ar": {
+    "webp": "stickers/ar/static/029.webp",
+    "fallback": "stickers/ar/static/029.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/029.webp",
+    "fallback": "stickers/en/static/029.png"
+   }
+  },
+  {
+   "id": "030",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "كلميني",
+   "caption_en": "Call me",
+   "ar": {
+    "webp": "stickers/ar/static/030.webp",
+    "fallback": "stickers/ar/static/030.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/030.webp",
+    "fallback": "stickers/en/static/030.png"
+   }
+  },
+  {
+   "id": "031",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "شوكولاتة ليكي",
+   "caption_en": "Chocolate for you",
+   "ar": {
+    "webp": "stickers/ar/static/031.webp",
+    "fallback": "stickers/ar/static/031.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/031.webp",
+    "fallback": "stickers/en/static/031.png"
+   }
+  },
+  {
+   "id": "032",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "جعان",
+   "caption_en": "Hungry",
+   "ar": {
+    "webp": "stickers/ar/static/032.webp",
+    "fallback": "stickers/ar/static/032.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/032.webp",
+    "fallback": "stickers/en/static/032.png"
+   }
+  },
+  {
+   "id": "033",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "سُكّر",
+   "caption_en": "Sweetie",
+   "ar": {
+    "webp": "stickers/ar/static/033.webp",
+    "fallback": "stickers/ar/static/033.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/033.webp",
+    "fallback": "stickers/en/static/033.png"
+   }
+  },
+  {
+   "id": "034",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "مستني ردك",
+   "caption_en": "Waiting for your reply",
+   "ar": {
+    "webp": "stickers/ar/static/034.webp",
+    "fallback": "stickers/ar/static/034.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/034.webp",
+    "fallback": "stickers/en/static/034.png"
+   }
+  },
+  {
+   "id": "035",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "تعبانة",
+   "caption_en": "Exhausted",
+   "ar": {
+    "webp": "stickers/ar/static/035.webp",
+    "fallback": "stickers/ar/static/035.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/035.webp",
+    "fallback": "stickers/en/static/035.png"
+   }
+  },
+  {
+   "id": "036",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "تمام",
+   "caption_en": "Okay",
+   "ar": {
+    "webp": "stickers/ar/static/036.webp",
+    "fallback": "stickers/ar/static/036.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/036.webp",
+    "fallback": "stickers/en/static/036.png"
+   }
+  },
+  {
+   "id": "037",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "يلا نسافر",
+   "caption_en": "Let's travel",
+   "ar": {
+    "webp": "stickers/ar/static/037.webp",
+    "fallback": "stickers/ar/static/037.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/037.webp",
+    "fallback": "stickers/en/static/037.png"
+   }
+  },
+  {
+   "id": "038",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "عشا؟",
+   "caption_en": "Dinner?",
+   "ar": {
+    "webp": "stickers/ar/static/038.webp",
+    "fallback": "stickers/ar/static/038.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/038.webp",
+    "fallback": "stickers/en/static/038.png"
+   }
+  },
+  {
+   "id": "039",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "اتفقنا",
+   "caption_en": "Deal!",
+   "ar": {
+    "webp": "stickers/ar/static/039.webp",
+    "fallback": "stickers/ar/static/039.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/039.webp",
+    "fallback": "stickers/en/static/039.png"
+   }
+  },
+  {
+   "id": "040",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "معاك دايماً",
+   "caption_en": "Always with you",
+   "ar": {
+    "webp": "stickers/ar/static/040.webp",
+    "fallback": "stickers/ar/static/040.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/040.webp",
+    "fallback": "stickers/en/static/040.png"
+   }
+  },
+  {
+   "id": "041",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "تتجوزيني؟",
+   "caption_en": "Marry me?",
+   "ar": {
+    "webp": "stickers/ar/static/041.webp",
+    "fallback": "stickers/ar/static/041.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/041.webp",
+    "fallback": "stickers/en/static/041.png"
+   }
+  },
+  {
+   "id": "042",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "موافقة",
+   "caption_en": "Yes!",
+   "ar": {
+    "webp": "stickers/ar/static/042.webp",
+    "fallback": "stickers/ar/static/042.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/042.webp",
+    "fallback": "stickers/en/static/042.png"
+   }
+  },
+  {
+   "id": "043",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "مضايق",
+   "caption_en": "Feeling down",
+   "ar": {
+    "webp": "stickers/ar/static/043.webp",
+    "fallback": "stickers/ar/static/043.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/043.webp",
+    "fallback": "stickers/en/static/043.png"
+   }
+  },
+  {
+   "id": "044",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "حضن",
+   "caption_en": "Hug",
+   "ar": {
+    "webp": "stickers/ar/static/044.webp",
+    "fallback": "stickers/ar/static/044.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/044.webp",
+    "fallback": "stickers/en/static/044.png"
+   }
+  },
+  {
+   "id": "045",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "شاي؟",
+   "caption_en": "Tea?",
+   "ar": {
+    "webp": "stickers/ar/static/045.webp",
+    "fallback": "stickers/ar/static/045.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/045.webp",
+    "fallback": "stickers/en/static/045.png"
+   }
+  },
+  {
+   "id": "046",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "ماتش النهارده",
+   "caption_en": "Game tonight",
+   "ar": {
+    "webp": "stickers/ar/static/046.webp",
+    "fallback": "stickers/ar/static/046.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/046.webp",
+    "fallback": "stickers/en/static/046.png"
+   }
+  },
+  {
+   "id": "047",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "فرحانة",
+   "caption_en": "So happy",
+   "ar": {
+    "webp": "stickers/ar/static/047.webp",
+    "fallback": "stickers/ar/static/047.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/047.webp",
+    "fallback": "stickers/en/static/047.png"
+   }
+  },
+  {
+   "id": "048",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "قلبي اتكسر",
+   "caption_en": "Heartbroken",
+   "ar": {
+    "webp": "stickers/ar/static/048.webp",
+    "fallback": "stickers/ar/static/048.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/048.webp",
+    "fallback": "stickers/en/static/048.png"
+   }
+  },
+  {
+   "id": "049",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بغني",
+   "caption_en": "Singing",
+   "ar": {
+    "webp": "stickers/ar/static/049.webp",
+    "fallback": "stickers/ar/static/049.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/049.webp",
+    "fallback": "stickers/en/static/049.png"
+   }
+  },
+  {
+   "id": "050",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "آسف",
+   "caption_en": "Sorry",
+   "ar": {
+    "webp": "stickers/ar/static/050.webp",
+    "fallback": "stickers/ar/static/050.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/050.webp",
+    "fallback": "stickers/en/static/050.png"
+   }
+  },
+  {
+   "id": "051",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "سامحني",
+   "caption_en": "Forgive me",
+   "ar": {
+    "webp": "stickers/ar/static/051.webp",
+    "fallback": "stickers/ar/static/051.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/051.webp",
+    "fallback": "stickers/en/static/051.png"
+   }
+  },
+  {
+   "id": "052",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "رمضان كريم",
+   "caption_en": "Ramadan Kareem",
+   "ar": {
+    "webp": "stickers/ar/static/052.webp",
+    "fallback": "stickers/ar/static/052.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/052.webp",
+    "fallback": "stickers/en/static/052.png"
+   }
+  },
+  {
+   "id": "053",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "عيد مبارك",
+   "caption_en": "Eid Mubarak",
+   "ar": {
+    "webp": "stickers/ar/static/053.webp",
+    "fallback": "stickers/ar/static/053.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/053.webp",
+    "fallback": "stickers/en/static/053.png"
+   }
+  },
+  {
+   "id": "054",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "روّح بدري",
+   "caption_en": "Come home early",
+   "ar": {
+    "webp": "stickers/ar/static/054.webp",
+    "fallback": "stickers/ar/static/054.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/054.webp",
+    "fallback": "stickers/en/static/054.png"
+   }
+  },
+  {
+   "id": "055",
+   "type": "static",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "سوا",
+   "caption_en": "Together",
+   "ar": {
+    "webp": "stickers/ar/static/055.webp",
+    "fallback": "stickers/ar/static/055.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/055.webp",
+    "fallback": "stickers/en/static/055.png"
+   }
+  },
+  {
+   "id": "056",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "ولا يهمني",
+   "caption_en": "Whatever",
+   "ar": {
+    "webp": "stickers/ar/static/056.webp",
+    "fallback": "stickers/ar/static/056.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/056.webp",
+    "fallback": "stickers/en/static/056.png"
+   }
+  },
+  {
+   "id": "057",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "صلح؟",
+   "caption_en": "Truce?",
+   "ar": {
+    "webp": "stickers/ar/static/057.webp",
+    "fallback": "stickers/ar/static/057.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/057.webp",
+    "fallback": "stickers/en/static/057.png"
+   }
+  },
+  {
+   "id": "058",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "يومك حلو",
+   "caption_en": "Have a nice day",
+   "ar": {
+    "webp": "stickers/ar/static/058.webp",
+    "fallback": "stickers/ar/static/058.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/058.webp",
+    "fallback": "stickers/en/static/058.png"
+   }
+  },
+  {
+   "id": "059",
+   "type": "static",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "شكراً",
+   "caption_en": "Thanks!",
+   "ar": {
+    "webp": "stickers/ar/static/059.webp",
+    "fallback": "stickers/ar/static/059.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/059.webp",
+    "fallback": "stickers/en/static/059.png"
+   }
+  },
+  {
+   "id": "060",
+   "type": "static",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "فخورة بيك",
+   "caption_en": "Proud of you",
+   "ar": {
+    "webp": "stickers/ar/static/060.webp",
+    "fallback": "stickers/ar/static/060.png"
+   },
+   "en": {
+    "webp": "stickers/en/static/060.webp",
+    "fallback": "stickers/en/static/060.png"
+   }
+  },
+  {
+   "id": "061",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "إزيك",
+   "caption_en": "How are you?",
+   "ar": {
+    "webp": "stickers/ar/animated/061.webp",
+    "fallback": "stickers/ar/animated/061.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/061.webp",
+    "fallback": "stickers/en/animated/061.gif"
+   }
+  },
+  {
+   "id": "062",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بااااي",
+   "caption_en": "Byeee",
+   "ar": {
+    "webp": "stickers/ar/animated/062.webp",
+    "fallback": "stickers/ar/animated/062.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/062.webp",
+    "fallback": "stickers/en/animated/062.gif"
+   }
+  },
+  {
+   "id": "063",
+   "type": "animated",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "حضن كبير",
+   "caption_en": "Big hug",
+   "ar": {
+    "webp": "stickers/ar/animated/063.webp",
+    "fallback": "stickers/ar/animated/063.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/063.webp",
+    "fallback": "stickers/en/animated/063.gif"
+   }
+  },
+  {
+   "id": "064",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "قلبي",
+   "caption_en": "My heart",
+   "ar": {
+    "webp": "stickers/ar/animated/064.webp",
+    "fallback": "stickers/ar/animated/064.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/064.webp",
+    "fallback": "stickers/en/animated/064.gif"
+   }
+  },
+  {
+   "id": "065",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بحبك أوي",
+   "caption_en": "Love you so much",
+   "ar": {
+    "webp": "stickers/ar/animated/065.webp",
+    "fallback": "stickers/ar/animated/065.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/065.webp",
+    "fallback": "stickers/en/animated/065.gif"
+   }
+  },
+  {
+   "id": "066",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "يااااي",
+   "caption_en": "Yaaay",
+   "ar": {
+    "webp": "stickers/ar/animated/066.webp",
+    "fallback": "stickers/ar/animated/066.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/066.webp",
+    "fallback": "stickers/en/animated/066.gif"
+   }
+  },
+  {
+   "id": "067",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "فرحانة أوي",
+   "caption_en": "Super happy",
+   "ar": {
+    "webp": "stickers/ar/animated/067.webp",
+    "fallback": "stickers/ar/animated/067.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/067.webp",
+    "fallback": "stickers/en/animated/067.gif"
+   }
+  },
+  {
+   "id": "068",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "عاااا",
+   "caption_en": "Waaah",
+   "ar": {
+    "webp": "stickers/ar/animated/068.webp",
+    "fallback": "stickers/ar/animated/068.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/068.webp",
+    "fallback": "stickers/en/animated/068.gif"
+   }
+  },
+  {
+   "id": "069",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "زعلت",
+   "caption_en": "Hurt feelings",
+   "ar": {
+    "webp": "stickers/ar/animated/069.webp",
+    "fallback": "stickers/ar/animated/069.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/069.webp",
+    "fallback": "stickers/en/animated/069.gif"
+   }
+  },
+  {
+   "id": "070",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "غضبان!",
+   "caption_en": "Angry!",
+   "ar": {
+    "webp": "stickers/ar/animated/070.webp",
+    "fallback": "stickers/ar/animated/070.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/070.webp",
+    "fallback": "stickers/en/animated/070.gif"
+   }
+  },
+  {
+   "id": "071",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "هِمف",
+   "caption_en": "Hmph",
+   "ar": {
+    "webp": "stickers/ar/animated/071.webp",
+    "fallback": "stickers/ar/animated/071.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/071.webp",
+    "fallback": "stickers/en/animated/071.gif"
+   }
+  },
+  {
+   "id": "072",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "نعسان",
+   "caption_en": "Sleepy",
+   "ar": {
+    "webp": "stickers/ar/animated/072.webp",
+    "fallback": "stickers/ar/animated/072.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/072.webp",
+    "fallback": "stickers/en/animated/072.gif"
+   }
+  },
+  {
+   "id": "073",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "تصبح على خير",
+   "caption_en": "Sweet dreams",
+   "ar": {
+    "webp": "stickers/ar/animated/073.webp",
+    "fallback": "stickers/ar/animated/073.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/073.webp",
+    "fallback": "stickers/en/animated/073.gif"
+   }
+  },
+  {
+   "id": "074",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "هههههه",
+   "caption_en": "Hahahaha",
+   "ar": {
+    "webp": "stickers/ar/animated/074.webp",
+    "fallback": "stickers/ar/animated/074.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/074.webp",
+    "fallback": "stickers/en/animated/074.gif"
+   }
+  },
+  {
+   "id": "075",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "مش قادرة",
+   "caption_en": "Can't stop laughing",
+   "ar": {
+    "webp": "stickers/ar/animated/075.webp",
+    "fallback": "stickers/ar/animated/075.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/075.webp",
+    "fallback": "stickers/en/animated/075.gif"
+   }
+  },
+  {
+   "id": "076",
+   "type": "animated",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "بوسة كبيرة",
+   "caption_en": "Big kiss",
+   "ar": {
+    "webp": "stickers/ar/animated/076.webp",
+    "fallback": "stickers/ar/animated/076.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/076.webp",
+    "fallback": "stickers/en/animated/076.gif"
+   }
+  },
+  {
+   "id": "077",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "مواااه",
+   "caption_en": "Mwaaah",
+   "ar": {
+    "webp": "stickers/ar/animated/077.webp",
+    "fallback": "stickers/ar/animated/077.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/077.webp",
+    "fallback": "stickers/en/animated/077.gif"
+   }
+  },
+  {
+   "id": "078",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "إيييه؟!",
+   "caption_en": "Whaaat?!",
+   "ar": {
+    "webp": "stickers/ar/animated/078.webp",
+    "fallback": "stickers/ar/animated/078.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/078.webp",
+    "fallback": "stickers/en/animated/078.gif"
+   }
+  },
+  {
+   "id": "079",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "دايخة",
+   "caption_en": "Dizzy",
+   "ar": {
+    "webp": "stickers/ar/animated/079.webp",
+    "fallback": "stickers/ar/animated/079.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/079.webp",
+    "fallback": "stickers/en/animated/079.gif"
+   }
+  },
+  {
+   "id": "080",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "وحشتيني أوي",
+   "caption_en": "Miss you so much",
+   "ar": {
+    "webp": "stickers/ar/animated/080.webp",
+    "fallback": "stickers/ar/animated/080.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/080.webp",
+    "fallback": "stickers/en/animated/080.gif"
+   }
+  },
+  {
+   "id": "081",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "إيه؟",
+   "caption_en": "Huh?",
+   "ar": {
+    "webp": "stickers/ar/animated/081.webp",
+    "fallback": "stickers/ar/animated/081.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/081.webp",
+    "fallback": "stickers/en/animated/081.gif"
+   }
+  },
+  {
+   "id": "082",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "بنرقص",
+   "caption_en": "Let's dance",
+   "ar": {
+    "webp": "stickers/ar/animated/082.webp",
+    "fallback": "stickers/ar/animated/082.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/082.webp",
+    "fallback": "stickers/en/animated/082.gif"
+   }
+  },
+  {
+   "id": "083",
+   "type": "animated",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "يلا بينا",
+   "caption_en": "Let's go",
+   "ar": {
+    "webp": "stickers/ar/animated/083.webp",
+    "fallback": "stickers/ar/animated/083.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/083.webp",
+    "fallback": "stickers/en/animated/083.gif"
+   }
+  },
+  {
+   "id": "084",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "روّق",
+   "caption_en": "Chill",
+   "ar": {
+    "webp": "stickers/ar/animated/084.webp",
+    "fallback": "stickers/ar/animated/084.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/084.webp",
+    "fallback": "stickers/en/animated/084.gif"
+   }
+  },
+  {
+   "id": "085",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "تحفة",
+   "caption_en": "Amazing",
+   "ar": {
+    "webp": "stickers/ar/animated/085.webp",
+    "fallback": "stickers/ar/animated/085.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/085.webp",
+    "fallback": "stickers/en/animated/085.gif"
+   }
+  },
+  {
+   "id": "086",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "مكتئب",
+   "caption_en": "Gloomy",
+   "ar": {
+    "webp": "stickers/ar/animated/086.webp",
+    "fallback": "stickers/ar/animated/086.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/086.webp",
+    "fallback": "stickers/en/animated/086.gif"
+   }
+  },
+  {
+   "id": "087",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "قهوة؟",
+   "caption_en": "Coffee?",
+   "ar": {
+    "webp": "stickers/ar/animated/087.webp",
+    "fallback": "stickers/ar/animated/087.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/087.webp",
+    "fallback": "stickers/en/animated/087.gif"
+   }
+  },
+  {
+   "id": "088",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "رن عليا",
+   "caption_en": "Ring me",
+   "ar": {
+    "webp": "stickers/ar/animated/088.webp",
+    "fallback": "stickers/ar/animated/088.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/088.webp",
+    "fallback": "stickers/en/animated/088.gif"
+   }
+  },
+  {
+   "id": "089",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "وصلك؟",
+   "caption_en": "Got it?",
+   "ar": {
+    "webp": "stickers/ar/animated/089.webp",
+    "fallback": "stickers/ar/animated/089.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/089.webp",
+    "fallback": "stickers/en/animated/089.gif"
+   }
+  },
+  {
+   "id": "090",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "مفاجأة!",
+   "caption_en": "Surprise!",
+   "ar": {
+    "webp": "stickers/ar/animated/090.webp",
+    "fallback": "stickers/ar/animated/090.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/090.webp",
+    "fallback": "stickers/en/animated/090.gif"
+   }
+  },
+  {
+   "id": "091",
+   "type": "animated",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "عيد ميلاد سعيد",
+   "caption_en": "Happy birthday",
+   "ar": {
+    "webp": "stickers/ar/animated/091.webp",
+    "fallback": "stickers/ar/animated/091.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/091.webp",
+    "fallback": "stickers/en/animated/091.gif"
+   }
+  },
+  {
+   "id": "092",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "ليكي",
+   "caption_en": "For you, love",
+   "ar": {
+    "webp": "stickers/ar/animated/092.webp",
+    "fallback": "stickers/ar/animated/092.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/092.webp",
+    "fallback": "stickers/en/animated/092.gif"
+   }
+  },
+  {
+   "id": "093",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "إخص عليك",
+   "caption_en": "Oh stop it!",
+   "ar": {
+    "webp": "stickers/ar/animated/093.webp",
+    "fallback": "stickers/ar/animated/093.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/093.webp",
+    "fallback": "stickers/en/animated/093.gif"
+   }
+  },
+  {
+   "id": "094",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "متوتر",
+   "caption_en": "Nervous",
+   "ar": {
+    "webp": "stickers/ar/animated/094.webp",
+    "fallback": "stickers/ar/animated/094.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/094.webp",
+    "fallback": "stickers/en/animated/094.gif"
+   }
+  },
+  {
+   "id": "095",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "صباحو",
+   "caption_en": "Morning!",
+   "ar": {
+    "webp": "stickers/ar/animated/095.webp",
+    "fallback": "stickers/ar/animated/095.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/095.webp",
+    "fallback": "stickers/en/animated/095.gif"
+   }
+  },
+  {
+   "id": "096",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "هه؟",
+   "caption_en": "Hmm?",
+   "ar": {
+    "webp": "stickers/ar/animated/096.webp",
+    "fallback": "stickers/ar/animated/096.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/096.webp",
+    "fallback": "stickers/en/animated/096.gif"
+   }
+  },
+  {
+   "id": "097",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "متكلمنيش",
+   "caption_en": "Don't talk to me",
+   "ar": {
+    "webp": "stickers/ar/animated/097.webp",
+    "fallback": "stickers/ar/animated/097.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/097.webp",
+    "fallback": "stickers/en/animated/097.gif"
+   }
+  },
+  {
+   "id": "098",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بكتبلك...",
+   "caption_en": "Typing...",
+   "ar": {
+    "webp": "stickers/ar/animated/098.webp",
+    "fallback": "stickers/ar/animated/098.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/098.webp",
+    "fallback": "stickers/en/animated/098.gif"
+   }
+  },
+  {
+   "id": "099",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "جاتلي فكرة!",
+   "caption_en": "I got an idea!",
+   "ar": {
+    "webp": "stickers/ar/animated/099.webp",
+    "fallback": "stickers/ar/animated/099.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/099.webp",
+    "fallback": "stickers/en/animated/099.gif"
+   }
+  },
+  {
+   "id": "100",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "اتأخرتي ليه؟",
+   "caption_en": "Why so late?",
+   "ar": {
+    "webp": "stickers/ar/animated/100.webp",
+    "fallback": "stickers/ar/animated/100.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/100.webp",
+    "fallback": "stickers/en/animated/100.gif"
+   }
+  },
+  {
+   "id": "101",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "في الشغل",
+   "caption_en": "At work",
+   "ar": {
+    "webp": "stickers/ar/animated/101.webp",
+    "fallback": "stickers/ar/animated/101.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/101.webp",
+    "fallback": "stickers/en/animated/101.gif"
+   }
+  },
+  {
+   "id": "102",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "وصلت البيت",
+   "caption_en": "Home now",
+   "ar": {
+    "webp": "stickers/ar/animated/102.webp",
+    "fallback": "stickers/ar/animated/102.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/102.webp",
+    "fallback": "stickers/en/animated/102.gif"
+   }
+  },
+  {
+   "id": "103",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "عيان",
+   "caption_en": "Sick",
+   "ar": {
+    "webp": "stickers/ar/animated/103.webp",
+    "fallback": "stickers/ar/animated/103.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/103.webp",
+    "fallback": "stickers/en/animated/103.gif"
+   }
+  },
+  {
+   "id": "104",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "بلعب",
+   "caption_en": "Gaming",
+   "ar": {
+    "webp": "stickers/ar/animated/104.webp",
+    "fallback": "stickers/ar/animated/104.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/104.webp",
+    "fallback": "stickers/en/animated/104.gif"
+   }
+  },
+  {
+   "id": "105",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "رايحة الجيم",
+   "caption_en": "Off to the gym",
+   "ar": {
+    "webp": "stickers/ar/animated/105.webp",
+    "fallback": "stickers/ar/animated/105.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/105.webp",
+    "fallback": "stickers/en/animated/105.gif"
+   }
+  },
+  {
+   "id": "106",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "آيس كريم؟",
+   "caption_en": "Ice cream?",
+   "ar": {
+    "webp": "stickers/ar/animated/106.webp",
+    "fallback": "stickers/ar/animated/106.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/106.webp",
+    "fallback": "stickers/en/animated/106.gif"
+   }
+  },
+  {
+   "id": "107",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "أنا جيت",
+   "caption_en": "I'm here",
+   "ar": {
+    "webp": "stickers/ar/animated/107.webp",
+    "fallback": "stickers/ar/animated/107.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/107.webp",
+    "fallback": "stickers/en/animated/107.gif"
+   }
+  },
+  {
+   "id": "108",
+   "type": "animated",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "نتفرج على فيلم؟",
+   "caption_en": "Movie night?",
+   "ar": {
+    "webp": "stickers/ar/animated/108.webp",
+    "fallback": "stickers/ar/animated/108.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/108.webp",
+    "fallback": "stickers/en/animated/108.gif"
+   }
+  },
+  {
+   "id": "109",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "بعتلك رسالة",
+   "caption_en": "Sent you a message",
+   "ar": {
+    "webp": "stickers/ar/animated/109.webp",
+    "fallback": "stickers/ar/animated/109.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/109.webp",
+    "fallback": "stickers/en/animated/109.gif"
+   }
+  },
+  {
+   "id": "110",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بوسة طايرة",
+   "caption_en": "Flying kiss",
+   "ar": {
+    "webp": "stickers/ar/animated/110.webp",
+    "fallback": "stickers/ar/animated/110.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/110.webp",
+    "fallback": "stickers/en/animated/110.gif"
+   }
+  },
+  {
+   "id": "111",
+   "type": "animated",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "قلوب ليك",
+   "caption_en": "Hearts for you",
+   "ar": {
+    "webp": "stickers/ar/animated/111.webp",
+    "fallback": "stickers/ar/animated/111.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/111.webp",
+    "fallback": "stickers/en/animated/111.gif"
+   }
+  },
+  {
+   "id": "112",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "بُصّة",
+   "caption_en": "Peekaboo",
+   "ar": {
+    "webp": "stickers/ar/animated/112.webp",
+    "fallback": "stickers/ar/animated/112.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/112.webp",
+    "fallback": "stickers/en/animated/112.gif"
+   }
+  },
+  {
+   "id": "113",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "هولّع!",
+   "caption_en": "Fuming!",
+   "ar": {
+    "webp": "stickers/ar/animated/113.webp",
+    "fallback": "stickers/ar/animated/113.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/113.webp",
+    "fallback": "stickers/en/animated/113.gif"
+   }
+  },
+  {
+   "id": "114",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "اتعورت",
+   "caption_en": "Ouch",
+   "ar": {
+    "webp": "stickers/ar/animated/114.webp",
+    "fallback": "stickers/ar/animated/114.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/114.webp",
+    "fallback": "stickers/en/animated/114.gif"
+   }
+  },
+  {
+   "id": "115",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بردانة",
+   "caption_en": "Freezing",
+   "ar": {
+    "webp": "stickers/ar/animated/115.webp",
+    "fallback": "stickers/ar/animated/115.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/115.webp",
+    "fallback": "stickers/en/animated/115.gif"
+   }
+  },
+  {
+   "id": "116",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "وردة ليكي",
+   "caption_en": "A rose for you",
+   "ar": {
+    "webp": "stickers/ar/animated/116.webp",
+    "fallback": "stickers/ar/animated/116.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/116.webp",
+    "fallback": "stickers/en/animated/116.gif"
+   }
+  },
+  {
+   "id": "117",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "بذاكر",
+   "caption_en": "Studying",
+   "ar": {
+    "webp": "stickers/ar/animated/117.webp",
+    "fallback": "stickers/ar/animated/117.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/117.webp",
+    "fallback": "stickers/en/animated/117.gif"
+   }
+  },
+  {
+   "id": "118",
+   "type": "animated",
+   "characters": [
+    "bebo"
+   ],
+   "caption_ar": "متشكر أوي",
+   "caption_en": "Thanks a lot",
+   "ar": {
+    "webp": "stickers/ar/animated/118.webp",
+    "fallback": "stickers/ar/animated/118.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/118.webp",
+    "fallback": "stickers/en/animated/118.gif"
+   }
+  },
+  {
+   "id": "119",
+   "type": "animated",
+   "characters": [
+    "bebo",
+    "nona"
+   ],
+   "caption_ar": "مش معقول!",
+   "caption_en": "No way!",
+   "ar": {
+    "webp": "stickers/ar/animated/119.webp",
+    "fallback": "stickers/ar/animated/119.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/119.webp",
+    "fallback": "stickers/en/animated/119.gif"
+   }
+  },
+  {
+   "id": "120",
+   "type": "animated",
+   "characters": [
+    "nona"
+   ],
+   "caption_ar": "لفّة!",
+   "caption_en": "Spin!",
+   "ar": {
+    "webp": "stickers/ar/animated/120.webp",
+    "fallback": "stickers/ar/animated/120.gif"
+   },
+   "en": {
+    "webp": "stickers/en/animated/120.webp",
+    "fallback": "stickers/en/animated/120.gif"
+   }
+  }
+ ]
+}

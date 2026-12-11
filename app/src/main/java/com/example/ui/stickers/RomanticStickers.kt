@@ -1,5 +1,6 @@
 package com.example.ui.stickers
 
+import android.content.Context
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -18,7 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -28,10 +31,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import org.json.JSONObject
 
 enum class StickerAnimStyle {
     PULSE,
@@ -57,11 +65,20 @@ data class RomanticSticker(
     val secondaryHex: Long,
     val animStyle: StickerAnimStyle,
     val keywords: List<String>,
-    val isAnimatedEmojiOnly: Boolean = false
+    val isAnimatedEmojiOnly: Boolean = false,
+    val assetPathAr: String? = null,
+    val assetPathEn: String? = null,
+    val isAnimatedWebp: Boolean = false,
+    val characters: List<String> = emptyList()
 )
 
 object RomanticStickerCatalog {
+    const val PACK_BAYNANA_ANIMATED = "baynana_animated"
+    const val PACK_BAYNANA_STATIC = "baynana_static"
+
     val stickerPacks: List<StickerPackInfo> = listOf(
+        StickerPackInfo(PACK_BAYNANA_ANIMATED, "بيبو ونونا (متحركة)", "Bebo & Nona (Animated)", "✨"),
+        StickerPackInfo(PACK_BAYNANA_STATIC, "بيبو ونونا (ثابتة)", "Bebo & Nona (Static)", "🐾"),
         StickerPackInfo("hearts", "قلوب رومانسية", "Sweet Hearts", "💖"),
         StickerPackInfo("bears", "دبدوب العسل", "Mochi Bears", "🧸"),
         StickerPackInfo("bunnies", "أرنوب الدلع", "Milky Bunnies", "🐰"),
@@ -69,7 +86,116 @@ object RomanticStickerCatalog {
         StickerPackInfo("egyptian", "إيموجي مصري", "Egyptian Vibes", "🥰")
     )
 
-    val allStickers: List<RomanticSticker> = listOf(
+    private val loadLock = Any()
+
+    @Volatile
+    private var loadedAssetStickers: List<RomanticSticker> = emptyList()
+
+    fun ensureLoaded(context: Context): List<RomanticSticker> {
+        val current = loadedAssetStickers
+        if (current.isNotEmpty()) return allStickers
+        synchronized(loadLock) {
+            if (loadedAssetStickers.isNotEmpty()) return allStickers
+            val appCtx = context.applicationContext ?: context
+            val parsed = runCatching {
+                val jsonText = appCtx.assets.open("stickers/stickers.json").bufferedReader().use { it.readText() }
+                val root = JSONObject(jsonText)
+                val arr = root.optJSONArray("stickers") ?: return@runCatching emptyList()
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        if (id.isEmpty()) continue
+                        val type = obj.optString("type", "static").trim().lowercase()
+                        val isAnim = type == "animated"
+                        val packId = if (isAnim) PACK_BAYNANA_ANIMATED else PACK_BAYNANA_STATIC
+                        val captionAr = obj.optString("caption_ar", id).trim()
+                        val captionEn = obj.optString("caption_en", id).trim()
+                        val charsArr = obj.optJSONArray("characters")
+                        val characters = buildList {
+                            if (charsArr != null) {
+                                for (c in 0 until charsArr.length()) {
+                                    val ch = charsArr.optString(c).trim().lowercase()
+                                    if (ch.isNotEmpty()) add(ch)
+                                }
+                            }
+                        }
+                        val pathAr = obj.optJSONObject("ar")?.optString("webp")?.takeIf { it.isNotBlank() }
+                        val pathEn = obj.optJSONObject("en")?.optString("webp")?.takeIf { it.isNotBlank() }
+                        val fallbackEmoji = inferStickerEmoji(captionAr, captionEn, isAnim)
+                        val kw = buildKeywords(captionAr, captionEn, characters, fallbackEmoji)
+                        add(
+                            RomanticSticker(
+                                id = id,
+                                packId = packId,
+                                emoji = fallbackEmoji,
+                                labelAr = captionAr.ifBlank { captionEn },
+                                labelEn = captionEn.ifBlank { captionAr },
+                                primaryHex = if (isAnim) 0xFFD95376 else 0xFFC84B6E,
+                                secondaryHex = if (isAnim) 0xFFFFE5EE else 0xFFFFF0F4,
+                                animStyle = if (isAnim) StickerAnimStyle.ORBIT_SPARKLE else StickerAnimStyle.PULSE,
+                                keywords = kw,
+                                isAnimatedEmojiOnly = false,
+                                assetPathAr = pathAr,
+                                assetPathEn = pathEn,
+                                isAnimatedWebp = isAnim,
+                                characters = characters
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) {
+                loadedAssetStickers = parsed
+            }
+        }
+        return allStickers
+    }
+
+    private fun inferStickerEmoji(ar: String, en: String, isAnim: Boolean): String {
+        val text = "$ar $en".lowercase()
+        return when {
+            text.contains("بحبك") || text.contains("love") || text.contains("قلب") || text.contains("heart") -> "💖"
+            text.contains("حضن") || text.contains("hug") -> "🫂"
+            text.contains("بوس") || text.contains("kiss") -> "😘"
+            text.contains("صباح") || text.contains("morning") -> "☀️"
+            text.contains("تصبح") || text.contains("night") || text.contains("نوم") || text.contains("sleep") -> "🌙"
+            text.contains("قهوة") || text.contains("coffee") || text.contains("شاي") -> "☕"
+            text.contains("وحش") || text.contains("miss") || text.contains("مفتقد") -> "🥺"
+            text.contains("اسف") || text.contains("آسف") || text.contains("حقك") || text.contains("sorry") -> "🙏"
+            text.contains("هههه") || text.contains("ضحك") || text.contains("haha") || text.contains("lol") -> "😂"
+            text.contains("مبروك") || text.contains("عيد") || text.contains("party") || text.contains("yay") -> "🎉"
+            text.contains("جعان") || text.contains("أكل") || text.contains("اكل") || text.contains("hungry") || text.contains("food") -> "🍕"
+            isAnim -> "✨"
+            else -> "🐾"
+        }
+    }
+
+    private fun buildKeywords(
+        ar: String,
+        en: String,
+        characters: List<String>,
+        emoji: String
+    ): List<String> {
+        val words = LinkedHashSet<String>()
+        if (ar.isNotBlank()) words.add(ar)
+        if (en.isNotBlank()) words.add(en)
+        words.add(emoji)
+        val splitRegex = Regex("[\\s,،!؟?.\"'()]+")
+        ar.split(splitRegex).filter { it.length >= 2 }.forEach { words.add(it) }
+        en.split(splitRegex).filter { it.length >= 2 }.forEach { words.add(it) }
+        if ("bebo" in characters) {
+            words.add("bebo")
+            words.add("بيبو")
+        }
+        if ("nona" in characters) {
+            words.add("nona")
+            words.add("نونا")
+        }
+        return words.toList()
+    }
+
+    private val legacyStickers: List<RomanticSticker> = listOf(
         // Hearts pack
         RomanticSticker(
             id = "stk_love_you",
@@ -280,6 +406,9 @@ object RomanticStickerCatalog {
         )
     )
 
+    val allStickers: List<RomanticSticker>
+        get() = loadedAssetStickers + legacyStickers
+
     fun findById(id: String?): RomanticSticker? = allStickers.find { it.id == id }
 
     fun stickersForEnabledPacks(enabledPacks: Set<String>): List<RomanticSticker> =
@@ -310,6 +439,32 @@ fun AnimatedRomanticStickerView(
     size: Dp = 96.dp,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        RomanticStickerCatalog.ensureLoaded(context)
+    }
+
+    val assetPath = if (isArabic) {
+        sticker.assetPathAr ?: sticker.assetPathEn
+    } else {
+        sticker.assetPathEn ?: sticker.assetPathAr
+    }
+    if (!assetPath.isNullOrBlank()) {
+        val model = remember(assetPath) {
+            ImageRequest.Builder(context)
+                .data("file:///android_asset/$assetPath")
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = model,
+            contentDescription = if (isArabic) sticker.labelAr else sticker.labelEn,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size)
+        )
+        return
+    }
+
     val transition = rememberInfiniteTransition(label = "sticker_${sticker.id}")
     val pulse by transition.animateFloat(
         initialValue = 0.94f,

@@ -248,6 +248,7 @@ interface AppStrings {
     val themeAuto: String
     val themeLight: String
     val themeDark: String
+    val themeBurgundy: String
     val languageTitle: String
     val langAuto: String
     val langArEg: String
@@ -341,6 +342,16 @@ interface AppStrings {
     val displayPrefsTitle: String
     val stickersToolLabel: String
     val zodiacSignLabel: String
+    val sendPhotosAndVideosBtn: String
+    val batchMediaComposerTitle: String
+    val batchCaptionHint: String
+    val editPhotoBtn: String
+    val addMoreMediaBtn: String
+    val sendBtn: String
+    val batchMediaViewerTitle: String
+    val longPressToSelectHint: String
+    val deleteSelectedBtn: String
+    val deleteBatchConfirmBody: String
     val saveBtn: String
     val cancelBtn: String
     val closeBtn: String
@@ -583,6 +594,7 @@ object EgyptianArabicStrings : AppStrings {
     override val themeAuto = "تلقائي"
     override val themeLight = "نهاري هادئ"
     override val themeDark = "ليلي مريح"
+    override val themeBurgundy = "عنابي رومانسي"
     override val languageTitle = "اللغة"
     override val langAuto = "تلقائي"
     override val langArEg = "العامية المصرية"
@@ -625,7 +637,7 @@ object EgyptianArabicStrings : AppStrings {
     override val partnerCustomNicknameLabel = "اسم دلع الشريك (اختياري)"
     override val statusEmojiLabel = "إيموجي الحالة"
     override val wrongPinLockedPrefix = "جربت كتير — استنى شوية:"
-    override val emptyHomeCoverPrompt = "الشاشة الرئيسية مشتركة بينكم — اضغط لرفع صورة ليكم سوا 💞"
+    override val emptyHomeCoverPrompt = "الشاشة الرئيسية مشتركة بينكم — اضغط لرفع صورة ليكم سوا"
     override val homeSpecialDayPickerTitle = "اليوم المميز على الرئيسية"
     override val homeSpecialDayPickerSubtitle = "اختر يوم مميز يظهر عداده في الشاشة الرئيسية أو أضف يوم جديد"
     override val pinSpecialDayForHomeBtn = "تثبيت على الرئيسية"
@@ -675,6 +687,16 @@ object EgyptianArabicStrings : AppStrings {
     override val displayPrefsTitle = "تفضيلات العرض"
     override val stickersToolLabel = "ملصقات"
     override val zodiacSignLabel = "البرج"
+    override val sendPhotosAndVideosBtn = "إرسال صور وفيديوهات"
+    override val batchMediaComposerTitle = "تجهيز الصور والفيديوهات"
+    override val batchCaptionHint = "اكتب رسالة تظهر مع الصور..."
+    override val editPhotoBtn = "تعديل الصورة"
+    override val addMoreMediaBtn = "إضافة المزيد"
+    override val sendBtn = "إرسال"
+    override val batchMediaViewerTitle = "الصور والفيديوهات"
+    override val longPressToSelectHint = "اضغط مطولاً للتحديد، أو اضغط للعرض بالحجم الكامل"
+    override val deleteSelectedBtn = "حذف المحدد"
+    override val deleteBatchConfirmBody = "متأكد إنك عايز تحذف العناصر المحددة؟"
     override val saveBtn = "حفظ"
     override val cancelBtn = "إلغاء"
     override val closeBtn = "إغلاق"
@@ -917,6 +939,7 @@ object EnglishStrings : AppStrings {
     override val themeAuto = "Auto"
     override val themeLight = "Calm Light"
     override val themeDark = "Cozy Dark"
+    override val themeBurgundy = "Burgundy"
     override val languageTitle = "Language"
     override val langAuto = "Auto"
     override val langArEg = "العامية المصرية"
@@ -959,7 +982,7 @@ object EnglishStrings : AppStrings {
     override val partnerCustomNicknameLabel = "Partner's Nickname (optional)"
     override val statusEmojiLabel = "Status Emoji"
     override val wrongPinLockedPrefix = "Too many tries — wait:"
-    override val emptyHomeCoverPrompt = "This Home screen is shared with your partner — tap to add a photo of the two of you 💞"
+    override val emptyHomeCoverPrompt = "This Home screen is shared with your partner — tap to add a photo of the two of you"
     override val homeSpecialDayPickerTitle = "Home Special Day"
     override val homeSpecialDayPickerSubtitle = "Select a special day to display its counter on Home, or add a new one"
     override val pinSpecialDayForHomeBtn = "Show on Home"
@@ -1009,6 +1032,16 @@ object EnglishStrings : AppStrings {
     override val displayPrefsTitle = "Display Preferences"
     override val stickersToolLabel = "Stickers"
     override val zodiacSignLabel = "Zodiac"
+    override val sendPhotosAndVideosBtn = "Send Photos & Videos"
+    override val batchMediaComposerTitle = "Send Photos & Videos"
+    override val batchCaptionHint = "Write a message for these photos..."
+    override val editPhotoBtn = "Edit Photo"
+    override val addMoreMediaBtn = "Add More"
+    override val sendBtn = "Send"
+    override val batchMediaViewerTitle = "Photos & Videos"
+    override val longPressToSelectHint = "Long-press to select, or tap to open full size"
+    override val deleteSelectedBtn = "Delete Selected"
+    override val deleteBatchConfirmBody = "Delete the selected items?"
     override val saveBtn = "Save"
     override val cancelBtn = "Cancel"
     override val closeBtn = "Close"

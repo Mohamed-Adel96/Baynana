@@ -87,6 +87,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,9 +142,11 @@ import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.CallLogScreen
 import com.example.ui.screens.ChatFavoritesScreen
 import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.HeartCurtainTransitionOverlay
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LoveLettersScreen
 import com.example.ui.screens.MemoriesAndNotesScreen
+import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.OnboardingChoiceScreen
 import com.example.ui.screens.OnboardingWalkthroughScreen
 import com.example.ui.screens.PairingBottomSheet
@@ -154,6 +157,7 @@ import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.SasVerificationDialog
 import com.example.ui.screens.UnpairChoiceFullScreen
 import com.example.ui.screens.VoiceCallOverlay
+import com.example.ui.screens.buildBaynanaLogoHeartPath
 import com.example.ui.stickers.RomanticSticker
 import com.example.ui.theme.BaynanaTheme
 import com.example.ui.theme.HeartGlow
@@ -170,6 +174,7 @@ private const val ROUTE_PROFILE = "profile"
 private const val ROUTE_LOVE_LETTERS = "love_letters"
 private const val ROUTE_CALL_LOG = "call_log"
 private const val ROUTE_FAVORITES = "favorites"
+private const val ROUTE_NOTIFICATIONS = "notifications"
 private const val ROUTE_UNPAIR_CHOICE = "unpair_choice"
 
 private enum class SplashStage {
@@ -306,6 +311,7 @@ fun BaynanaRootApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
     var splashStage by remember { mutableStateOf(SplashStage.LOGO) }
+    var introHeartCurtainDirection by remember { mutableStateOf<String?>(null) }
     val showSplash = splashStage != SplashStage.DONE
     LaunchedEffect(splashStage) {
         if (splashStage == SplashStage.LOGO) {
@@ -320,20 +326,38 @@ fun BaynanaRootApp(
     var showExitConfirmDialog by remember { mutableStateOf(false) }
     var wasInPairingUi by remember { mutableStateOf(false) }
     var activeHeartBurstId by remember { mutableLongStateOf(0L) }
+    var queuedHeartBurstId by remember { mutableLongStateOf(0L) }
+    var homeOneShotBurstSeq by remember { mutableLongStateOf(0L) }
+    var isActivityResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
     var openEditProfileTrigger by remember { mutableIntStateOf(0) }
 
     val mustPairNow = showInitialPairingFlow ||
         (settings.onboardingCompleted && !settings.isPaired && !p2pState.isVerifiedSession && !showPairingSuccessScreen)
 
+    val isMainAppContentVisible = !showSplash &&
+        introHeartCurtainDirection == null &&
+        settings.onboardingCompleted &&
+        !isLocked &&
+        !showPairingSuccessScreen &&
+        !mustPairNow
+    val canReleaseHeartBurst = isMainAppContentVisible && isActivityResumed
+    val latestCanReleaseHeartBurst by rememberUpdatedState(canReleaseHeartBurst)
+    val latestPendingHeartPulse by rememberUpdatedState(settings.pendingHeartPulseForHome)
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START,
                 Lifecycle.Event.ON_RESUME -> {
+                    isActivityResumed = true
                     vm.setAppForeground(true)
-                    vm.p2p.onAppForegrounded()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    isActivityResumed = false
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    isActivityResumed = false
                     vm.setAppForeground(false)
                 }
                 else -> {}
@@ -396,9 +420,38 @@ fun BaynanaRootApp(
         }
     }
 
+    LaunchedEffect(isMainAppContentVisible) {
+        if (!isMainAppContentVisible) {
+            activeHeartBurstId = 0L
+        }
+    }
+
     LaunchedEffect(Unit) {
         vm.p2p.heartBurstEvents.collect { ts ->
-            activeHeartBurstId = ts
+            val uniqueBurstId = maxOf(System.currentTimeMillis(), maxOf(activeHeartBurstId, queuedHeartBurstId) + 1L)
+                .coerceAtLeast(ts)
+            if (latestCanReleaseHeartBurst) {
+                activeHeartBurstId = uniqueBurstId
+                homeOneShotBurstSeq++
+                if (latestPendingHeartPulse) {
+                    vm.clearPendingHeartPulseForHome()
+                }
+            } else {
+                queuedHeartBurstId = uniqueBurstId
+            }
+        }
+    }
+
+    LaunchedEffect(canReleaseHeartBurst, queuedHeartBurstId) {
+        if (canReleaseHeartBurst && queuedHeartBurstId > 0L) {
+            val nextBurstId = maxOf(System.currentTimeMillis(), maxOf(activeHeartBurstId, queuedHeartBurstId) + 1L)
+            delay(120L)
+            activeHeartBurstId = nextBurstId
+            homeOneShotBurstSeq++
+            if (latestPendingHeartPulse) {
+                vm.clearPendingHeartPulseForHome()
+            }
+            queuedHeartBurstId = 0L
         }
     }
 
@@ -598,7 +651,13 @@ fun BaynanaRootApp(
                         }
                     }
                     splashStage == SplashStage.VIDEO -> {
-                        BaynanaIntroVideoSplash(onFinished = { splashStage = SplashStage.DONE })
+                        BaynanaIntroVideoSplash(
+                            onFinished = {
+                                if (introHeartCurtainDirection == null && splashStage == SplashStage.VIDEO) {
+                                    introHeartCurtainDirection = "INTRO_TO_HOME"
+                                }
+                            }
+                        )
                     }
                     !settings.onboardingCompleted -> {
                         when (onboardingStep) {
@@ -719,12 +778,14 @@ fun BaynanaRootApp(
                         }
 
                         val navigateToTab: (String) -> Unit = { route ->
-                            navController.navigate(route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                            if (currentRoute != route) {
+                                navController.navigate(route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
                             }
                         }
 
@@ -733,6 +794,7 @@ fun BaynanaRootApp(
                             if (!reqRoute.isNullOrBlank()) {
                                 when (reqRoute.lowercase(Locale.US)) {
                                     "love_letters", "letter" -> navController.navigate(ROUTE_LOVE_LETTERS)
+                                    "notifications" -> navController.navigate(ROUTE_NOTIFICATIONS)
                                     "chat" -> navigateToTab(ROUTE_CHAT)
                                     "memories", "notes" -> navigateToTab(ROUTE_MEMORIES)
                                     "calendar" -> navigateToTab(ROUTE_CALENDAR)
@@ -751,6 +813,7 @@ fun BaynanaRootApp(
                             ROUTE_LOVE_LETTERS,
                             ROUTE_CALL_LOG,
                             ROUTE_FAVORITES,
+                            ROUTE_NOTIFICATIONS,
                             ROUTE_UNPAIR_CHOICE
                         )
                         BackHandler(
@@ -797,20 +860,14 @@ fun BaynanaRootApp(
                                                             .testTag(tab.testTag)
                                                     )
                                                 } else {
-                                                    NavigationBarItem(
+                                                    HeartTabNavBarItem(
+                                                        label = tab.label,
+                                                        icon = tab.icon,
                                                         selected = currentRoute == tab.route,
                                                         onClick = { navigateToTab(tab.route) },
-                                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                                        label = {
-                                                            Text(
-                                                                tab.label,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                fontSize = 11.sp,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        },
-                                                        modifier = Modifier.testTag(tab.testTag)
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag(tab.testTag)
                                                     )
                                                 }
                                             }
@@ -861,20 +918,14 @@ fun BaynanaRootApp(
                                                             .testTag(tab.testTag)
                                                     )
                                                 } else {
-                                                    NavigationRailItem(
+                                                    HeartTabNavBarItem(
+                                                        label = tab.label,
+                                                        icon = tab.icon,
                                                         selected = currentRoute == tab.route,
                                                         onClick = { navigateToTab(tab.route) },
-                                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                                        label = {
-                                                            Text(
-                                                                tab.label,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                fontSize = 11.sp,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        },
-                                                        modifier = Modifier.testTag(tab.testTag)
+                                                        modifier = Modifier
+                                                            .padding(vertical = 4.dp)
+                                                            .testTag(tab.testTag)
                                                     )
                                                 }
                                             }
@@ -907,7 +958,7 @@ fun BaynanaRootApp(
                                                 onSetShowcaseMode = { isHomeShowcaseMode = it },
                                                 onSendHeartPulse = {
                                                     vm.sendHeartPulse()
-                                                    activeHeartBurstId = System.currentTimeMillis()
+                                                    activeHeartBurstId = maxOf(System.currentTimeMillis(), activeHeartBurstId + 1L)
                                                 },
                                                 onOpenLoveLetters = {
                                                     navController.navigate(ROUTE_LOVE_LETTERS)
@@ -923,6 +974,11 @@ fun BaynanaRootApp(
                                                 onSetCoverMode = vm::setHomeCoverMode,
                                                 onSetFloatingHearts = vm::setFloatingHomeHearts,
                                                 onClearPendingHeartPulse = vm::clearPendingHeartPulseForHome,
+                                                canTriggerPendingHeartPulse = canReleaseHeartBurst && queuedHeartBurstId == 0L,
+                                                externalHeartBurstSeq = homeOneShotBurstSeq,
+                                                onPendingHeartPulseBurst = {
+                                                    activeHeartBurstId = maxOf(System.currentTimeMillis(), activeHeartBurstId + 1L)
+                                                },
                                                 onResetCover = vm::resetHomeCover,
                                                 onRequestOpenEditProfile = {
                                                     openEditProfileTrigger++
@@ -930,6 +986,9 @@ fun BaynanaRootApp(
                                                 },
                                                 onClearNotifications = vm::clearNotifications,
                                                 onMarkNotificationsRead = vm::markNotificationsRead,
+                                                onOpenNotifications = {
+                                                    navController.navigate(ROUTE_NOTIFICATIONS)
+                                                },
                                                 onOpenNotification = { notif ->
                                                     when (notif.kind.lowercase(Locale.US)) {
                                                         "chat" -> navigateToTab(ROUTE_CHAT)
@@ -984,6 +1043,9 @@ fun BaynanaRootApp(
                                                 onSendPhoto = vm::sendPhotoInChat,
                                                 onSendVideo = vm::sendVideoInChat,
                                                 onSendFile = vm::sendFileInChat,
+                                                onCopyChatDraftMedia = vm::copyChatDraftMedia,
+                                                onSendMediaBatch = vm::sendMediaBatchInChat,
+                                                onDeleteBatchMediaItems = vm::deleteBatchMediaItems,
                                                 onToggleVoiceRecord = vm::toggleVoiceRecording,
                                                 onCancelVoiceRecord = vm::cancelVoiceRecording,
                                                 onStartVoiceCall = triggerVoiceCall,
@@ -1175,6 +1237,64 @@ fun BaynanaRootApp(
                                                     )
                                                     navController.popBackStack()
                                                 },
+                                                onDeleteBatchMediaItems = vm::deleteBatchMediaItems,
+                                                onBack = { navController.popBackStack() }
+                                            )
+                                        }
+
+                                        composable(ROUTE_NOTIFICATIONS) {
+                                            BackHandler { navController.popBackStack() }
+                                            val mainSpecial = remember(calendarItems) {
+                                                calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" && it.showOnHome }
+                                                    ?: calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" }
+                                            }
+                                            val todayEpoch = EpochDayUtils.localTodayEpochDay()
+                                            val counterText = remember(mainSpecial, settings.lastPairedAt, todayEpoch, strings) {
+                                                if (mainSpecial == null) {
+                                                    "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                                                } else {
+                                                    val rawAnchor = mainSpecial.createdAt.takeIf { it > 0L }
+                                                        ?: settings.lastPairedAt.takeIf { it > 0L }
+                                                        ?: mainSpecial.updatedAt
+                                                    val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == mainSpecial.epochDay) {
+                                                        rawAnchor
+                                                    } else {
+                                                        0L
+                                                    }
+                                                    val state = EpochDayUtils.computeSpecialDayCounter(
+                                                        epochDay = mainSpecial.epochDay,
+                                                        countFromDayOne = mainSpecial.countFromDayOne,
+                                                        repeatAnnually = mainSpecial.repeatAnnually,
+                                                        todayEpochDay = todayEpoch,
+                                                        anchorTimestampMs = anchorMs
+                                                    )
+                                                    when {
+                                                        state.isCountdown && state.isToday -> strings.todayCountdownLabel
+                                                        state.isCountdown -> "${strings.daysLeftPrefix} ${state.days} ${strings.dayLabel}"
+                                                        state.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                                                        else -> "${strings.togetherForDays} ${state.days} ${strings.dayLabel}"
+                                                    }
+                                                }
+                                            }
+                                            NotificationsScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                notifications = notifications,
+                                                showDayCountHero = settings.previewDayCountInNotif,
+                                                specialDayTitle = mainSpecial?.title ?: strings.homeGreetingDefault,
+                                                dayCounterText = counterText,
+                                                onOpenNotification = { notif ->
+                                                    navController.popBackStack()
+                                                    when (notif.kind.lowercase(Locale.US)) {
+                                                        "chat" -> navigateToTab(ROUTE_CHAT)
+                                                        "letter" -> navController.navigate(ROUTE_LOVE_LETTERS)
+                                                        "memory", "note" -> navigateToTab(ROUTE_MEMORIES)
+                                                        "calendar" -> navigateToTab(ROUTE_CALENDAR)
+                                                        "profile", "system" -> navigateToTab(ROUTE_PROFILE)
+                                                        else -> navigateToTab(ROUTE_CHAT)
+                                                    }
+                                                },
+                                                onClearAll = vm::clearNotifications,
                                                 onBack = { navController.popBackStack() }
                                             )
                                         }
@@ -1206,6 +1326,18 @@ fun BaynanaRootApp(
                         }
                     }
                 }
+
+                // Heart Curtain Transition right after Intro Video to reveal the Home / main screen
+                HeartCurtainTransitionOverlay(
+                    direction = introHeartCurtainDirection,
+                    onHalfway = {
+                        splashStage = SplashStage.DONE
+                    },
+                    onFinished = {
+                        introHeartCurtainDirection = null
+                    },
+                    testTag = "intro_heart_curtain_overlay"
+                )
 
                 // Full-screen encrypted voice & video call overlay
                 VoiceCallOverlay(
@@ -1243,11 +1375,13 @@ fun BaynanaRootApp(
                     onLocalVideoFrame = vm.p2p::sendVideoFrame
                 )
 
-                // Sky-Rising "بحبك موت" + Multi-Heart Particle Celebration Overlay
-                HeartBurstOverlay(
-                    burstId = activeHeartBurstId,
-                    loveText = strings.loveYouLotsBtn
-                )
+                // Sky-Rising "بحبك موت" + Multi-Heart Particle Celebration Overlay — never rendered during Splash/Video/Lock
+                if (isMainAppContentVisible) {
+                    HeartBurstOverlay(
+                        burstId = activeHeartBurstId,
+                        loveText = strings.loveYouLotsBtn
+                    )
+                }
 
                 // Pairing Bottom Sheet (from My Account -> Pair Partner)
                 if (!showSplash && settings.onboardingCompleted && !isLocked && showPairingSheet) {
@@ -1693,6 +1827,94 @@ private fun HeartChatNavBarItem(
             }
         }
         Spacer(Modifier.height(1.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp
+            ),
+            color = labelColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun HeartTabNavBarItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val heartScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 440f),
+        label = "heart_tab_scale"
+    )
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val containerColor = MaterialTheme.colorScheme.primaryContainer
+    val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
+    val labelColor = if (selected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
+    val iconTint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(vertical = 4.dp, horizontal = 4.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = 44.dp, height = 38.dp)
+                .scale(heartScale)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val heartPath = buildBaynanaLogoHeartPath(size.width, size.height)
+                if (selected) {
+                    drawPath(
+                        path = heartPath,
+                        color = HeartGlow.copy(alpha = 0.25f),
+                        style = Stroke(width = 4.dp.toPx())
+                    )
+                    drawPath(
+                        path = heartPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(HeartGlow, primaryColor)
+                        )
+                    )
+                    drawPath(
+                        path = heartPath,
+                        color = containerColor,
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                } else {
+                    drawPath(
+                        path = heartPath,
+                        color = surfaceVariantColor.copy(alpha = 0.72f)
+                    )
+                    drawPath(
+                        path = heartPath,
+                        color = primaryColor.copy(alpha = 0.42f),
+                        style = Stroke(width = 1.3.dp.toPx())
+                    )
+                }
+            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.height(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(

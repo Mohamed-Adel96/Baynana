@@ -7,13 +7,24 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
 
 enum class ThemeMode {
     AUTO,
     LIGHT,
-    DARK
+    DARK,
+    BURGUNDY
 }
+
+enum class AppThemeVariant {
+    LIGHT,
+    DARK,
+    BURGUNDY
+}
+
+val LocalAppThemeVariant = staticCompositionLocalOf { AppThemeVariant.LIGHT }
 
 private val LightColorScheme = lightColorScheme(
     primary = RosePrimaryLight,
@@ -61,6 +72,29 @@ private val DarkColorScheme = darkColorScheme(
     outlineVariant = PlumOutlineVariantDark
 )
 
+private val BurgundyColorScheme = darkColorScheme(
+    primary = RosePrimaryBurgundy,
+    onPrimary = OnRosePrimaryBurgundy,
+    primaryContainer = RosePrimaryContainerBurgundy,
+    onPrimaryContainer = OnRosePrimaryContainerBurgundy,
+    secondary = WoodSecondaryBurgundy,
+    onSecondary = OnWoodSecondaryBurgundy,
+    secondaryContainer = WoodSecondaryContainerBurgundy,
+    onSecondaryContainer = OnWoodSecondaryContainerBurgundy,
+    tertiary = BlushTertiaryBurgundy,
+    onTertiary = OnBlushTertiaryBurgundy,
+    tertiaryContainer = BlushTertiaryContainerBurgundy,
+    onTertiaryContainer = OnBlushTertiaryContainerBurgundy,
+    background = WineBackgroundBurgundy,
+    onBackground = OnWineBackgroundBurgundy,
+    surface = WineSurfaceBurgundy,
+    onSurface = OnWineBackgroundBurgundy,
+    surfaceVariant = WineSurfaceVariantBurgundy,
+    onSurfaceVariant = OnWineSurfaceVariantBurgundy,
+    outline = WineOutlineBurgundy,
+    outlineVariant = WineOutlineVariantBurgundy
+)
+
 val BaynanaShapes = Shapes(
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(20.dp),
@@ -74,18 +108,26 @@ fun BaynanaTheme(
     isArabic: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val darkTheme = when (themeMode) {
-        ThemeMode.AUTO -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+    val systemDark = isSystemInDarkTheme()
+    val themeVariant = when (themeMode) {
+        ThemeMode.AUTO -> if (systemDark) AppThemeVariant.DARK else AppThemeVariant.LIGHT
+        ThemeMode.LIGHT -> AppThemeVariant.LIGHT
+        ThemeMode.DARK -> AppThemeVariant.DARK
+        ThemeMode.BURGUNDY -> AppThemeVariant.BURGUNDY
     }
 
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = when (themeVariant) {
+        AppThemeVariant.LIGHT -> LightColorScheme
+        AppThemeVariant.DARK -> DarkColorScheme
+        AppThemeVariant.BURGUNDY -> BurgundyColorScheme
+    }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = buildBaynanaTypography(isArabic = isArabic),
-        shapes = BaynanaShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalAppThemeVariant provides themeVariant) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = buildBaynanaTypography(isArabic = isArabic),
+            shapes = BaynanaShapes,
+            content = content
+        )
+    }
 }

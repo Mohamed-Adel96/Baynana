@@ -96,6 +96,7 @@ data class AppSettings(
     val partnerLocationLabel: String = "",
     val partnerSocialLinks: List<SocialLinkItem> = emptyList(),
     val lastPartnerHost: String = "",
+    val lastPartnerZeroTierHost: String = "",
     val lastPartnerPort: Int = 0,
     val isPaired: Boolean = false,
     val lastPairedAt: Long = 0L,
@@ -124,7 +125,17 @@ data class AppSettings(
     val loginAlertEnabled: Boolean = true,
     val firstRegisteredAt: Long = 0L,
     val lastAccessAt: Long = 0L,
-    val enabledStickerPacks: Set<String> = setOf("hearts", "bears", "bunnies", "cats", "egyptian")
+    val enabledStickerPacks: Set<String> = DEFAULT_ENABLED_STICKER_PACKS
+)
+
+val DEFAULT_ENABLED_STICKER_PACKS: Set<String> = setOf(
+    "baynana_animated",
+    "baynana_static",
+    "hearts",
+    "bears",
+    "bunnies",
+    "cats",
+    "egyptian"
 )
 
 fun formatNameWithNickname(name: String, nickname: String, fallback: String): String {
@@ -153,7 +164,16 @@ class AppPreferencesStore(private val context: Context) {
         }
         .map { prefs ->
         val devId = prefs[KEY_DEVICE_ID] ?: UUID.randomUUID().toString().take(12)
-        val packsRaw = prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian"
+        val packsRaw = prefs[KEY_STICKER_PACKS]
+        val parsedPacks = if (packsRaw == null) {
+            DEFAULT_ENABLED_STICKER_PACKS.toMutableSet()
+        } else {
+            packsRaw.split(",").filter { it.isNotBlank() }.toMutableSet()
+        }
+        if (prefs[KEY_STICKER_PACKS_V2_MIGRATED] != true) {
+            parsedPacks.add("baynana_animated")
+            parsedPacks.add("baynana_static")
+        }
         val legacyCover = prefs[KEY_HOME_COVER_URI]
         val parsedGallery = parseHomeCoverGallery(prefs[KEY_HOME_COVER_GALLERY]).ifEmpty {
             if (!legacyCover.isNullOrBlank()) listOf(HomeCoverEntry(id = "legacy_cover", path = legacyCover))
@@ -204,6 +224,7 @@ class AppPreferencesStore(private val context: Context) {
             partnerLocationLabel = prefs[KEY_PARTNER_LOC] ?: "",
             partnerSocialLinks = parseSocialLinks(prefs[KEY_PARTNER_SOCIAL]),
             lastPartnerHost = prefs[KEY_LAST_PARTNER_HOST] ?: "",
+            lastPartnerZeroTierHost = prefs[KEY_LAST_PARTNER_ZT_HOST] ?: "",
             lastPartnerPort = prefs[KEY_LAST_PARTNER_PORT] ?: 0,
             isPaired = prefs[KEY_IS_PAIRED] ?: false,
             lastPairedAt = prefs[KEY_LAST_PAIRED_AT] ?: 0L,
@@ -233,7 +254,7 @@ class AppPreferencesStore(private val context: Context) {
             loginAlertEnabled = prefs[KEY_LOGIN_ALERT] ?: true,
             firstRegisteredAt = prefs[KEY_FIRST_REGISTERED_AT] ?: 0L,
             lastAccessAt = prefs[KEY_LAST_ACCESS_AT] ?: 0L,
-            enabledStickerPacks = packsRaw.split(",").filter { it.isNotBlank() }.toSet()
+            enabledStickerPacks = parsedPacks
         )
     }
 
@@ -410,9 +431,18 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun saveLastPartnerEndpoint(host: String?, port: Int) {
+    suspend fun saveLastPartnerEndpoint(host: String?, port: Int, zeroTierHost: String? = null) {
         context.dataStore.edit {
-            if (!host.isNullOrBlank()) it[KEY_LAST_PARTNER_HOST] = host.trim() else if (host != null && host.isEmpty()) it[KEY_LAST_PARTNER_HOST] = ""
+            if (!host.isNullOrBlank()) {
+                it[KEY_LAST_PARTNER_HOST] = host.trim()
+            } else if (host != null && host.isEmpty()) {
+                it[KEY_LAST_PARTNER_HOST] = ""
+            }
+            if (!zeroTierHost.isNullOrBlank()) {
+                it[KEY_LAST_PARTNER_ZT_HOST] = zeroTierHost.trim()
+            } else if (zeroTierHost != null && zeroTierHost.isEmpty()) {
+                it[KEY_LAST_PARTNER_ZT_HOST] = ""
+            }
             if (port in 1..65535) it[KEY_LAST_PARTNER_PORT] = port else if (port == 0) it[KEY_LAST_PARTNER_PORT] = 0
         }
     }
@@ -448,6 +478,7 @@ class AppPreferencesStore(private val context: Context) {
                 prefs.remove(KEY_PARTNER_LOC)
                 prefs.remove(KEY_PARTNER_SOCIAL)
                 prefs.remove(KEY_LAST_PARTNER_HOST)
+                prefs.remove(KEY_LAST_PARTNER_ZT_HOST)
                 prefs.remove(KEY_LAST_PARTNER_PORT)
                 prefs.remove(KEY_LAST_PAIRED_AT)
                 prefs[KEY_THEME_MODE] = ThemeMode.AUTO.name
@@ -684,14 +715,23 @@ class AppPreferencesStore(private val context: Context) {
 
     suspend fun toggleStickerPack(packId: String) {
         context.dataStore.edit { prefs ->
-            val current = (prefs[KEY_STICKER_PACKS] ?: "hearts,bears,bunnies,cats,egyptian")
-                .split(",").filter { it.isNotBlank() }.toMutableSet()
+            val raw = prefs[KEY_STICKER_PACKS]
+            val current = if (raw == null) {
+                DEFAULT_ENABLED_STICKER_PACKS.toMutableSet()
+            } else {
+                raw.split(",").filter { it.isNotBlank() }.toMutableSet()
+            }
+            if (prefs[KEY_STICKER_PACKS_V2_MIGRATED] != true) {
+                current.add("baynana_animated")
+                current.add("baynana_static")
+            }
             if (current.contains(packId)) {
                 if (current.size > 1) current.remove(packId)
             } else {
                 current.add(packId)
             }
             prefs[KEY_STICKER_PACKS] = current.joinToString(",")
+            prefs[KEY_STICKER_PACKS_V2_MIGRATED] = true
         }
     }
 
@@ -756,6 +796,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_PARTNER_LOC = stringPreferencesKey("partner_loc")
         private val KEY_PARTNER_SOCIAL = stringPreferencesKey("partner_social")
         private val KEY_LAST_PARTNER_HOST = stringPreferencesKey("last_partner_host")
+        private val KEY_LAST_PARTNER_ZT_HOST = stringPreferencesKey("last_partner_zt_host")
         private val KEY_LAST_PARTNER_PORT = intPreferencesKey("last_partner_port")
         private val KEY_IS_PAIRED = booleanPreferencesKey("is_paired")
         private val KEY_LAST_PAIRED_AT = longPreferencesKey("last_paired_at")
@@ -785,5 +826,6 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_FIRST_REGISTERED_AT = longPreferencesKey("first_registered_at")
         private val KEY_LAST_ACCESS_AT = longPreferencesKey("last_access_at")
         private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
+        private val KEY_STICKER_PACKS_V2_MIGRATED = booleanPreferencesKey("sticker_packs_v2_migrated")
     }
 }

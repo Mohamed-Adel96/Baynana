@@ -50,6 +50,30 @@ val OnPlumSurfaceVariantDark = Color(0xFFCBB5B8)
 val PlumOutlineDark = Color(0xFF6D5558)
 val PlumOutlineVariantDark = Color(0xFF3E2F32)
 
+// Romantic Burgundy - Wine Mode
+val RosePrimaryBurgundy = Color(0xFFF3A4B4)
+val OnRosePrimaryBurgundy = Color(0xFF4D1523)
+val RosePrimaryContainerBurgundy = Color(0xFF6E2D3E)
+val OnRosePrimaryContainerBurgundy = Color(0xFFFFDCE3)
+
+val WoodSecondaryBurgundy = Color(0xFFE7B8C1)
+val OnWoodSecondaryBurgundy = Color(0xFF471E28)
+val WoodSecondaryContainerBurgundy = Color(0xFF5C2434)
+val OnWoodSecondaryContainerBurgundy = Color(0xFFFCE2E7)
+
+val BlushTertiaryBurgundy = Color(0xFFF2B6A6)
+val OnBlushTertiaryBurgundy = Color(0xFF4C2218)
+val BlushTertiaryContainerBurgundy = Color(0xFF6A3128)
+val OnBlushTertiaryContainerBurgundy = Color(0xFFFFE5DF)
+
+val WineBackgroundBurgundy = Color(0xFF280F17)
+val OnWineBackgroundBurgundy = Color(0xFFFAEBEE)
+val WineSurfaceBurgundy = Color(0xFF34141E)
+val WineSurfaceVariantBurgundy = Color(0xFF4D1E2C)
+val OnWineSurfaceVariantBurgundy = Color(0xFFE0BFC6)
+val WineOutlineBurgundy = Color(0xFF8C4C5C)
+val WineOutlineVariantBurgundy = Color(0xFF5D2A38)
+
 // Semantic romantic accents
 val HeartGlow = Color(0xFFE56B82)
 val SoftSageOnline = Color(0xFF6F9E84)

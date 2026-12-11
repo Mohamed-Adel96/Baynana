@@ -24,11 +24,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -42,7 +47,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +63,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.time.EpochDayUtils
+import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.ChatMessageEntity
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
@@ -65,6 +74,7 @@ import com.example.ui.stickers.RomanticSticker
 import com.example.ui.stickers.RomanticStickerCatalog
 import com.example.ui.theme.HeartGlow
 import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -387,10 +397,12 @@ fun ChatFavoritesScreen(
     favoriteMessages: List<ChatMessageEntity>,
     onToggleFavorite: (ChatMessageEntity) -> Unit,
     onSendSticker: (RomanticSticker) -> Unit,
+    onDeleteBatchMediaItems: (String, Set<String>) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     var zoomImagePath by remember { mutableStateOf<String?>(null) }
     var playingVideoPath by remember { mutableStateOf<String?>(null) }
+    var activeBatchViewerMsgId by remember { mutableStateOf<String?>(null) }
 
     BackHandler { onBack() }
 
@@ -470,6 +482,9 @@ fun ChatFavoritesScreen(
                                     onSendSticker(sticker)
                                     onBack()
                                 }
+                                fav.msgType == "MEDIA_BATCH" -> {
+                                    activeBatchViewerMsgId = fav.id
+                                }
                                 (fav.msgType == "IMAGE" || fav.msgType == "GIF_SELFIE") && !fav.localFilePath.isNullOrBlank() -> {
                                     zoomImagePath = fav.localFilePath
                                 }
@@ -517,6 +532,50 @@ fun ChatFavoritesScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = fav.text.ifBlank { fav.mediaName ?: strings.addPhotoBtn },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = dateLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                fav.msgType == "MEDIA_BATCH" -> {
+                                    val attachments = remember(fav.mediaItemsJson) {
+                                        ChatMediaBatchUtils.parseAttachments(fav.mediaItemsJson)
+                                    }
+                                    val firstAttachment = attachments.firstOrNull()
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (firstAttachment != null && !firstAttachment.isVideo && File(firstAttachment.localPath).exists()) {
+                                                AsyncImage(
+                                                    model = File(firstAttachment.localPath),
+                                                    contentDescription = firstAttachment.mediaName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Icon(
+                                                    if (firstAttachment?.isVideo == true) Icons.Default.PlayArrow else Icons.Default.PhotoLibrary,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fav.text.ifBlank {
+                                                if (isArabic) "${attachments.size} ملفات وسائط" else "${attachments.size} media items"
+                                            },
                                             style = MaterialTheme.typography.bodyMedium,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
@@ -623,5 +682,292 @@ fun ChatFavoritesScreen(
             closeText = strings.closeBtn,
             onDismiss = { playingVideoPath = null }
         )
+    }
+
+    val activeBatchMessage = remember(activeBatchViewerMsgId, favoriteMessages) {
+        activeBatchViewerMsgId?.let { targetId ->
+            favoriteMessages.firstOrNull { it.id == targetId && !it.recalled }
+        }
+    }
+    LaunchedEffect(activeBatchViewerMsgId, activeBatchMessage) {
+        if (activeBatchViewerMsgId != null && activeBatchMessage == null) {
+            activeBatchViewerMsgId = null
+        }
+    }
+    if (activeBatchMessage != null) {
+        BatchMediaViewerDialog(
+            strings = strings,
+            isArabic = isArabic,
+            msg = activeBatchMessage,
+            onOpenPhoto = { path -> zoomImagePath = path },
+            onOpenVideo = { path -> playingVideoPath = path },
+            onDeleteSelectedItems = { ids ->
+                onDeleteBatchMediaItems(activeBatchMessage.id, ids)
+            },
+            onDismiss = { activeBatchViewerMsgId = null }
+        )
+    }
+}
+
+@Composable
+fun NotificationsScreen(
+    strings: AppStrings,
+    isArabic: Boolean,
+    notifications: List<ActivityNotificationEntity>,
+    showDayCountHero: Boolean = true,
+    specialDayTitle: String = "",
+    dayCounterText: String = "",
+    onOpenNotification: (ActivityNotificationEntity) -> Unit,
+    onClearAll: () -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler { onBack() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("notifications_screen")
+    ) {
+        Surface(
+            tonalElevation = 3.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("notifications_back_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = strings.closeBtn
+                    )
+                }
+                Text(
+                    text = strings.recentActivityTitle,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (notifications.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearAll,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("notifications_clear_btn")
+                    ) {
+                        Text(
+                            text = strings.clearAll,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showDayCountHero && dayCounterText.isNotBlank()) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("notifications_day_count_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = HeartGlow.copy(alpha = 0.16f),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = null,
+                                tint = HeartGlow,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = specialDayTitle.ifBlank { strings.homeGreetingDefault },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = dayCounterText,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (notifications.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.size(80.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = if (isArabic) "مفيش إشعارات دلوقتي" else "No notifications yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(notifications, key = { it.id }) { notif ->
+                    val kind = notif.kind.lowercase(Locale.US)
+                    val icon = when (kind) {
+                        "chat" -> Icons.AutoMirrored.Filled.Chat
+                        "letter" -> Icons.Default.MailOutline
+                        "memory", "note" -> Icons.Default.PhotoLibrary
+                        "calendar" -> Icons.Default.CalendarMonth
+                        "call" -> Icons.Default.Call
+                        "heart" -> Icons.Default.Favorite
+                        else -> Icons.Default.Notifications
+                    }
+                    val iconTint = if (kind == "heart") HeartGlow else MaterialTheme.colorScheme.primary
+                    val iconBg = if (kind == "heart") {
+                        HeartGlow.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    }
+                    val title = (if (isArabic) notif.titleAr else notif.titleEn).ifBlank {
+                        if (isArabic) notif.titleEn else notif.titleAr
+                    }
+                    val body = (if (isArabic) notif.bodyAr else notif.bodyEn).ifBlank {
+                        if (isArabic) notif.bodyEn else notif.bodyAr
+                    }
+                    val timeLabel = remember(notif.createdAt, isArabic) {
+                        EpochDayUtils.formatDateTime12h(notif.createdAt, isArabic)
+                    }
+
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (!notif.isRead) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.30f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            }
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        onClick = { onOpenNotification(notif) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("notification_item_${notif.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = iconBg,
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (title.isNotBlank()) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = if (!notif.isRead) FontWeight.Bold else FontWeight.SemiBold
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (body.isNotBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = body,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = timeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                )
+                            }
+                            if (!notif.isRead) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(HeartGlow)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

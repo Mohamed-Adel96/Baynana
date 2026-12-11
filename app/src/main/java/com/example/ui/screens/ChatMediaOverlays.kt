@@ -326,7 +326,7 @@ fun VoiceCallOverlay(
                                 .background(MaterialTheme.colorScheme.primaryContainer)
                                 .border(
                                     width = 3.5.dp,
-                                    color = if (isPartnerOnline) Color(0xFF22C55E) else MaterialTheme.colorScheme.outline,
+                                    color = if (isPartnerOnline) Color(0xFF22C55E) else HeartGlow,
                                     shape = CircleShape
                                 ),
                             contentAlignment = Alignment.Center

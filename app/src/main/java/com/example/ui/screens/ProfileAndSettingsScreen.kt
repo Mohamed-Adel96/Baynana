@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -125,9 +127,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.core.p2p.P2pUiState
 import com.example.core.time.EpochDayUtils
@@ -139,6 +144,7 @@ import com.example.data.prefs.SocialLinkItem
 import com.example.data.prefs.TrustedWebDevice
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.SafeEmojiPickerDialog
+import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
@@ -302,8 +308,12 @@ fun ProfileAndSettingsScreen(
 
             // My Account Card (tap card to inspect all personal data & zoom photo)
             item {
-                val myAvatarFile = settings.myAvatarPath?.let { File(it) }?.takeIf { it.exists() }
-                val partnerAvatarFile = settings.partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+                val myAvatarFile = remember(settings.myAvatarPath) {
+                    settings.myAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+                }
+                val partnerAvatarFile = remember(settings.partnerAvatarPath) {
+                    settings.partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+                }
                 val myNameWithNick = formatNameWithNickname(
                     settings.myDisplayName,
                     settings.myNickname,
@@ -331,7 +341,7 @@ fun ProfileAndSettingsScreen(
                                     .size(62.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    .border(2.dp, HeartGlow, CircleShape)
                                     .clickable(enabled = myAvatarFile != null) {
                                         if (myAvatarFile != null) zoomPhotoModel = myAvatarFile
                                     },
@@ -371,7 +381,7 @@ fun ProfileAndSettingsScreen(
                                             .background(MaterialTheme.colorScheme.primaryContainer)
                                             .border(
                                                 width = 2.dp,
-                                                color = if (p2pState.isPartnerOnline) Color(0xFF22C55E) else MaterialTheme.colorScheme.outlineVariant,
+                                                color = if (p2pState.isPartnerOnline) Color(0xFF22C55E) else HeartGlow,
                                                 shape = CircleShape
                                             )
                                             .clickable(enabled = partnerAvatarFile != null) {
@@ -512,6 +522,12 @@ fun ProfileAndSettingsScreen(
                                 onClick = { onSelectThemeMode(ThemeMode.DARK) },
                                 label = { Text(strings.themeDark) },
                                 modifier = Modifier.testTag("settings_theme_dark")
+                            )
+                            FilterChip(
+                                selected = settings.themeMode == ThemeMode.BURGUNDY,
+                                onClick = { onSelectThemeMode(ThemeMode.BURGUNDY) },
+                                label = { Text(strings.themeBurgundy) },
+                                modifier = Modifier.testTag("settings_theme_burgundy")
                             )
                         }
 
@@ -1153,134 +1169,60 @@ fun ProfileAndSettingsScreen(
         }
     }
 
-    // Full Account Details Popup (tap photo inside to zoom up to 8x original quality)
+    // Full Account Details Popup (exact match with Home MiniProfilePopupDialog)
     if (showMyFullDetailsDialog) {
-        val myAvatarFile = settings.myAvatarPath?.let { File(it) }?.takeIf { it.exists() }
-        val myNameWithNick = formatNameWithNickname(settings.myDisplayName, settings.myNickname, strings.profileTitle)
-        AlertDialog(
-            onDismissRequest = { showMyFullDetailsDialog = false },
-            title = { Text(myNameWithNick) },
-            text = {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(104.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                            .clickable(enabled = myAvatarFile != null) {
-                                if (myAvatarFile != null) zoomPhotoModel = myAvatarFile
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (myAvatarFile != null) {
-                            AsyncImage(
-                                model = myAvatarFile,
-                                contentDescription = myNameWithNick,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.5f),
-                                shape = CircleShape,
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.ZoomIn,
-                                    contentDescription = "Zoom",
-                                    tint = Color.White,
-                                    modifier = Modifier.padding(4.dp).size(16.dp)
-                                )
-                            }
-                        } else {
-                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(44.dp))
-                        }
-                    }
-
-                    when (settings.myGender.uppercase(Locale.US)) {
-                        "MALE" -> Text("${strings.genderLabel}: ♂ ${strings.genderMale}", style = MaterialTheme.typography.bodyLarge)
-                        "FEMALE" -> Text("${strings.genderLabel}: ♀ ${strings.genderFemale}", style = MaterialTheme.typography.bodyLarge)
-                    }
-                    if (settings.myStatusMessage.isNotBlank() || settings.myStatusEmoji.isNotBlank()) {
-                        Text(
-                            text = "${strings.statusMessageLabel}: ${settings.myStatusEmoji} ${settings.myStatusMessage}".trim(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    settings.myAge?.let {
-                        Text(
-                            text = "${strings.ageLabel}: $it",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                    settings.myBirthdayEpochDay?.let { epoch ->
-                        Text(
-                            text = "${strings.birthdayLabel}: ${EpochDayUtils.formatEpochDayUtc(epoch)}",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        EpochDayUtils.getZodiacSign(epoch)?.let { zodiac ->
-                            ZodiacBadgeRow(zodiac = zodiac, strings = strings, isArabic = isArabic)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            EgyptLocationsCatalog.localizeLocationLabel(
-                                rawLabel = settings.myLocationLabel,
-                                governorateName = settings.myGovernorate,
-                                cityName = settings.myCity,
-                                isArabic = isArabic
-                            )
-                        )
-                    }
-                    if (settings.mySocialLinks.isNotEmpty()) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            settings.mySocialLinks.forEach { link ->
-                                SocialLinkRow(
-                                    item = link,
-                                    canDelete = false,
-                                    onOpen = { openSocialLink(context, link) },
-                                    onCopy = { copyToClipboard(context, link.handleOrUrl) },
-                                    onDelete = {}
-                                )
-                            }
-                        }
-                    }
+        val myDisplay = formatNameWithNickname(
+            settings.myDisplayName,
+            settings.myNickname,
+            if (isArabic) "أنا" else "Me"
+        )
+        val localizedMyLocation = remember(settings.myLocationLabel, settings.myCity, settings.myGovernorate, isArabic) {
+            val raw = settings.myLocationLabel.ifBlank {
+                listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+            }
+            EgyptLocationsCatalog.localizeLocationLabel(
+                rawLabel = raw,
+                governorateName = settings.myGovernorate,
+                cityName = settings.myCity,
+                isArabic = isArabic
+            )
+        }
+        val myDetailedTempText = formatDetailedWeatherTemp(
+            tempC = settings.myWeatherTempC,
+            maxC = settings.myWeatherMaxC,
+            minC = settings.myWeatherMinC,
+            unit = settings.temperatureUnit,
+            isDaytime = EpochDayUtils.isDaytimeLocalHour(),
+            isArabic = isArabic
+        )
+        MiniProfilePopupDialog(
+            name = myDisplay,
+            avatarPath = settings.myAvatarPath,
+            age = settings.myAge,
+            birthdayEpochDay = settings.myBirthdayEpochDay,
+            birthdayText = settings.myBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) },
+            locationText = localizedMyLocation,
+            weatherEmoji = weatherToEmoji(settings.myWeather),
+            tempText = myDetailedTempText,
+            conditionText = settings.myWeatherCondition,
+            statusMessage = settings.myStatusMessage,
+            statusEmoji = settings.myStatusEmoji,
+            gender = settings.myGender,
+            isPartner = false,
+            isPartnerOnline = true,
+            isArabic = isArabic,
+            strings = strings,
+            onTapPhotoZoom = {
+                settings.myAvatarPath?.let { path ->
+                    val f = File(path)
+                    if (f.exists()) zoomPhotoModel = f
                 }
             },
-            confirmButton = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { showMyFullDetailsDialog = false },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("my_details_close_button")
-                    ) {
-                        Text(strings.closeBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Button(
-                        onClick = {
-                            showMyFullDetailsDialog = false
-                            showProfileDialog = true
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("my_details_edit_button")
-                    ) {
-                        Text(strings.editProfileBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+            onPrimaryAction = {
+                showMyFullDetailsDialog = false
+                showProfileDialog = true
             },
-            dismissButton = null
+            onDismiss = { showMyFullDetailsDialog = false }
         )
     }
 
@@ -1375,11 +1317,13 @@ fun ProfileAndSettingsScreen(
         )
     }
 
-    if (pendingBackupMode != null && pendingBackupUri != null) {
+    val activeBackupMode = pendingBackupMode
+    val activeBackupUri = pendingBackupUri
+    if (activeBackupMode != null && activeBackupUri != null) {
         var password by remember { mutableStateOf("") }
         var confirmPassword by remember { mutableStateOf("") }
-        val mode = pendingBackupMode!!
-        val uri = pendingBackupUri!!
+        val mode = activeBackupMode
+        val uri = activeBackupUri
         val isExport = mode == "EXPORT"
         val mismatch = isExport && confirmPassword.isNotEmpty() && password != confirmPassword
         val ready = if (isExport) password.length >= 4 && password == confirmPassword else password.length >= 4
@@ -1582,26 +1526,32 @@ private fun ZodiacBadgeRow(
     strings: AppStrings,
     isArabic: Boolean
 ) {
-    val badgeColor = Color(zodiac.colorHex)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(badgeColor.copy(alpha = 0.16f))
-                .border(1.dp, badgeColor, CircleShape)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Text(text = zodiac.symbol, fontSize = 14.sp, color = badgeColor)
+            ZodiacThemeIcon(
+                zodiacId = zodiac.id,
+                contentDescription = if (isArabic) zodiac.nameAr else zodiac.nameEn,
+                size = 30.dp
+            )
+            Text(
+                text = "${strings.zodiacSignLabel}: ${if (isArabic) zodiac.nameAr else zodiac.nameEn}",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Text(
-            text = "${strings.zodiacSignLabel}: ${if (isArabic) zodiac.nameAr else zodiac.nameEn}",
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = badgeColor
-        )
     }
 }
 
@@ -1674,164 +1624,248 @@ fun EditProfileDialog(
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) pickedAvatarUri = uri }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(strings.editProfileBtn) },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 520.dp)
+                .heightIn(max = 760.dp)
+        ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState())
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
+                Text(
+                    text = strings.editProfileBtn,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(96.dp)
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                            .clickable {
-                                if (displayedAvatarModel != null) {
-                                    zoomAvatarModel = displayedAvatarModel
-                                } else {
+                            .align(Alignment.CenterHorizontally)
+                            .size(96.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                .clickable {
+                                    if (displayedAvatarModel != null) {
+                                        zoomAvatarModel = displayedAvatarModel
+                                    } else {
+                                        avatarPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (displayedAvatarModel != null) {
+                                AsyncImage(
+                                    model = displayedAvatarModel,
+                                    contentDescription = name.ifBlank { strings.yourNameLabel },
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(34.dp)
+                                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) {
                                     avatarPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (displayedAvatarModel != null) {
-                            AsyncImage(
-                                model = displayedAvatarModel,
-                                contentDescription = name.ifBlank { strings.yourNameLabel },
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                Icons.Default.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(44.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(34.dp)
-                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button) {
-                                avatarPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                .testTag("edit_profile_avatar_pencil_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = strings.uploadPhotoOriginalBtn,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            .testTag("edit_profile_avatar_pencil_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = strings.uploadPhotoOriginalBtn,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
                     }
-                }
 
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(strings.yourNameLabel) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = myNick,
-                    onValueChange = { myNick = it },
-                    label = { Text(strings.myNicknameLabel) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = partnerCustomNick,
-                    onValueChange = { partnerCustomNick = it },
-                    label = { Text(strings.partnerCustomNicknameLabel) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_profile_partner_custom_nickname_input")
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
                     OutlinedTextField(
-                        value = statusMsg,
-                        onValueChange = { statusMsg = it },
-                        label = { Text(strings.statusMessageLabel) },
-                        placeholder = { Text(strings.statusMessageHint) },
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(strings.yourNameLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("edit_profile_status_input")
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    OutlinedTextField(
+                        value = myNick,
+                        onValueChange = { myNick = it },
+                        label = { Text(strings.myNicknameLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = partnerCustomNick,
+                        onValueChange = { partnerCustomNick = it },
+                        label = { Text(strings.partnerCustomNicknameLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        shape = CircleShape,
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(role = Role.Button) { showStatusEmojiPicker = true }
-                            .testTag("edit_profile_status_emoji_button")
+                            .fillMaxWidth()
+                            .testTag("edit_profile_partner_custom_nickname_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = statusEmoji.ifBlank { "😊" },
-                                fontSize = 24.sp
-                            )
+                        OutlinedTextField(
+                            value = statusMsg,
+                            onValueChange = { statusMsg = it },
+                            label = { Text(strings.statusMessageLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = { Text(strings.statusMessageHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_profile_status_input")
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) { showStatusEmojiPicker = true }
+                                .testTag("edit_profile_status_emoji_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = statusEmoji.ifBlank { "😊" },
+                                    fontSize = 24.sp
+                                )
+                            }
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.genderLabel,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    FilterChip(
-                        selected = gender == "MALE",
-                        onClick = { gender = if (gender == "MALE") "" else "MALE" },
-                        label = { Text(strings.genderMale) },
-                        modifier = Modifier.testTag("edit_profile_gender_male")
-                    )
-                    FilterChip(
-                        selected = gender == "FEMALE",
-                        onClick = { gender = if (gender == "FEMALE") "" else "FEMALE" },
-                        label = { Text(strings.genderFemale) },
-                        modifier = Modifier.testTag("edit_profile_gender_female")
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.weight(1.45f)) {
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.genderLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val maleSelected = gender == "MALE"
+                            val femaleSelected = gender == "FEMALE"
+                            Surface(
+                                shape = CircleShape,
+                                color = if (maleSelected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    width = if (maleSelected) 1.5.dp else 1.dp,
+                                    color = if (maleSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) {
+                                        gender = if (maleSelected) "" else "MALE"
+                                    }
+                                    .testTag("edit_profile_gender_male")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = strings.genderMale,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (maleSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (maleSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (femaleSelected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    width = if (femaleSelected) 1.5.dp else 1.dp,
+                                    color = if (femaleSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) {
+                                        gender = if (femaleSelected) "" else "FEMALE"
+                                    }
+                                    .testTag("edit_profile_gender_female")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = strings.genderFemale,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (femaleSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (femaleSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = bdayEpoch?.let { EpochDayUtils.formatEpochDayUtc(it) } ?: "",
                             onValueChange = {},
@@ -1852,13 +1886,13 @@ fun EditProfileDialog(
                                 )
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = CircleShape,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(CircleShape)
                                 .clickable(role = Role.Button) { showBdayPicker = true }
                         )
                     }
@@ -1877,7 +1911,7 @@ fun EditProfileDialog(
                         },
                         placeholder = { Text("—") },
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CircleShape,
                         colors = OutlinedTextFieldDefaults.colors(
                             disabledTextColor = MaterialTheme.colorScheme.onSurface,
                             disabledBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
@@ -1885,163 +1919,190 @@ fun EditProfileDialog(
                             disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
                         ),
-                        modifier = Modifier.weight(0.95f)
+                        modifier = Modifier.fillMaxWidth()
                     )
-                }
 
-                EpochDayUtils.getZodiacSign(bdayEpoch)?.let { zodiac ->
-                    ZodiacBadgeRow(zodiac = zodiac, strings = strings, isArabic = isArabic)
-                }
-
-                ExposedDropdownMenuBox(
-                    expanded = govExpanded,
-                    onExpandedChange = { govExpanded = !govExpanded },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = if (isArabic) selectedGov.nameAr else selectedGov.nameEn,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text(strings.governorateLabel) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = govExpanded) },
-                        modifier = Modifier
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(expanded = govExpanded, onDismissRequest = { govExpanded = false }) {
-                        EgyptLocationsCatalog.governorates.forEach { gov ->
-                            DropdownMenuItem(
-                                text = { Text(if (isArabic) gov.nameAr else gov.nameEn) },
-                                onClick = {
-                                    selectedGov = gov
-                                    selectedCity = gov.cities.first()
-                                    govExpanded = false
-                                }
-                            )
-                        }
+                    EpochDayUtils.getZodiacSign(bdayEpoch)?.let { zodiac ->
+                        ZodiacBadgeRow(zodiac = zodiac, strings = strings, isArabic = isArabic)
                     }
-                }
 
-                ExposedDropdownMenuBox(
-                    expanded = cityExpanded,
-                    onExpandedChange = { cityExpanded = !cityExpanded },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = if (isArabic) selectedCity.nameAr else selectedCity.nameEn,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text(strings.cityLabel) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cityExpanded) },
-                        modifier = Modifier
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(expanded = cityExpanded, onDismissRequest = { cityExpanded = false }) {
-                        selectedGov.cities.forEach { city ->
-                            DropdownMenuItem(
-                                text = { Text(if (isArabic) city.nameAr else city.nameEn) },
-                                onClick = {
-                                    selectedCity = city
-                                    cityExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_dialog_social_links_box")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ExposedDropdownMenuBox(
+                        expanded = govExpanded,
+                        onExpandedChange = { govExpanded = !govExpanded },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.Share,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = strings.socialLinksTitle,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                            TextButton(
-                                onClick = { showAddSocialDialog = true },
-                                modifier = Modifier.testTag("add_social_link_button")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.addSocialLinkBtn)
-                            }
-                        }
-                        if (draftSocialLinks.isEmpty()) {
-                            Text(
-                                text = if (isArabic) "مفيش روابط متضافة لسه" else "No links added yet",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            draftSocialLinks.forEach { item ->
-                                SocialLinkRow(
-                                    item = item,
-                                    canDelete = true,
-                                    onOpen = { openSocialLink(context, item) },
-                                    onCopy = { copyToClipboard(context, item.handleOrUrl) },
-                                    onDelete = {
-                                        draftSocialLinks = draftSocialLinks.filterNot { it.id == item.id }
+                        OutlinedTextField(
+                            value = if (isArabic) selectedGov.nameAr else selectedGov.nameEn,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            shape = CircleShape,
+                            label = { Text(strings.governorateLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = govExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = govExpanded, onDismissRequest = { govExpanded = false }) {
+                            EgyptLocationsCatalog.governorates.forEach { gov ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isArabic) gov.nameAr else gov.nameEn) },
+                                    onClick = {
+                                        selectedGov = gov
+                                        selectedCity = gov.cities.first()
+                                        govExpanded = false
                                     }
                                 )
                             }
                         }
                     }
+
+                    ExposedDropdownMenuBox(
+                        expanded = cityExpanded,
+                        onExpandedChange = { cityExpanded = !cityExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = if (isArabic) selectedCity.nameAr else selectedCity.nameEn,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            shape = CircleShape,
+                            label = { Text(strings.cityLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cityExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = cityExpanded, onDismissRequest = { cityExpanded = false }) {
+                            selectedGov.cities.forEach { city ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isArabic) city.nameAr else city.nameEn) },
+                                    onClick = {
+                                        selectedCity = city
+                                        cityExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_dialog_social_links_box")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Share,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.socialLinksTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { showAddSocialDialog = true },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 40.dp)
+                                        .testTag("add_social_link_button")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.addSocialLinkBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (draftSocialLinks.isEmpty()) {
+                                Text(
+                                    text = if (isArabic) "مفيش روابط متضافة لسه" else "No links added yet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                draftSocialLinks.forEach { item ->
+                                    SocialLinkRow(
+                                        item = item,
+                                        canDelete = true,
+                                        onOpen = { openSocialLink(context, item) },
+                                        onCopy = { copyToClipboard(context, item.handleOrUrl) },
+                                        onDelete = {
+                                            draftSocialLinks = draftSocialLinks.filterNot { it.id == item.id }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("edit_profile_cancel_button")
+                    ) {
+                        Text(strings.cancelBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = {
+                            val govStr = if (isArabic) selectedGov.nameAr else selectedGov.nameEn
+                            val cityStr = if (isArabic) selectedCity.nameAr else selectedCity.nameEn
+                            onSaveProfile(
+                                name.trim(),
+                                myNick.trim(),
+                                calculatedAge,
+                                govStr,
+                                cityStr,
+                                settings.myMood,
+                                settings.myWeather,
+                                "$cityStr، $govStr",
+                                statusMsg.trim(),
+                                statusEmoji.trim(),
+                                gender,
+                                partnerCustomNick.trim(),
+                                bdayEpoch,
+                                draftSocialLinks,
+                                pickedAvatarUri
+                            )
+                            onDismiss()
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("edit_profile_save_button")
+                    ) {
+                        Text(strings.saveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val govStr = if (isArabic) selectedGov.nameAr else selectedGov.nameEn
-                    val cityStr = if (isArabic) selectedCity.nameAr else selectedCity.nameEn
-                    onSaveProfile(
-                        name.trim(),
-                        myNick.trim(),
-                        calculatedAge,
-                        govStr,
-                        cityStr,
-                        settings.myMood,
-                        settings.myWeather,
-                        "$cityStr، $govStr",
-                        statusMsg.trim(),
-                        statusEmoji.trim(),
-                        gender,
-                        partnerCustomNick.trim(),
-                        bdayEpoch,
-                        draftSocialLinks,
-                        pickedAvatarUri
-                    )
-                    onDismiss()
-                }
-            ) { Text(strings.saveBtn) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
         }
-    )
+    }
 
     if (showStatusEmojiPicker) {
         SafeEmojiPickerDialog(
@@ -2116,11 +2177,27 @@ private fun AddSocialLinkDialog(
     var selectedPlatform by remember { mutableStateOf(SocialPlatformCatalog.first()) }
     var handle by remember { mutableStateOf("") }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(strings.addSocialLinkBtn) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 520.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = strings.addSocialLinkBtn,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                )
                 Text(strings.platformHint, style = MaterialTheme.typography.labelLarge)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -2131,20 +2208,25 @@ private fun AddSocialLinkDialog(
                     items(SocialPlatformCatalog, key = { it.name }) { spec ->
                         val isSelected = selectedPlatform.name == spec.name
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             color = if (isSelected) spec.badgeColor.copy(alpha = 0.16f)
                             else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(CircleShape)
                                 .border(
-                                    width = if (isSelected) 2.dp else 0.dp,
-                                    color = if (isSelected) spec.badgeColor else Color.Transparent,
-                                    shape = RoundedCornerShape(14.dp)
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) spec.badgeColor
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape
                                 )
                                 .clickable { selectedPlatform = spec }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 PlatformLogoBadge(spec)
@@ -2163,30 +2245,48 @@ private fun AddSocialLinkDialog(
                 OutlinedTextField(
                     value = handle,
                     onValueChange = { handle = it },
-                    label = { Text("${selectedPlatform.name} — ${strings.handleUrlHint}") },
+                    label = { Text("${selectedPlatform.name} — ${strings.handleUrlHint}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     singleLine = true,
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()
                 )
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = handle.isNotBlank(),
-                onClick = {
-                    onAdd(
-                        SocialLinkItem(
-                            id = UUID.randomUUID().toString(),
-                            platform = selectedPlatform.name,
-                            handleOrUrl = handle.trim()
-                        )
-                    )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text(strings.cancelBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        enabled = handle.isNotBlank(),
+                        onClick = {
+                            onAdd(
+                                SocialLinkItem(
+                                    id = UUID.randomUUID().toString(),
+                                    platform = selectedPlatform.name,
+                                    handleOrUrl = handle.trim()
+                                )
+                            )
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text(strings.saveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-            ) { Text(strings.saveBtn) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
+            }
         }
-    )
+    }
 }
 
 @Composable
@@ -2445,12 +2545,14 @@ private fun SocialLinkRow(
         } ?: SocialPlatformCatalog.last()
     }
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
             .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(CircleShape)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

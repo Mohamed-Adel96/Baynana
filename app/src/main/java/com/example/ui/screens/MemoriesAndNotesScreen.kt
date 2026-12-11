@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -175,6 +176,7 @@ fun MemoriesAndNotesScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = {
@@ -835,11 +837,12 @@ fun MemoriesAndNotesScreen(
 
     // New Photo/Video Metadata + Optional In-App Photo Editor
     pendingPickedMediaUri?.let { uri ->
+        val currentAlbumFilter = selectedAlbumFilter
         var albumName by remember {
             mutableStateOf(
                 when {
                     pendingIsVideo -> "Videos"
-                    selectedAlbumFilter != null && !selectedAlbumFilter!!.startsWith("__") -> selectedAlbumFilter!!
+                    currentAlbumFilter != null && !currentAlbumFilter.startsWith("__") -> currentAlbumFilter
                     isArabic -> "ذكرياتنا"
                     else -> "Our Story"
                 }

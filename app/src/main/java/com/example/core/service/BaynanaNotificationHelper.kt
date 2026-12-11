@@ -71,7 +71,8 @@ class BaynanaNotificationHelper(private val context: Context) {
         isArabic: Boolean,
         webAccessEnabled: Boolean = false,
         webUrl: String? = null,
-        isScreenSharing: Boolean = false
+        isScreenSharing: Boolean = false,
+        isPaired: Boolean = false
     ): Notification {
         ensureChannels()
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -87,21 +88,25 @@ class BaynanaNotificationHelper(private val context: Context) {
         val title = when {
             isScreenSharing && isArabic -> "بيننا • مشاركة الشاشة"
             isScreenSharing -> "Baynana • Screen Sharing"
-            isArabic -> "خادم التطبيق يعمل الان"
-            else -> "Baynana web server is running"
+            webAccessEnabled && isArabic -> "خادم التطبيق يعمل الان"
+            webAccessEnabled -> "Baynana web server is running"
+            isArabic -> "بيننا • متصل بالخلفية"
+            else -> "Baynana • Connected in background"
         }
         val body = when {
             isScreenSharing && isArabic -> "مشاركة الشاشة شغالة أثناء المكالمة"
             isScreenSharing -> "Screen sharing is active during the call"
             webAccessEnabled && !webUrl.isNullOrBlank() -> "🌐 $webUrl"
-            isArabic -> "تقدر تفتح بيننا من المتصفح على نفس الشبكة أو ZeroTier"
-            else -> "Browser access is active on local Wi-Fi or ZeroTier"
+            webAccessEnabled && isArabic -> "تقدر تفتح بيننا من المتصفح على نفس الشبكة أو ZeroTier"
+            webAccessEnabled -> "Browser access is active on local Wi-Fi or ZeroTier"
+            isArabic -> "الربط الفوري شغال لاستقبال الرسائل والمكالمات"
+            else -> "Live connection active for instant messages & calls"
         }
         return NotificationCompat.Builder(context, CHANNEL_BG_SERVICE)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
-            .setOngoing(isScreenSharing || webAccessEnabled)
+            .setOngoing(isScreenSharing || webAccessEnabled || isPaired)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)

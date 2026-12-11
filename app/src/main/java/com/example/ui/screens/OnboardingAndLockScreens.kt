@@ -177,6 +177,7 @@ import com.example.core.p2p.P2pUiState
 import com.example.core.p2p.SasPromptState
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
+import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
@@ -252,11 +253,16 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
         }
     }
 
-    val finishOnce: () -> Unit = remember(onFinished, releasePlayerSafely) {
+    val finishOnce: () -> Unit = remember(onFinished) {
         {
             if (!finished) {
                 finished = true
-                releasePlayerSafely()
+                runCatching {
+                    val mp = mediaPlayerRef
+                    if (mp != null && isPrepared && mp.isPlaying) {
+                        mp.pause()
+                    }
+                }
                 onFinished()
             }
         }
@@ -886,33 +892,54 @@ fun OnboardingChoiceScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val choiceColors = MaterialTheme.colorScheme
             Box(
                 modifier = Modifier
-                    .size(110.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
+                    .size(width = 118.dp, height = 112.dp)
+                    .testTag("onboarding_choice_heart_logo"),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val outerHeart = buildBaynanaLogoHeartPath(size.width, size.height)
+                    drawPath(
+                        path = outerHeart,
+                        brush = Brush.radialGradient(
                             listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
-                                MaterialTheme.colorScheme.primaryContainer
+                                choiceColors.primary.copy(alpha = 0.22f),
+                                choiceColors.primaryContainer
                             )
                         )
                     )
-                    .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
+                    drawPath(
+                        path = outerHeart,
+                        color = choiceColors.primary.copy(alpha = 0.45f),
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            join = StrokeJoin.Round,
+                            cap = StrokeCap.Round
+                        )
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
+                        .offset(y = (-3).dp)
+                        .size(width = 80.dp, height = 74.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val innerHeart = buildBaynanaLogoHeartPath(size.width, size.height)
+                        drawPath(
+                            path = innerHeart,
+                            color = choiceColors.surface.copy(alpha = 0.88f)
+                        )
+                    }
                     Icon(
                         imageVector = Icons.Default.Favorite,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(38.dp)
+                        tint = choiceColors.primary,
+                        modifier = Modifier
+                            .offset(y = (-3).dp)
+                            .size(34.dp)
                     )
                 }
             }
@@ -1317,7 +1344,7 @@ fun ProfileSetupScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
-                        Color(zodiacInfo.colorHex).copy(alpha = 0.55f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1328,20 +1355,11 @@ fun ProfileSetupScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(zodiacInfo.colorHex)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = zodiacInfo.symbol,
-                                fontSize = 17.sp,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        ZodiacThemeIcon(
+                            zodiacId = zodiacInfo.id,
+                            contentDescription = if (isArabic) zodiacInfo.nameAr else zodiacInfo.nameEn,
+                            size = 34.dp
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = strings.zodiacSignLabel,

@@ -60,6 +60,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -132,6 +133,7 @@ import com.example.data.prefs.AppSettings
 import com.example.data.prefs.HomeCoverEntry
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.PhotoEditorDialog
+import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
@@ -172,10 +174,14 @@ fun HomeScreen(
     onSetCoverMode: (String) -> Unit = {},
     onSetFloatingHearts: (Boolean) -> Unit = {},
     onClearPendingHeartPulse: () -> Unit = {},
+    canTriggerPendingHeartPulse: Boolean = true,
+    externalHeartBurstSeq: Long = 0L,
+    onPendingHeartPulseBurst: () -> Unit = {},
     onResetCover: () -> Unit,
     onRequestOpenEditProfile: () -> Unit = {},
     onClearNotifications: () -> Unit,
     onMarkNotificationsRead: () -> Unit,
+    onOpenNotifications: () -> Unit = {},
     onOpenNotification: (ActivityNotificationEntity) -> Unit = {},
     onUnpairKeepLocalData: () -> Unit = {},
     onUnpairAndWipeAllData: () -> Unit = {}
@@ -184,7 +190,6 @@ fun HomeScreen(
     val uiScope = rememberCoroutineScope()
     var showDecorateDialog by remember { mutableStateOf(false) }
     var editingCoverEntry by remember { mutableStateOf<HomeCoverEntry?>(null) }
-    var showNotifDialog by remember { mutableStateOf(false) }
     var showSpecialDayPicker by remember { mutableStateOf(false) }
     var showMyMiniProfile by remember { mutableStateOf(false) }
     var showPartnerMiniProfile by remember { mutableStateOf(false) }
@@ -238,7 +243,7 @@ fun HomeScreen(
         }
     }
 
-    val pulseScale by rememberInfiniteTransition(label = "heart_pulse").animateFloat(
+    val pulseScaleState = rememberInfiniteTransition(label = "heart_pulse").animateFloat(
         initialValue = 0.92f,
         targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
@@ -246,16 +251,6 @@ fun HomeScreen(
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
-    )
-
-    val floatOffset by rememberInfiniteTransition(label = "sticker_float").animateFloat(
-        initialValue = -6f,
-        targetValue = 6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "float"
     )
 
     val myDisplay = formatNameWithNickname(
@@ -345,15 +340,30 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(validCovers.isEmpty(), isShowcaseMode) {
+        if (isShowcaseMode && validCovers.isEmpty()) {
+            heartCurtainDirection = null
+            onSetShowcaseMode(false)
+        }
+    }
+
     LaunchedEffect(pagerState.currentPage) {
         showcaseZoom = 1f
         showcaseOffset = Offset.Zero
     }
 
-    LaunchedEffect(settings.pendingHeartPulseForHome) {
-        if (settings.pendingHeartPulseForHome) {
+    LaunchedEffect(settings.pendingHeartPulseForHome, canTriggerPendingHeartPulse) {
+        if (settings.pendingHeartPulseForHome && canTriggerPendingHeartPulse) {
+            delay(120L)
             oneShotBurstTrigger++
+            onPendingHeartPulseBurst()
             onClearPendingHeartPulse()
+        }
+    }
+
+    LaunchedEffect(externalHeartBurstSeq) {
+        if (externalHeartBurstSeq > 0L) {
+            oneShotBurstTrigger++
         }
     }
 
@@ -369,7 +379,7 @@ fun HomeScreen(
     val unreadNotifCount = remember(notifications) { notifications.count { !it.isRead } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Full-Bleed Romantic Cover Background (long-press opens showcase; tap toggles HUD + pinch-to-zoom up to 8x)
+        // 1. Full-Bleed Romantic Cover Background (long-press opens showcase when cover exists; tap toggles HUD + pinch-to-zoom up to 8x)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -382,7 +392,7 @@ fun HomeScreen(
                         }
                     },
                     onLongClick = {
-                        if (!isShowcaseMode && heartCurtainDirection == null) {
+                        if (!isShowcaseMode && heartCurtainDirection == null && validCovers.isNotEmpty()) {
                             heartCurtainDirection = "ENTER"
                         }
                     }
@@ -492,8 +502,27 @@ fun HomeScreen(
                             .testTag("empty_home_cover_prompt"),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("💞", fontSize = 68.sp, modifier = Modifier.scale(pulseScale))
-                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .graphicsLayer {
+                                    val s = pulseScaleState.value
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.24f))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AddPhotoAlternate,
+                                contentDescription = strings.pickCoverPhoto,
+                                tint = Color.White,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = strings.homeGreetingDefault,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -518,9 +547,9 @@ fun HomeScreen(
             }
         }
 
-        // Continuous upward floating hearts layer strictly on normal Home Screen (hidden during showcase)
+        // Continuous upward floating hearts layer strictly when Home has cover photo(s) and not in showcase
         AnimatedVisibility(
-            visible = !isShowcaseMode && settings.floatingHomeHeartsEnabled,
+            visible = !isShowcaseMode && settings.floatingHomeHeartsEnabled && validCovers.isNotEmpty(),
             enter = fadeIn(tween(260)),
             exit = fadeOut(tween(220))
         ) {
@@ -667,7 +696,11 @@ fun HomeScreen(
                                     tint = HeartGlow,
                                     modifier = Modifier
                                         .size(14.dp)
-                                        .scale(pulseScale)
+                                        .graphicsLayer {
+                                            val s = pulseScaleState.value
+                                            scaleX = s
+                                            scaleY = s
+                                        }
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
@@ -739,7 +772,7 @@ fun HomeScreen(
                             contentDescription = strings.loveYouLotsBtn,
                             badgeCount = 0,
                             iconTint = HeartGlow,
-                            iconScale = pulseScale,
+                            iconScaleProvider = { pulseScaleState.value },
                             onClick = {
                                 oneShotBurstTrigger++
                                 onSendHeartPulse()
@@ -759,7 +792,7 @@ fun HomeScreen(
                             badgeCount = unreadNotifCount,
                             onClick = {
                                 onMarkNotificationsRead()
-                                showNotifDialog = true
+                                onOpenNotifications()
                             },
                             modifier = Modifier.testTag("home_notifications_button")
                         )
@@ -1242,81 +1275,6 @@ fun HomeScreen(
         }
     }
 
-    if (showNotifDialog) {
-        AlertDialog(
-            onDismissRequest = { showNotifDialog = false },
-            title = { Text(strings.recentActivityTitle) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (settings.previewDayCountInNotif && mainSpecial != null) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "💖 ${mainSpecial.title}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = counterText,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                    if (notifications.isEmpty()) {
-                        Text(if (isArabic) "مفيش إشعارات جديدة حالياً" else "No notifications yet")
-                    } else {
-                        LazyColumn(modifier = Modifier.height(260.dp)) {
-                            items(notifications, key = { it.id }) { n ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            showNotifDialog = false
-                                            onOpenNotification(n)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        if (isArabic) n.titleAr else n.titleEn,
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Text(
-                                        "${if (isArabic) n.bodyAr else n.bodyEn} • ${EpochDayUtils.formatDateTime12h(n.createdAt, isArabic)}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showNotifDialog = false }) { Text(strings.closeBtn) }
-            },
-            dismissButton = {
-                if (notifications.isNotEmpty()) {
-                    TextButton(onClick = { onClearNotifications() }) { Text(strings.clearAll) }
-                }
-            }
-        )
-    }
-
     if (showSpecialDayPicker) {
         val specialDays = remember(calendarItems) {
             calendarItems.filter { it.kind == "SPECIAL_DAY" }
@@ -1440,7 +1398,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MiniProfilePopupDialog(
+internal fun MiniProfilePopupDialog(
     name: String,
     avatarPath: String?,
     age: Int?,
@@ -1461,11 +1419,11 @@ private fun MiniProfilePopupDialog(
     onPrimaryAction: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val avatarFile = avatarPath?.let { File(it) }?.takeIf { it.exists() }
-    val avatarBorderColor = if (isPartner) {
-        if (isPartnerOnline) Color(0xFF22C55E) else MaterialTheme.colorScheme.outline
+    val avatarFile = remember(avatarPath) { avatarPath?.let { File(it) }?.takeIf { it.exists() } }
+    val avatarBorderColor = if (isPartner && isPartnerOnline) {
+        Color(0xFF22C55E)
     } else {
-        MaterialTheme.colorScheme.primary
+        HeartGlow
     }
     val zodiacInfo = remember(birthdayEpochDay) {
         birthdayEpochDay?.let { EpochDayUtils.getZodiacSign(it) }
@@ -1531,23 +1489,19 @@ private fun MiniProfilePopupDialog(
                 if (zodiacInfo != null) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(zodiacInfo.colorHex).copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, Color(zodiacInfo.colorHex).copy(alpha = 0.48f))
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(zodiacInfo.colorHex)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(zodiacInfo.symbol, fontSize = 12.sp, color = Color.White)
-                            }
+                            ZodiacThemeIcon(
+                                zodiacId = zodiacInfo.id,
+                                contentDescription = if (isArabic) zodiacInfo.nameAr else zodiacInfo.nameEn,
+                                size = 24.dp
+                            )
                             Text(
                                 text = if (isArabic) zodiacInfo.nameAr else zodiacInfo.nameEn,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -1640,7 +1594,7 @@ private fun ContinuousHomeFloatingHeartsOverlay() {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8200, easing = LinearEasing),
+            animation = tween(durationMillis = 20000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "floating_phase"
@@ -1749,10 +1703,11 @@ private data class CurtainHeartSpec(
 )
 
 @Composable
-private fun HeartCurtainTransitionOverlay(
+internal fun HeartCurtainTransitionOverlay(
     direction: String?,
     onHalfway: () -> Unit,
-    onFinished: () -> Unit
+    onFinished: () -> Unit,
+    testTag: String = "home_heart_curtain_overlay"
 ) {
     if (direction == null) return
     val progress = remember(direction) { Animatable(0f) }
@@ -1799,7 +1754,7 @@ private fun HeartCurtainTransitionOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {}
-                .testTag("home_heart_curtain_overlay")
+                .testTag(testTag)
         ) {
             val p = progress.value
             val curtainAlpha = when {
@@ -1839,13 +1794,13 @@ private fun CoupleCircleAvatar(
     showOnlineDot: Boolean,
     isPartnerBorder: Boolean = false
 ) {
-    val borderColor = if (isPartnerBorder) {
-        if (isOnline) Color(0xFF22C55E) else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+    val borderColor = if (isPartnerBorder && isOnline) {
+        Color(0xFF22C55E)
     } else {
-        Color.White
+        HeartGlow
     }
     Box(modifier = Modifier.size(52.dp)) {
-        val avatarFile = avatarPath?.let { File(it) }?.takeIf { it.exists() }
+        val avatarFile = remember(avatarPath) { avatarPath?.let { File(it) }?.takeIf { it.exists() } }
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -1894,7 +1849,7 @@ private fun FrostedHomeActionCircle(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     iconTint: Color? = null,
-    iconScale: Float = 1f
+    iconScaleProvider: () -> Float = { 1f }
 ) {
     val circleBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f)
     val circleBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
@@ -1915,7 +1870,11 @@ private fun FrostedHomeActionCircle(
             tint = finalTint,
             modifier = Modifier
                 .size(22.dp)
-                .scale(iconScale)
+                .graphicsLayer {
+                    val s = iconScaleProvider()
+                    scaleX = s
+                    scaleY = s
+                }
         )
         if (badgeCount > 0) {
             Box(
@@ -1995,7 +1954,7 @@ internal fun formatDetailedWeatherTemp(
     return formatTemperature(selectedC, unit)
 }
 
-private fun weatherToEmoji(raw: String): String = when (raw.lowercase(Locale.US)) {
+internal fun weatherToEmoji(raw: String): String = when (raw.lowercase(Locale.US)) {
     "sunny", "clear" -> "☀️"
     "cloudy" -> "⛅"
     "rainy" -> "🌧️"

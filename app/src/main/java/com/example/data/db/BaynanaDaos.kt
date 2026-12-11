@@ -56,6 +56,18 @@ interface ChatDao {
     @Query("UPDATE chat_messages SET isFavorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)
 
+    @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ChatMessageEntity?
+
+    @Query("UPDATE chat_messages SET msgType = :msgType, localFilePath = :localFilePath, mediaName = :mediaName, mediaItemsJson = :mediaItemsJson WHERE id = :id")
+    suspend fun updateBatchMedia(
+        id: String,
+        msgType: String,
+        localFilePath: String?,
+        mediaName: String?,
+        mediaItemsJson: String?
+    )
+
     @Query("DELETE FROM chat_messages WHERE id = :id")
     suspend fun deleteLocal(id: String)
 

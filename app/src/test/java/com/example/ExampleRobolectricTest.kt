@@ -199,7 +199,8 @@ class ExampleRobolectricTest {
       .addMigrations(
         com.example.data.db.BaynanaDatabase.MIGRATION_1_2,
         com.example.data.db.BaynanaDatabase.MIGRATION_2_3,
-        com.example.data.db.BaynanaDatabase.MIGRATION_3_4
+        com.example.data.db.BaynanaDatabase.MIGRATION_3_4,
+        com.example.data.db.BaynanaDatabase.MIGRATION_4_5
       )
       .fallbackToDestructiveMigration(dropAllTables = true)
       .build()
@@ -207,6 +208,20 @@ class ExampleRobolectricTest {
     val notes = upgradedDb.sharedNoteDao().getAllNotes()
     assertEquals(1, notes.size)
     assertEquals("n1", notes.first().id)
+
+    // Verify v5 mediaItemsJson column works after migration
+    upgradedDb.chatDao().upsert(
+      com.example.data.db.ChatMessageEntity(
+        id = "batch_mig_1",
+        senderId = "ME",
+        msgType = "MEDIA_BATCH",
+        text = "Caption",
+        mediaItemsJson = "[]",
+        epochDay = 20500L,
+        createdAt = 1234L
+      )
+    )
+    assertEquals("[]", upgradedDb.chatDao().getById("batch_mig_1")?.mediaItemsJson)
     upgradedDb.close()
     rawFile.delete()
   }
@@ -486,6 +501,209 @@ class ExampleRobolectricTest {
       startedService?.component?.className == com.example.core.service.BaynanaBackgroundService::class.java.name
     )
     controller.pause().stop().destroy()
+  }
+
+  @Test
+  fun `media batch sends as single message and supports partial and full item deletion`(): Unit = kotlinx.coroutines.runBlocking {
+    val app = ApplicationProvider.getApplicationContext<BaynanaApplication>()
+    val container = app.container
+    container.db.chatDao().clearAll()
+
+    val f1 = java.io.File(app.filesDir, "test_batch_1.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+    val f2 = java.io.File(app.filesDir, "test_batch_2.jpg").apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+    val f3 = java.io.File(app.filesDir, "test_batch_3.mp4").apply { writeBytes(byteArrayOf(9, 10, 11, 12)) }
+
+    container.sendMediaBatchInChat(
+      items = listOf(f1.absolutePath to false, f2.absolutePath to false, f3.absolutePath to true),
+      caption = "  Our trip  "
+    )
+    kotlinx.coroutines.delay(250)
+
+    val messages = container.db.chatDao().observeMessages().first()
+    assertEquals(1, messages.size)
+    val msg = messages.first()
+    assertEquals("MEDIA_BATCH", msg.msgType)
+    assertEquals("Our trip", msg.text)
+    val attachments = com.example.core.chat.ChatMediaBatchUtils.parseAttachments(msg.mediaItemsJson)
+    assertEquals(3, attachments.size)
+    assertFalse(attachments[0].isVideo)
+    assertTrue(attachments[2].isVideo)
+
+    // Delete 1 item -> still MEDIA_BATCH with 2 items
+    container.deleteBatchMediaItems(msg.id, setOf(attachments[0].id))
+    kotlinx.coroutines.delay(200)
+    val afterOneDelete = container.db.chatDao().getById(msg.id)
+    assertNotNull(afterOneDelete)
+    assertEquals("MEDIA_BATCH", afterOneDelete!!.msgType)
+    val remainingTwo = com.example.core.chat.ChatMediaBatchUtils.parseAttachments(afterOneDelete.mediaItemsJson)
+    assertEquals(2, remainingTwo.size)
+
+    // Delete 2nd item -> collapses to single VIDEO message with surviving caption
+    container.deleteBatchMediaItems(msg.id, setOf(remainingTwo[0].id))
+    kotlinx.coroutines.delay(200)
+    val collapsed = container.db.chatDao().getById(msg.id)
+    assertNotNull(collapsed)
+    assertEquals("VIDEO", collapsed!!.msgType)
+    assertEquals(f3.absolutePath, collapsed.localFilePath)
+    assertEquals("Our trip", collapsed.text)
+
+    // Delete last item -> removes whole message
+    container.deleteBatchMediaItems(msg.id, setOf(remainingTwo[1].id))
+    kotlinx.coroutines.delay(200)
+    assertEquals(0, container.db.chatDao().observeMessages().first().size)
+
+    f1.delete()
+    f2.delete()
+    f3.delete()
+  }
+
+  @Test
+  fun `large offline sync payload offloads to pending_sync file`(): Unit = kotlinx.coroutines.runBlocking {
+    val app = ApplicationProvider.getApplicationContext<BaynanaApplication>()
+    val container = app.container
+    container.db.pendingSyncDao().clearAll()
+
+    val hugeJson = "{\"data\":\"" + "a".repeat(510_000) + "\"}"
+    container.p2p.sendEncryptedAction("CHAT", "huge_msg_1", hugeJson, enqueueIfOffline = true)
+    kotlinx.coroutines.delay(250)
+
+    val pending = container.db.pendingSyncDao().getPending()
+    val entry = pending.firstOrNull { it.itemId == "huge_msg_1" }
+    assertNotNull("Large payload must be queued in pending_sync", entry)
+    assertTrue(
+      "Large jsonBody should offload to @FILE: path",
+      entry!!.jsonBody.startsWith("@FILE:")
+    )
+    val offloadedFile = java.io.File(entry.jsonBody.removePrefix("@FILE:"))
+    assertTrue("Offloaded payload file must exist on disk", offloadedFile.exists())
+    assertEquals(hugeJson.length.toLong(), offloadedFile.length())
+
+    offloadedFile.delete()
+    container.db.pendingSyncDao().clearAll()
+  }
+
+  @Test
+  fun `partner online presence persists when backgrounded and read receipt requires foreground chat`(): Unit = kotlinx.coroutines.runBlocking {
+    val backgroundState = com.example.core.p2p.P2pUiState(
+      isConnected = true,
+      isVerifiedSession = true,
+      isPartnerForeground = false
+    )
+    assertTrue("Partner must remain online when connected even in background", backgroundState.isPartnerOnline)
+
+    val app = ApplicationProvider.getApplicationContext<BaynanaApplication>()
+    val container = app.container
+    container.db.chatDao().clearAll()
+    container.db.pendingSyncDao().clearAll()
+
+    container.db.chatDao().upsert(
+      com.example.data.db.ChatMessageEntity(
+        id = "partner_msg_receipt_1",
+        senderId = "PARTNER",
+        msgType = "TEXT",
+        text = "Miss you",
+        status = "DELIVERED",
+        epochDay = 20500L,
+        createdAt = 5000L
+      )
+    )
+
+    // App backgrounded even with chat route active -> must stay DELIVERED
+    container.p2p.onAppBackgrounded()
+    container.p2p.setChatScreenActive(true)
+    kotlinx.coroutines.delay(150)
+    assertEquals("DELIVERED", container.db.chatDao().getById("partner_msg_receipt_1")?.status)
+
+    // App foregrounded on Home (chat inactive) -> must stay DELIVERED
+    container.p2p.setChatScreenActive(false)
+    container.p2p.onAppForegrounded()
+    kotlinx.coroutines.delay(150)
+    assertEquals("DELIVERED", container.db.chatDao().getById("partner_msg_receipt_1")?.status)
+
+    // App foregrounded AND Chat active -> flushes READ receipt & queues READ ACK
+    container.p2p.setChatScreenActive(true)
+    kotlinx.coroutines.delay(250)
+    assertEquals("READ", container.db.chatDao().getById("partner_msg_receipt_1")?.status)
+    val ackPending = container.db.pendingSyncDao().getPending()
+      .firstOrNull { it.action == com.example.core.p2p.P2pSessionManager.ACTION_ACK && it.itemId == "partner_msg_receipt_1" }
+    assertNotNull("READ acknowledgement must be emitted when viewing chat in foreground", ackPending)
+    assertTrue(ackPending!!.jsonBody.contains("READ"))
+
+    container.p2p.setChatScreenActive(false)
+    container.db.pendingSyncDao().clearAll()
+    container.db.chatDao().clearAll()
+  }
+
+  @Test
+  fun `zodiac drawables resolve cleanly for all 12 signs and all 3 theme variants`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val signIds = listOf(
+      "aries", "taurus", "gemini", "cancer", "leo", "virgo",
+      "libra", "scorpio", "sagittarius", "capricorn", "aquarius", "pisces"
+    )
+    for (variant in com.example.ui.theme.AppThemeVariant.entries) {
+      val seenResIds = mutableSetOf<Int>()
+      for (signId in signIds) {
+        val resId = com.example.ui.components.resolveZodiacDrawableRes(signId, variant)
+        assertTrue("Drawable resource must be valid for $signId / $variant", resId != 0)
+        assertTrue("Drawable resource must be unique per sign/variant ($signId / $variant)", seenResIds.add(resId))
+        val bytes = context.resources.openRawResource(resId).use { it.readBytes() }
+        assertTrue("PNG resource must be non-empty for $signId / $variant", bytes.size > 1000)
+      }
+    }
+  }
+
+  @Test
+  fun `preferences store roundtrips Burgundy theme mode`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = AppPreferencesStore(context)
+    prefs.clearAllData()
+    prefs.setThemeMode(com.example.ui.theme.ThemeMode.BURGUNDY)
+    assertEquals(com.example.ui.theme.ThemeMode.BURGUNDY, prefs.settingsFlow.first().themeMode)
+  }
+
+  @Test
+  fun `sticker catalog loads all 120 webp stickers in ar and en alongside legacy stickers`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val all = com.example.ui.stickers.RomanticStickerCatalog.ensureLoaded(context)
+    val assetStickers = all.filter { it.assetPathAr != null && it.assetPathEn != null }
+    assertEquals("Expected 120 Baynana WebP stickers", 120, assetStickers.size)
+
+    val staticCount = assetStickers.count { it.packId == com.example.ui.stickers.RomanticStickerCatalog.PACK_BAYNANA_STATIC }
+    val animCount = assetStickers.count { it.packId == com.example.ui.stickers.RomanticStickerCatalog.PACK_BAYNANA_ANIMATED }
+    assertEquals(60, staticCount)
+    assertEquals(60, animCount)
+
+    // Verify every single ar and en WebP asset opens non-empty
+    for (stk in assetStickers) {
+      val arBytes = context.assets.open(stk.assetPathAr!!).use { it.readBytes() }
+      val enBytes = context.assets.open(stk.assetPathEn!!).use { it.readBytes() }
+      assertTrue("AR WebP missing or empty for ${stk.id}", arBytes.size > 100)
+      assertTrue("EN WebP missing or empty for ${stk.id}", enBytes.size > 100)
+    }
+
+    // Legacy stickers preserved
+    assertNotNull(com.example.ui.stickers.RomanticStickerCatalog.findById("stk_love_you"))
+    assertNotNull(com.example.ui.stickers.RomanticStickerCatalog.findById("emo_beating_heart"))
+    assertNotNull(com.example.ui.stickers.RomanticStickerCatalog.findById("001"))
+    assertNotNull(com.example.ui.stickers.RomanticStickerCatalog.findById("120"))
+
+    // Suggestions work in Arabic & English
+    val arMatches = com.example.ui.stickers.RomanticStickerCatalog.suggestForInput("أهلاً")
+    val enMatches = com.example.ui.stickers.RomanticStickerCatalog.suggestForInput("Hello")
+    assertTrue("Arabic keyword should suggest asset sticker", arMatches.isNotEmpty())
+    assertTrue("English keyword should suggest asset sticker", enMatches.isNotEmpty())
+  }
+
+  @Test
+  fun `preferences store enables new Baynana sticker packs by default`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = AppPreferencesStore(context)
+    prefs.clearAllData()
+    val enabled = prefs.settingsFlow.first().enabledStickerPacks
+    assertTrue(com.example.ui.stickers.RomanticStickerCatalog.PACK_BAYNANA_ANIMATED in enabled)
+    assertTrue(com.example.ui.stickers.RomanticStickerCatalog.PACK_BAYNANA_STATIC in enabled)
+    assertTrue("hearts" in enabled)
   }
 }
 
