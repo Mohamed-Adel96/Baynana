@@ -28,6 +28,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,6 +55,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -82,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -101,6 +106,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -113,6 +119,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -125,6 +132,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.core.p2p.VoiceCallStatus
 import com.example.core.service.BaynanaBackgroundService
 import com.example.core.service.BaynanaNotificationHelper
@@ -133,6 +142,7 @@ import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.BaynanaViewModel
+import com.example.ui.components.CircularCancelButton
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.EgyptianArabicStrings
 import com.example.ui.i18n.EnglishStrings
@@ -159,8 +169,10 @@ import com.example.ui.screens.UnpairChoiceFullScreen
 import com.example.ui.screens.VoiceCallOverlay
 import com.example.ui.screens.buildBaynanaLogoHeartPath
 import com.example.ui.stickers.RomanticSticker
+import com.example.ui.theme.AppThemeVariant
 import com.example.ui.theme.BaynanaTheme
 import com.example.ui.theme.HeartGlow
+import com.example.ui.theme.LocalAppThemeVariant
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.PI
@@ -331,6 +343,7 @@ fun BaynanaRootApp(
     var isActivityResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
+    var isHomeShowcaseMode by remember { mutableStateOf(false) }
     var openEditProfileTrigger by remember { mutableIntStateOf(0) }
 
     val mustPairNow = showInitialPairingFlow ||
@@ -614,9 +627,27 @@ fun BaynanaRootApp(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides layoutDirection,
+        LocalSoundEffects provides vm::playSound
+    ) {
         BaynanaTheme(themeMode = settings.themeMode, isArabic = isArabic) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            val hostView = LocalView.current
+            val activeThemeVariant = LocalAppThemeVariant.current
+            val lightStatusIcons = !showSplash && !isHomeShowcaseMode && activeThemeVariant == AppThemeVariant.LIGHT
+            if (!hostView.isInEditMode) {
+                SideEffect {
+                    val win = (hostView.context as? Activity)?.window ?: return@SideEffect
+                    val ctrl = WindowCompat.getInsetsController(win, hostView)
+                    ctrl.isAppearanceLightStatusBars = lightStatusIcons
+                    ctrl.isAppearanceLightNavigationBars = (activeThemeVariant == AppThemeVariant.LIGHT)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
                 when {
                     splashStage == SplashStage.LOGO -> {
                         Box(
@@ -754,7 +785,6 @@ fun BaynanaRootApp(
                         val navController = rememberNavController()
                         val navBackStackEntry by navController.currentBackStackEntryAsState()
                         val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
-                        var isHomeShowcaseMode by remember { mutableStateOf(false) }
 
                         LaunchedEffect(currentRoute) {
                             if (currentRoute != ROUTE_HOME) {
@@ -779,6 +809,7 @@ fun BaynanaRootApp(
 
                         val navigateToTab: (String) -> Unit = { route ->
                             if (currentRoute != route) {
+                                vm.playSound(AppSoundEffect.TAB_SWITCH)
                                 navController.navigate(route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         saveState = true
@@ -823,7 +854,11 @@ fun BaynanaRootApp(
                                 !showPairingSheet &&
                                 !partnerDisconnectPrompt
                         ) {
-                            navigateToTab(ROUTE_HOME)
+                            if (!navController.popBackStack(ROUTE_HOME, inclusive = false)) {
+                                navigateToTab(ROUTE_HOME)
+                            } else {
+                                vm.playSound(AppSoundEffect.TAB_SWITCH)
+                            }
                         }
 
                         BackHandler(
@@ -879,15 +914,6 @@ fun BaynanaRootApp(
                                     currentRoute == ROUTE_HOME && isHomeShowcaseMode -> {
                                         Modifier.fillMaxSize()
                                     }
-                                    currentRoute == ROUTE_HOME -> {
-                                        Modifier
-                                            .fillMaxSize()
-                                            .padding(
-                                                start = innerPadding.calculateStartPadding(layoutDirection),
-                                                end = innerPadding.calculateEndPadding(layoutDirection),
-                                                bottom = innerPadding.calculateBottomPadding()
-                                            )
-                                    }
                                     currentRoute == ROUTE_CHAT -> {
                                         Modifier
                                             .fillMaxSize()
@@ -901,46 +927,75 @@ fun BaynanaRootApp(
                                             .padding(innerPadding)
                                     }
                                 }
-                                Row(
-                                    modifier = contentModifier
-                                ) {
-                                    if (useRail && showNavChrome) {
-                                        NavigationRail {
-                                            tabs.forEach { tab ->
-                                                if (tab.route == ROUTE_CHAT) {
-                                                    HeartChatNavBarItem(
-                                                        label = tab.label,
-                                                        selected = currentRoute == tab.route,
-                                                        unreadCount = unreadChatCount,
-                                                        onClick = { navigateToTab(tab.route) },
-                                                        modifier = Modifier
-                                                            .padding(vertical = 6.dp)
-                                                            .testTag(tab.testTag)
-                                                    )
-                                                } else {
-                                                    HeartTabNavBarItem(
-                                                        label = tab.label,
-                                                        icon = tab.icon,
-                                                        selected = currentRoute == tab.route,
-                                                        onClick = { navigateToTab(tab.route) },
-                                                        modifier = Modifier
-                                                            .padding(vertical = 4.dp)
-                                                            .testTag(tab.testTag)
-                                                    )
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (!isHomeShowcaseMode) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .windowInsetsTopHeight(WindowInsets.statusBars)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = contentModifier
+                                    ) {
+                                        if (useRail && showNavChrome) {
+                                            NavigationRail {
+                                                tabs.forEach { tab ->
+                                                    if (tab.route == ROUTE_CHAT) {
+                                                        HeartChatNavBarItem(
+                                                            label = tab.label,
+                                                            selected = currentRoute == tab.route,
+                                                            unreadCount = unreadChatCount,
+                                                            onClick = { navigateToTab(tab.route) },
+                                                            modifier = Modifier
+                                                                .padding(vertical = 6.dp)
+                                                                .testTag(tab.testTag)
+                                                        )
+                                                    } else {
+                                                        HeartTabNavBarItem(
+                                                            label = tab.label,
+                                                            icon = tab.icon,
+                                                            selected = currentRoute == tab.route,
+                                                            onClick = { navigateToTab(tab.route) },
+                                                            modifier = Modifier
+                                                                .padding(vertical = 4.dp)
+                                                                .testTag(tab.testTag)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    NavHost(
-                                        navController = navController,
-                                        startDestination = ROUTE_HOME,
-                                        enterTransition = { EnterTransition.None },
-                                        exitTransition = { ExitTransition.None },
-                                        popEnterTransition = { EnterTransition.None },
-                                        popExitTransition = { ExitTransition.None },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                        NavHost(
+                                            navController = navController,
+                                            startDestination = ROUTE_HOME,
+                                            enterTransition = {
+                                                slideInHorizontally(
+                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                                    initialOffsetX = { fullWidth -> -fullWidth }
+                                                ) + fadeIn(tween(180))
+                                            },
+                                            exitTransition = {
+                                                slideOutHorizontally(
+                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                                    targetOffsetX = { fullWidth -> fullWidth / 3 }
+                                                ) + fadeOut(tween(180))
+                                            },
+                                            popEnterTransition = {
+                                                slideInHorizontally(
+                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                                    initialOffsetX = { fullWidth -> fullWidth }
+                                                ) + fadeIn(tween(180))
+                                            },
+                                            popExitTransition = {
+                                                slideOutHorizontally(
+                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                                    targetOffsetX = { fullWidth -> -fullWidth }
+                                                ) + fadeOut(tween(180))
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                         composable(ROUTE_HOME) {
                                             val unreadLetters = loveLetters.count {
                                                 it.senderId == "PARTNER" && !it.isOpened &&
@@ -1073,6 +1128,7 @@ fun BaynanaRootApp(
                                                 onToggleMemoryFavorite = vm::toggleMemoryFavorite,
                                                 onUpdateMemoryMeta = vm::updateMemoryMeta,
                                                 onDeleteMemory = vm::deleteMemory,
+                                                onDeleteMemories = vm::deleteMemories,
                                                 onDownloadAllPhotos = {
                                                     vm.downloadAllMemories(
                                                         if (isArabic) "تم حفظ الصور والفيديوهات في المعرض:" else "Saved media to gallery:"
@@ -1081,9 +1137,11 @@ fun BaynanaRootApp(
                                                 onSaveNote = vm::saveSharedNote,
                                                 onToggleNoteFavorite = vm::toggleNoteFavorite,
                                                 onDeleteNote = vm::deleteNote,
+                                                onDeleteNotes = vm::deleteNotes,
                                                 onCreateAlbum = vm::createCustomAlbum,
                                                 onUpdateAlbum = vm::updateCustomAlbum,
-                                                onDeleteAlbum = vm::deleteCustomAlbum
+                                                onDeleteAlbum = vm::deleteCustomAlbum,
+                                                onDeleteAlbums = vm::deleteCustomAlbums
                                             )
                                         }
 
@@ -1119,6 +1177,7 @@ fun BaynanaRootApp(
                                                 onUpdateSecurityLocks = vm::updateSecurityLocks,
                                                 onUpdateExtraSettings = vm::setExtraSettings,
                                                 onUpdateAlertSettings = vm::setAlertSettings,
+                                                onToggleSoundEffects = vm::setSoundEffectsEnabled,
                                                 onToggleStickerSuggestions = { enabled ->
                                                     vm.setChatToggles(settings.walkieTalkieMode, enabled)
                                                 },
@@ -1197,6 +1256,7 @@ fun BaynanaRootApp(
                                                 musicPlayer = vm.ambientMusicPlayer,
                                                 onSendLetter = vm::sendLoveLetter,
                                                 onMarkOpened = vm::markLetterOpened,
+                                                onDeleteLetters = vm::deleteLoveLetters,
                                                 onBack = { navController.popBackStack() }
                                             )
                                         }
@@ -1228,6 +1288,10 @@ fun BaynanaRootApp(
                                                 strings = strings,
                                                 isArabic = isArabic,
                                                 favoriteMessages = favoriteMedia,
+                                                settings = settings,
+                                                isPartnerOnline = p2pState.isPartnerOnline,
+                                                onStartVoiceCall = triggerVoiceCall,
+                                                onStartVideoCall = triggerVideoCall,
                                                 onToggleFavorite = vm::toggleMessageFavorite,
                                                 onSendSticker = { sticker ->
                                                     vm.sendChatMessage(
@@ -1295,6 +1359,7 @@ fun BaynanaRootApp(
                                                     }
                                                 },
                                                 onClearAll = vm::clearNotifications,
+                                                onDeleteNotifications = vm::deleteNotifications,
                                                 onBack = { navController.popBackStack() }
                                             )
                                         }
@@ -1319,6 +1384,7 @@ fun BaynanaRootApp(
                                                 },
                                                 onBack = { navController.popBackStack() }
                                             )
+                                        }
                                         }
                                     }
                                 }
@@ -1426,15 +1492,19 @@ fun BaynanaRootApp(
                                     showExitConfirmDialog = false
                                     (context as? android.app.Activity)?.finish()
                                 },
-                                modifier = Modifier.testTag("confirm_exit_app_btn")
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("confirm_exit_app_btn")
                             ) {
                                 Text(strings.exitAppConfirmBtn)
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showExitConfirmDialog = false }) {
-                                Text(strings.cancelBtn)
-                            }
+                            CircularCancelButton(
+                                text = strings.cancelBtn,
+                                onClick = { showExitConfirmDialog = false }
+                            )
                         }
                     )
                 }
@@ -1738,7 +1808,9 @@ private fun HeartChatNavBarItem(
     )
     val primaryColor = MaterialTheme.colorScheme.primary
     val containerGlowColor = MaterialTheme.colorScheme.primaryContainer
+    val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
     val labelColor = if (selected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
+    val iconTint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1777,27 +1849,33 @@ private fun HeartChatNavBarItem(
                             color = HeartGlow.copy(alpha = 0.32f),
                             style = Stroke(width = 5.dp.toPx())
                         )
-                    }
-                    drawPath(
-                        path = heartPath,
-                        brush = Brush.verticalGradient(
-                            colors = if (selected) {
-                                listOf(HeartGlow, primaryColor)
-                            } else {
-                                listOf(HeartGlow.copy(alpha = 0.88f), primaryColor.copy(alpha = 0.92f))
-                            }
+                        drawPath(
+                            path = heartPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(HeartGlow, primaryColor)
+                            )
                         )
-                    )
-                    drawPath(
-                        path = heartPath,
-                        color = if (selected) containerGlowColor else Color.White.copy(alpha = 0.45f),
-                        style = Stroke(width = if (selected) 1.8.dp.toPx() else 1.2.dp.toPx())
-                    )
+                        drawPath(
+                            path = heartPath,
+                            color = containerGlowColor,
+                            style = Stroke(width = 1.8.dp.toPx())
+                        )
+                    } else {
+                        drawPath(
+                            path = heartPath,
+                            color = surfaceVariantColor.copy(alpha = 0.72f)
+                        )
+                        drawPath(
+                            path = heartPath,
+                            color = primaryColor.copy(alpha = 0.42f),
+                            style = Stroke(width = 1.3.dp.toPx())
+                        )
+                    }
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Chat,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = iconTint,
                     modifier = Modifier
                         .offset(y = 0.dp)
                         .size(22.dp)

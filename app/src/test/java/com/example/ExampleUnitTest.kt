@@ -1,12 +1,18 @@
 package com.example
 
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.BaynanaSoundEffects
 import com.example.core.p2p.HomeCoverSyncPayload
 import com.example.core.p2p.P2pUiState
 import com.example.core.time.EpochDayUtils
+import com.example.data.prefs.AppSettings
 import com.example.ui.components.SafeEmojiCatalog
 import com.example.ui.i18n.EgyptianArabicStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.stickers.RomanticStickerCatalog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -165,5 +171,19 @@ class ExampleUnitTest {
 
         assertFalse("Arabic empty cover prompt should not contain 💞", EgyptianArabicStrings.emptyHomeCoverPrompt.contains("💞"))
         assertFalse("English empty cover prompt should not contain 💞", EnglishStrings.emptyHomeCoverPrompt.contains("💞"))
+    }
+
+    @Test
+    fun soundEffectsEngine_synthesizesNonEmptyPcmAndDefaultsEnabled() {
+        val settings = AppSettings()
+        assertTrue("Sound effects should default to enabled", settings.soundEffectsEnabled)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val engine = BaynanaSoundEffects(scope = scope, isEnabled = { true })
+        for (effect in AppSoundEffect.entries) {
+            val samples = engine.synthesizeEffect(effect)
+            assertTrue("Effect $effect should produce non-empty PCM samples", samples.isNotEmpty())
+            assertTrue("Effect $effect should have audible amplitude", samples.any { it.toInt() != 0 })
+        }
     }
 }

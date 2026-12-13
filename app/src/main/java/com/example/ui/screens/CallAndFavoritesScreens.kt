@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,6 +48,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,10 +68,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.time.EpochDayUtils
+import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.ChatMessageEntity
+import com.example.data.prefs.AppSettings
+import com.example.data.prefs.formatNameWithNickname
+import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.stickers.AnimatedRomanticStickerView
@@ -368,23 +380,30 @@ fun CallLogScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteCallLogsConfirmBody) },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     onClick = {
                         onDeleteCallLogs(selectedIds.toList())
                         showDeleteConfirmDialog = false
                         isSelectionMode = false
                         selectedIds = emptySet()
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("confirm_delete_call_logs_btn")
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("confirm_delete_call_logs_btn")
                 ) {
                     Text(strings.deleteBtn)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmDialog = false }) {
-                    Text(strings.cancelBtn)
-                }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showDeleteConfirmDialog = false }
+                )
             }
         )
     }
@@ -395,13 +414,32 @@ fun ChatFavoritesScreen(
     strings: AppStrings,
     isArabic: Boolean,
     favoriteMessages: List<ChatMessageEntity>,
+    settings: AppSettings = AppSettings(),
+    isPartnerOnline: Boolean = false,
+    onStartVoiceCall: () -> Unit = {},
+    onStartVideoCall: () -> Unit = {},
     onToggleFavorite: (ChatMessageEntity) -> Unit,
     onSendSticker: (RomanticSticker) -> Unit,
     onDeleteBatchMediaItems: (String, Set<String>) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
+    val playSound = LocalSoundEffects.current
+    val myDisplayName = formatNameWithNickname(
+        settings.myDisplayName,
+        settings.myNickname,
+        if (isArabic) "أنا" else "Me"
+    )
+    val partnerDisplayName = formatNameWithNickname(
+        settings.partnerName,
+        settings.partnerCustomNickname.ifBlank { settings.partnerNickname },
+        if (isArabic) "شريك حياتي" else "Partner"
+    )
     var zoomImagePath by remember { mutableStateOf<String?>(null) }
+    var zoomImageIsPartner by remember { mutableStateOf(false) }
+    var miniProfileIsPartner by remember { mutableStateOf<Boolean?>(null) }
+    var showPartnerCallTypeDialog by remember { mutableStateOf(false) }
     var playingVideoPath by remember { mutableStateOf<String?>(null) }
+    var playingVideoIsPartner by remember { mutableStateOf(false) }
     var activeBatchViewerMsgId by remember { mutableStateOf<String?>(null) }
 
     BackHandler { onBack() }
@@ -486,9 +524,11 @@ fun ChatFavoritesScreen(
                                     activeBatchViewerMsgId = fav.id
                                 }
                                 (fav.msgType == "IMAGE" || fav.msgType == "GIF_SELFIE") && !fav.localFilePath.isNullOrBlank() -> {
+                                    zoomImageIsPartner = fav.senderId == "PARTNER"
                                     zoomImagePath = fav.localFilePath
                                 }
                                 fav.msgType == "VIDEO" && !fav.localFilePath.isNullOrBlank() -> {
+                                    playingVideoIsPartner = fav.senderId == "PARTNER"
                                     playingVideoPath = fav.localFilePath
                                 }
                             }
@@ -663,6 +703,8 @@ fun ChatFavoritesScreen(
             ZoomableImageDialog(
                 imageModel = file,
                 contentDescription = strings.addPhotoBtn,
+                ownerName = if (zoomImageIsPartner) partnerDisplayName else myDisplayName,
+                onOwnerClick = { miniProfileIsPartner = zoomImageIsPartner },
                 closeText = strings.closeBtn,
                 saveText = strings.savePhotoBtn,
                 confirmSaveTitle = strings.savePhotoConfirmTitle,
@@ -677,11 +719,16 @@ fun ChatFavoritesScreen(
     }
 
     playingVideoPath?.let { path ->
-        VideoPlayerDialog(
-            videoPath = path,
-            closeText = strings.closeBtn,
-            onDismiss = { playingVideoPath = null }
-        )
+        val file = File(path)
+        if (file.exists()) {
+            VideoPlayerDialog(
+                videoModel = file,
+                ownerName = if (playingVideoIsPartner) partnerDisplayName else myDisplayName,
+                onOwnerClick = { miniProfileIsPartner = playingVideoIsPartner },
+                closeText = strings.closeBtn,
+                onDismiss = { playingVideoPath = null }
+            )
+        }
     }
 
     val activeBatchMessage = remember(activeBatchViewerMsgId, favoriteMessages) {
@@ -699,16 +746,166 @@ fun ChatFavoritesScreen(
             strings = strings,
             isArabic = isArabic,
             msg = activeBatchMessage,
-            onOpenPhoto = { path -> zoomImagePath = path },
-            onOpenVideo = { path -> playingVideoPath = path },
+            onOpenPhoto = { path ->
+                zoomImageIsPartner = activeBatchMessage.senderId == "PARTNER"
+                zoomImagePath = path
+            },
+            onOpenVideo = { path ->
+                playingVideoIsPartner = activeBatchMessage.senderId == "PARTNER"
+                playingVideoPath = path
+            },
             onDeleteSelectedItems = { ids ->
                 onDeleteBatchMediaItems(activeBatchMessage.id, ids)
             },
             onDismiss = { activeBatchViewerMsgId = null }
         )
     }
+
+    miniProfileIsPartner?.let { isPartnerTarget ->
+        val isDay = EpochDayUtils.isDaytimeLocalHour()
+        if (isPartnerTarget) {
+            val localizedLoc = remember(settings.partnerLocationLabel, isPartnerOnline, isArabic, strings) {
+                if (settings.partnerLocationLabel.isBlank()) {
+                    if (isPartnerOnline) strings.e2eeVerifiedBadge else strings.partnerOfflineNotice
+                } else {
+                    EgyptLocationsCatalog.localizeLocationLabel(settings.partnerLocationLabel, isArabic = isArabic)
+                }
+            }
+            MiniProfilePopupDialog(
+                name = partnerDisplayName,
+                avatarPath = settings.partnerAvatarPath,
+                age = settings.partnerAge,
+                birthdayEpochDay = settings.partnerBirthdayEpochDay,
+                birthdayText = settings.partnerBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) },
+                locationText = localizedLoc,
+                weatherEmoji = weatherToEmoji(settings.partnerWeather),
+                tempText = formatDetailedWeatherTemp(
+                    settings.partnerWeatherTempC,
+                    settings.partnerWeatherMaxC,
+                    settings.partnerWeatherMinC,
+                    settings.temperatureUnit,
+                    isDay,
+                    isArabic
+                ),
+                conditionText = settings.partnerWeatherCondition,
+                statusMessage = settings.partnerStatusMessage,
+                statusEmoji = settings.partnerStatusEmoji,
+                gender = settings.partnerGender,
+                isPartner = true,
+                isPartnerOnline = isPartnerOnline,
+                isArabic = isArabic,
+                strings = strings,
+                onTapPhotoZoom = {
+                    settings.partnerAvatarPath?.let { path ->
+                        if (File(path).exists()) {
+                            miniProfileIsPartner = null
+                            zoomImageIsPartner = true
+                            zoomImagePath = path
+                        }
+                    }
+                },
+                onPrimaryAction = {
+                    miniProfileIsPartner = null
+                    showPartnerCallTypeDialog = true
+                },
+                onDismiss = { miniProfileIsPartner = null }
+            )
+        } else {
+            val localizedLoc = remember(settings.myLocationLabel, settings.myCity, settings.myGovernorate, isArabic) {
+                val raw = settings.myLocationLabel.ifBlank {
+                    listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+                }
+                EgyptLocationsCatalog.localizeLocationLabel(raw, settings.myGovernorate, settings.myCity, isArabic)
+            }
+            MiniProfilePopupDialog(
+                name = myDisplayName,
+                avatarPath = settings.myAvatarPath,
+                age = settings.myAge,
+                birthdayEpochDay = settings.myBirthdayEpochDay,
+                birthdayText = settings.myBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) },
+                locationText = localizedLoc,
+                weatherEmoji = weatherToEmoji(settings.myWeather),
+                tempText = formatDetailedWeatherTemp(
+                    settings.myWeatherTempC,
+                    settings.myWeatherMaxC,
+                    settings.myWeatherMinC,
+                    settings.temperatureUnit,
+                    isDay,
+                    isArabic
+                ),
+                conditionText = settings.myWeatherCondition,
+                statusMessage = settings.myStatusMessage,
+                statusEmoji = settings.myStatusEmoji,
+                gender = settings.myGender,
+                isPartner = false,
+                isPartnerOnline = true,
+                isArabic = isArabic,
+                strings = strings,
+                onTapPhotoZoom = {
+                    settings.myAvatarPath?.let { path ->
+                        if (File(path).exists()) {
+                            miniProfileIsPartner = null
+                            zoomImageIsPartner = false
+                            zoomImagePath = path
+                        }
+                    }
+                },
+                onPrimaryAction = {
+                    playSound(AppSoundEffect.TAP)
+                    miniProfileIsPartner = null
+                },
+                onDismiss = { miniProfileIsPartner = null }
+            )
+        }
+    }
+
+    if (showPartnerCallTypeDialog) {
+        AlertDialog(
+            onDismissRequest = { showPartnerCallTypeDialog = false },
+            title = { Text(strings.chooseCallTypeTitle) },
+            text = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            showPartnerCallTypeDialog = false
+                            onStartVoiceCall()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.callVoiceAnsweredLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            showPartnerCallTypeDialog = false
+                            onStartVideoCall()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.videoCallBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showPartnerCallTypeDialog = false }
+                )
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NotificationsScreen(
     strings: AppStrings,
@@ -718,10 +915,23 @@ fun NotificationsScreen(
     specialDayTitle: String = "",
     dayCounterText: String = "",
     onOpenNotification: (ActivityNotificationEntity) -> Unit,
+    onDeleteNotifications: (Collection<String>) -> Unit = {},
     onClearAll: () -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeleteIds by remember { mutableStateOf<Set<String>?>(null) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (isSelectionMode) {
+            isSelectionMode = false
+            selectedIds = emptySet()
+        } else {
+            onBack()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -731,6 +941,11 @@ fun NotificationsScreen(
     ) {
         Surface(
             tonalElevation = 3.dp,
+            color = if (isSelectionMode) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -740,26 +955,70 @@ fun NotificationsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onBack,
+                    onClick = {
+                        if (isSelectionMode) {
+                            isSelectionMode = false
+                            selectedIds = emptySet()
+                        } else {
+                            onBack()
+                        }
+                    },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("notifications_back_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = if (isSelectionMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = strings.closeBtn
                     )
                 }
                 Text(
-                    text = strings.recentActivityTitle,
+                    text = if (isSelectionMode) "${strings.selectBtn} (${selectedIds.size})" else strings.recentActivityTitle,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (notifications.isNotEmpty()) {
+                if (isSelectionMode) {
+                    val allSelected = notifications.isNotEmpty() && selectedIds.size == notifications.size
                     TextButton(
-                        onClick = onClearAll,
+                        onClick = {
+                            selectedIds = if (allSelected) emptySet() else notifications.map { it.id }.toSet()
+                        },
+                        modifier = Modifier.testTag("notifications_select_all_btn")
+                    ) {
+                        Text(if (allSelected) strings.clearSelectionBtn else strings.selectAllBtn)
+                    }
+                    IconButton(
+                        enabled = selectedIds.isNotEmpty(),
+                        onClick = { pendingDeleteIds = selectedIds },
+                        modifier = Modifier.testTag("notifications_delete_selected_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = strings.deleteSelectedBtn,
+                            tint = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (notifications.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            isSelectionMode = true
+                            selectedIds = emptySet()
+                        },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("notifications_select_mode_btn")
+                    ) {
+                        Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.selectBtn, style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(
+                        onClick = { showClearAllConfirm = true },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("notifications_clear_btn")
@@ -890,6 +1149,7 @@ fun NotificationsScreen(
                     val timeLabel = remember(notif.createdAt, isArabic) {
                         EpochDayUtils.formatDateTime12h(notif.createdAt, isArabic)
                     }
+                    val isSelected = notif.id in selectedIds
 
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -901,9 +1161,29 @@ fun NotificationsScreen(
                             }
                         ),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        onClick = { onOpenNotification(notif) },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - notif.id else selectedIds + notif.id
+                                    } else {
+                                        onOpenNotification(notif)
+                                    }
+                                },
+                                onLongClick = {
+                                    isSelectionMode = true
+                                    selectedIds = selectedIds + notif.id
+                                }
+                            )
                             .testTag("notification_item_${notif.id}")
                     ) {
                         Row(
@@ -912,6 +1192,15 @@ fun NotificationsScreen(
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (isSelectionMode) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = if (checked) selectedIds + notif.id else selectedIds - notif.id
+                                    }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = iconBg,
@@ -964,10 +1253,86 @@ fun NotificationsScreen(
                                         .background(HeartGlow)
                                 )
                             }
+                            if (!isSelectionMode) {
+                                IconButton(
+                                    onClick = { pendingDeleteIds = setOf(notif.id) },
+                                    modifier = Modifier.testTag("delete_notification_${notif.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = strings.deleteBtn,
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingDeleteIds?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIds = null },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteNotificationsConfirmBody) },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("notifications_confirm_delete_btn"),
+                    onClick = {
+                        onDeleteNotifications(targets)
+                        pendingDeleteIds = null
+                        isSelectionMode = false
+                        selectedIds = emptySet()
+                    }
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteIds = null }
+                )
+            }
+        )
+    }
+
+    if (showClearAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearAllConfirm = false },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.clearAllNotificationsConfirmBody) },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("notifications_confirm_clear_all_btn"),
+                    onClick = {
+                        onClearAll()
+                        showClearAllConfirm = false
+                        isSelectionMode = false
+                        selectedIds = emptySet()
+                    }
+                ) { Text(strings.clearAll) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showClearAllConfirm = false }
+                )
+            }
+        )
     }
 }

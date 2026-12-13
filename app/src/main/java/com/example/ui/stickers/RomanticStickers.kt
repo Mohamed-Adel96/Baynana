@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 enum class StickerAnimStyle {
@@ -70,7 +73,10 @@ data class RomanticSticker(
     val assetPathEn: String? = null,
     val isAnimatedWebp: Boolean = false,
     val characters: List<String> = emptyList()
-)
+) {
+    val isAnimatedCategory: Boolean
+        get() = isAnimatedWebp || isAnimatedEmojiOnly || packId != RomanticStickerCatalog.PACK_BAYNANA_STATIC
+}
 
 object RomanticStickerCatalog {
     const val PACK_BAYNANA_ANIMATED = "baynana_animated"
@@ -91,9 +97,17 @@ object RomanticStickerCatalog {
     @Volatile
     private var loadedAssetStickers: List<RomanticSticker> = emptyList()
 
+    private val _stickersState = MutableStateFlow<List<RomanticSticker>>(emptyList())
+    val stickersState: StateFlow<List<RomanticSticker>> = _stickersState.asStateFlow()
+
     fun ensureLoaded(context: Context): List<RomanticSticker> {
         val current = loadedAssetStickers
-        if (current.isNotEmpty()) return allStickers
+        if (current.isNotEmpty()) {
+            if (_stickersState.value.size <= legacyStickers.size) {
+                _stickersState.value = current + legacyStickers
+            }
+            return allStickers
+        }
         synchronized(loadLock) {
             if (loadedAssetStickers.isNotEmpty()) return allStickers
             val appCtx = context.applicationContext ?: context
@@ -148,6 +162,7 @@ object RomanticStickerCatalog {
             if (parsed.isNotEmpty()) {
                 loadedAssetStickers = parsed
             }
+            _stickersState.value = loadedAssetStickers + legacyStickers
         }
         return allStickers
     }

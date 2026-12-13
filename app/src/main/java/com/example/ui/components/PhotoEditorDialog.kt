@@ -7,16 +7,26 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.toColorInt
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -84,7 +94,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -94,8 +106,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -115,6 +132,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.core.weather.EgyptLocationsCatalog
 import com.example.ui.stickers.RomanticStickerCatalog
 import kotlinx.coroutines.Dispatchers
@@ -583,6 +602,7 @@ fun PhotoEditorDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val playSound = LocalSoundEffects.current
 
     var sourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var rotationDegrees by remember { mutableIntStateOf(0) }
@@ -606,11 +626,19 @@ fun PhotoEditorDialog(
     var showTextComposer by remember { mutableStateOf(false) }
     var editingTextItem by remember { mutableStateOf<TextStickerItem?>(null) }
     var selectedEmojiCategoryIdx by remember { mutableIntStateOf(0) }
+    var stickerCategoryTab by remember { mutableIntStateOf(0) } // 0 = Static, 1 = Animated
     var showLocationDialog by remember { mutableStateOf(false) }
     var customLocationInput by remember { mutableStateOf("") }
 
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
     var isSaving by remember { mutableStateOf(false) }
+
+    var isDraggingOverlay by remember { mutableStateOf(false) }
+    var dragPointerWindow by remember { mutableStateOf(Offset.Zero) }
+    var trashBoundsWindow by remember { mutableStateOf<Rect?>(null) }
+    val isHoveringTrash = remember(isDraggingOverlay, dragPointerWindow, trashBoundsWindow) {
+        isDraggingOverlay && trashBoundsWindow?.inflate(44f)?.contains(dragPointerWindow) == true
+    }
 
     fun pushUndoCheckpoint() {
         val snap = EditorSnapshot(
@@ -624,6 +652,17 @@ fun PhotoEditorDialog(
         undoStack.add(snap)
         if (undoStack.size > 40) undoStack.removeAt(0)
         redoStack.clear()
+    }
+
+    fun removeOverlayById(targetId: String) {
+        pushUndoCheckpoint()
+        overlayPhotos.removeAll { it.id == targetId }
+        textStickers.removeAll { it.id == targetId }
+        emojiStickers.removeAll { it.id == targetId }
+        romanticStickers.removeAll { it.id == targetId }
+        locationStickers.removeAll { it.id == targetId }
+        if (selectedStickerId == targetId) selectedStickerId = null
+        playSound(AppSoundEffect.TAP)
     }
 
     fun applySnapshot(snap: EditorSnapshot) {
@@ -749,7 +788,10 @@ fun PhotoEditorDialog(
                                     )
                                 }
                                 isSaving = false
-                                if (savedPath != null) onSavedEditedPath(savedPath)
+                                if (savedPath != null) {
+                                    playSound(AppSoundEffect.PHOTO_SAVED)
+                                    onSavedEditedPath(savedPath)
+                                }
                                 onDismiss()
                             }
                         },
@@ -865,10 +907,20 @@ fun PhotoEditorDialog(
                                             val cur = overlayPhotos.getOrNull(idx) ?: return@DraggableStickerContainer
                                             overlayPhotos[idx] = cur.copy(
                                                 normX = (cur.normX + dx / boxW).coerceIn(0.05f, 0.95f),
-                                                normY = (cur.normY + dy / boxH).coerceIn(0.05f, 0.95f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.05f, 1.35f),
                                                 scale = (cur.scale * zoom).coerceIn(0.35f, 4.0f),
                                                 rotation = cur.rotation + rotationDelta
                                             )
+                                        },
+                                        onDragStateChange = { dragging, winPos ->
+                                            isDraggingOverlay = dragging
+                                            dragPointerWindow = winPos
+                                            if (dragging) selectedStickerId = photo.id
+                                        },
+                                        onDragEnd = { endPos ->
+                                            val overTrash = trashBoundsWindow?.inflate(44f)?.contains(endPos) == true
+                                            isDraggingOverlay = false
+                                            if (overTrash) removeOverlayById(photo.id)
                                         }
                                     ) {
                                         Image(
@@ -897,10 +949,20 @@ fun PhotoEditorDialog(
                                             val cur = locationStickers.getOrNull(idx) ?: return@DraggableStickerContainer
                                             locationStickers[idx] = cur.copy(
                                                 normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
-                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 1.35f),
                                                 scale = (cur.scale * zoom).coerceIn(0.45f, 3.2f),
                                                 rotation = cur.rotation + rotationDelta
                                             )
+                                        },
+                                        onDragStateChange = { dragging, winPos ->
+                                            isDraggingOverlay = dragging
+                                            dragPointerWindow = winPos
+                                            if (dragging) selectedStickerId = loc.id
+                                        },
+                                        onDragEnd = { endPos ->
+                                            val overTrash = trashBoundsWindow?.inflate(44f)?.contains(endPos) == true
+                                            isDraggingOverlay = false
+                                            if (overTrash) removeOverlayById(loc.id)
                                         }
                                     ) {
                                         CompositionLocalProvider(LocalLayoutDirection provides contentDir) {
@@ -950,10 +1012,20 @@ fun PhotoEditorDialog(
                                             val cur = emojiStickers.getOrNull(idx) ?: return@DraggableStickerContainer
                                             emojiStickers[idx] = cur.copy(
                                                 normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
-                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 1.35f),
                                                 scale = (cur.scale * zoom).coerceIn(0.4f, 4.0f),
                                                 rotation = cur.rotation + rotationDelta
                                             )
+                                        },
+                                        onDragStateChange = { dragging, winPos ->
+                                            isDraggingOverlay = dragging
+                                            dragPointerWindow = winPos
+                                            if (dragging) selectedStickerId = emo.id
+                                        },
+                                        onDragEnd = { endPos ->
+                                            val overTrash = trashBoundsWindow?.inflate(44f)?.contains(endPos) == true
+                                            isDraggingOverlay = false
+                                            if (overTrash) removeOverlayById(emo.id)
                                         }
                                     ) {
                                         Text(
@@ -978,10 +1050,20 @@ fun PhotoEditorDialog(
                                             val cur = romanticStickers.getOrNull(idx) ?: return@DraggableStickerContainer
                                             romanticStickers[idx] = cur.copy(
                                                 normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
-                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 1.35f),
                                                 scale = (cur.scale * zoom).coerceIn(0.45f, 3.6f),
                                                 rotation = cur.rotation + rotationDelta
                                             )
+                                        },
+                                        onDragStateChange = { dragging, winPos ->
+                                            isDraggingOverlay = dragging
+                                            dragPointerWindow = winPos
+                                            if (dragging) selectedStickerId = stk.id
+                                        },
+                                        onDragEnd = { endPos ->
+                                            val overTrash = trashBoundsWindow?.inflate(44f)?.contains(endPos) == true
+                                            isDraggingOverlay = false
+                                            if (overTrash) removeOverlayById(stk.id)
                                         }
                                     ) {
                                         val stkAssetPath = if (isArabic) {
@@ -1007,7 +1089,7 @@ fun PhotoEditorDialog(
                                                     color = Color(stk.secondaryHex).copy(alpha = 0.94f),
                                                     shape = RoundedCornerShape((18 * stk.scale).dp),
                                                     shadowElevation = 4.dp,
-                                                    border = androidx.compose.foundation.BorderStroke(
+                                                    border = BorderStroke(
                                                         width = (1.5f * stk.scale).dp,
                                                         color = Color(stk.primaryHex).copy(alpha = 0.85f)
                                                     )
@@ -1059,10 +1141,20 @@ fun PhotoEditorDialog(
                                             val cur = textStickers.getOrNull(idx) ?: return@DraggableStickerContainer
                                             textStickers[idx] = cur.copy(
                                                 normX = (cur.normX + dx / boxW).coerceIn(0.06f, 0.94f),
-                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 0.94f),
+                                                normY = (cur.normY + dy / boxH).coerceIn(0.06f, 1.35f),
                                                 scale = (cur.scale * zoom).coerceIn(0.45f, 3.8f),
                                                 rotation = cur.rotation + rotationDelta
                                             )
+                                        },
+                                        onDragStateChange = { dragging, winPos ->
+                                            isDraggingOverlay = dragging
+                                            dragPointerWindow = winPos
+                                            if (dragging) selectedStickerId = item.id
+                                        },
+                                        onDragEnd = { endPos ->
+                                            val overTrash = trashBoundsWindow?.inflate(44f)?.contains(endPos) == true
+                                            isDraggingOverlay = false
+                                            if (overTrash) removeOverlayById(item.id)
                                         }
                                     ) {
                                         CompositionLocalProvider(LocalLayoutDirection provides contentDir) {
@@ -1195,83 +1287,126 @@ fun PhotoEditorDialog(
                         }
                     }
 
-                    // Romantic Stickers Tray (only when Sticker tool is active)
+                    // Romantic Stickers Tray (only when Sticker tool is active, split Static vs Animated)
+                    val catalogStickers by RomanticStickerCatalog.stickersState.collectAsStateWithLifecycle()
                     LaunchedEffect(Unit) {
                         withContext(Dispatchers.IO) {
                             RomanticStickerCatalog.ensureLoaded(context)
                         }
                     }
                     if (activeTool == EditorTool.STICKER) {
+                        val allAvailableStickers = remember(catalogStickers) {
+                            catalogStickers.ifEmpty { RomanticStickerCatalog.allStickers }
+                        }
+                        val staticList = remember(allAvailableStickers) {
+                            allAvailableStickers.filter { !it.isAnimatedCategory }
+                        }
+                        val animatedList = remember(allAvailableStickers) {
+                            allAvailableStickers.filter { it.isAnimatedCategory }
+                        }
+                        val activeList = if (stickerCategoryTab == 0) staticList else animatedList
+
                         Surface(
                             color = Color(0xFF211C1F),
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(3),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                contentPadding = PaddingValues(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(210.dp)
-                                    .testTag("photo_editor_sticker_grid")
-                            ) {
-                                items(RomanticStickerCatalog.allStickers, key = { it.id }) { stk ->
-                                    val pickerAssetPath = if (isArabic) {
-                                        stk.assetPathAr ?: stk.assetPathEn
-                                    } else {
-                                        stk.assetPathEn ?: stk.assetPathAr
-                                    }
-                                    Surface(
-                                        color = if (!pickerAssetPath.isNullOrBlank()) Color(0xFF2E262B) else Color(stk.secondaryHex),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                pushUndoCheckpoint()
-                                                val created = RomanticStickerItem(
-                                                    stickerId = stk.id,
-                                                    emoji = stk.emoji,
-                                                    labelAr = stk.labelAr,
-                                                    labelEn = stk.labelEn,
-                                                    primaryHex = stk.primaryHex,
-                                                    secondaryHex = stk.secondaryHex,
-                                                    assetPathAr = stk.assetPathAr,
-                                                    assetPathEn = stk.assetPathEn
-                                                )
-                                                romanticStickers.add(created)
-                                                selectedStickerId = created.id
-                                                activeTool = EditorTool.NONE
-                                            }
-                                            .testTag("photo_editor_sticker_${stk.id}")
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
-                                        ) {
-                                            if (!pickerAssetPath.isNullOrBlank()) {
-                                                val model = remember(pickerAssetPath) {
-                                                    ImageRequest.Builder(context)
-                                                        .data("file:///android_asset/$pickerAssetPath")
-                                                        .build()
-                                                }
-                                                AsyncImage(
-                                                    model = model,
-                                                    contentDescription = if (isArabic) stk.labelAr else stk.labelEn,
-                                                    contentScale = ContentScale.Fit,
-                                                    modifier = Modifier.size(56.dp)
-                                                )
-                                            } else {
-                                                Text(stk.emoji, fontSize = 24.sp)
-                                            }
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    FilterChip(
+                                        selected = stickerCategoryTab == 0,
+                                        onClick = { stickerCategoryTab = 0 },
+                                        shape = CircleShape,
+                                        label = {
                                             Text(
-                                                text = if (isArabic) stk.labelAr else stk.labelEn,
-                                                color = if (!pickerAssetPath.isNullOrBlank()) Color.White else Color(stk.primaryHex),
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                if (isArabic) "ثابتة (${staticList.size})" else "Static (${staticList.size})",
+                                                maxLines = 1
                                             )
+                                        },
+                                        modifier = Modifier.testTag("photo_editor_stickers_static_tab")
+                                    )
+                                    FilterChip(
+                                        selected = stickerCategoryTab == 1,
+                                        onClick = { stickerCategoryTab = 1 },
+                                        shape = CircleShape,
+                                        label = {
+                                            Text(
+                                                if (isArabic) "متحركة (${animatedList.size})" else "Animated (${animatedList.size})",
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("photo_editor_stickers_animated_tab")
+                                    )
+                                }
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(3),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(2.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(195.dp)
+                                        .testTag("photo_editor_sticker_grid")
+                                ) {
+                                    items(activeList, key = { it.id }) { stk ->
+                                        val pickerAssetPath = if (isArabic) {
+                                            stk.assetPathAr ?: stk.assetPathEn
+                                        } else {
+                                            stk.assetPathEn ?: stk.assetPathAr
+                                        }
+                                        Surface(
+                                            color = if (!pickerAssetPath.isNullOrBlank()) Color(0xFF2E262B) else Color(stk.secondaryHex),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    pushUndoCheckpoint()
+                                                    val created = RomanticStickerItem(
+                                                        stickerId = stk.id,
+                                                        emoji = stk.emoji,
+                                                        labelAr = stk.labelAr,
+                                                        labelEn = stk.labelEn,
+                                                        primaryHex = stk.primaryHex,
+                                                        secondaryHex = stk.secondaryHex,
+                                                        assetPathAr = stk.assetPathAr,
+                                                        assetPathEn = stk.assetPathEn
+                                                    )
+                                                    romanticStickers.add(created)
+                                                    selectedStickerId = created.id
+                                                    activeTool = EditorTool.NONE
+                                                }
+                                                .testTag("photo_editor_sticker_${stk.id}")
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                            ) {
+                                                if (!pickerAssetPath.isNullOrBlank()) {
+                                                    val model = remember(pickerAssetPath) {
+                                                        ImageRequest.Builder(context)
+                                                            .data("file:///android_asset/$pickerAssetPath")
+                                                            .build()
+                                                    }
+                                                    AsyncImage(
+                                                        model = model,
+                                                        contentDescription = if (isArabic) stk.labelAr else stk.labelEn,
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.size(56.dp)
+                                                    )
+                                                } else {
+                                                    Text(stk.emoji, fontSize = 24.sp)
+                                                }
+                                                Text(
+                                                    text = if (isArabic) stk.labelAr else stk.labelEn,
+                                                    color = if (!pickerAssetPath.isNullOrBlank()) Color.White else Color(stk.primaryHex),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1322,118 +1457,180 @@ fun PhotoEditorDialog(
                         }
                     }
 
-                    // Bottom Toolbar: Rotate, Brush, Text, Emoji, Location (beside Text & Emoji), Undo & Redo (beside Undo)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = { rotationDegrees = (rotationDegrees + 90) % 360 },
-                            modifier = Modifier.testTag("photo_editor_rotate")
+                    // Bottom Area: Show drag-to-delete trash drop target while dragging any overlay (hides toolbar buttons),
+                    // otherwise show outlined circular toolbar buttons including Undo + Redo side-by-side.
+                    if (isDraggingOverlay) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate", tint = Color.White)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isHoveringTrash) Color(0xFFE53935) else Color(0xFF3E1C24),
+                                border = BorderStroke(
+                                    width = if (isHoveringTrash) 2.2.dp else 1.5.dp,
+                                    color = if (isHoveringTrash) Color.White else Color(0xFFFF6B81)
+                                ),
+                                modifier = Modifier
+                                    .scale(if (isHoveringTrash) 1.12f else 1.0f)
+                                    .onGloballyPositioned { trashBoundsWindow = it.boundsInWindow() }
+                                    .testTag("photo_editor_drag_trash_zone")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        text = if (isArabic) "اسحب هنا للحذف" else "Drop here to delete",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
                         }
-                        IconButton(
-                            onClick = {
-                                activeTool = if (activeTool == EditorTool.BRUSH) EditorTool.NONE else EditorTool.BRUSH
-                            },
-                            modifier = Modifier.testTag("photo_editor_brush")
+                    } else {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Default.Brush,
-                                contentDescription = "Brush",
-                                tint = if (activeTool == EditorTool.BRUSH) Color(0xFFFFB3C1) else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                editingTextItem = null
-                                activeTool = EditorTool.NONE
-                                showTextComposer = true
-                            },
-                            modifier = Modifier.testTag("photo_editor_text")
-                        ) {
-                            Icon(
-                                Icons.Default.Title,
-                                contentDescription = "Text",
-                                tint = if (textStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                activeTool = if (activeTool == EditorTool.EMOJI) EditorTool.NONE else EditorTool.EMOJI
-                            },
-                            modifier = Modifier.testTag("photo_editor_emoji")
-                        ) {
-                            Icon(
-                                Icons.Default.EmojiEmotions,
-                                contentDescription = "Emoji",
-                                tint = if (activeTool == EditorTool.EMOJI || emojiStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                activeTool = if (activeTool == EditorTool.STICKER) EditorTool.NONE else EditorTool.STICKER
-                            },
-                            modifier = Modifier.testTag("photo_editor_stickers")
-                        ) {
-                            Icon(
-                                Icons.Default.Favorite,
-                                contentDescription = if (isArabic) "ملصقات" else "Stickers",
-                                tint = if (activeTool == EditorTool.STICKER || romanticStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                activeTool = EditorTool.NONE
-                                addPhotoLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.AutoMirrored.Filled.RotateRight,
+                                    contentDescription = "Rotate",
+                                    tint = Color.White,
+                                    selected = false,
+                                    testTag = "photo_editor_rotate",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        rotationDegrees = (rotationDegrees + 90) % 360
+                                    }
                                 )
-                            },
-                            modifier = Modifier.testTag("photo_editor_add_photo")
-                        ) {
-                            Icon(
-                                Icons.Default.AddPhotoAlternate,
-                                contentDescription = if (isArabic) "إضافة صورة" else "Add Photo",
-                                tint = if (overlayPhotos.isNotEmpty()) Color(0xFFFFB3C1) else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                activeTool = EditorTool.NONE
-                                customLocationInput = ""
-                                showLocationDialog = true
-                            },
-                            modifier = Modifier.testTag("photo_editor_location")
-                        ) {
-                            Icon(
-                                Icons.Default.LocationOn,
-                                contentDescription = "Location",
-                                tint = if (locationStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White
-                            )
-                        }
-                        IconButton(
-                            enabled = undoStack.isNotEmpty(),
-                            onClick = { performUndo() },
-                            modifier = Modifier.testTag("photo_editor_undo")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = "Undo",
-                                tint = if (undoStack.isNotEmpty()) Color.White else Color.Gray
-                            )
-                        }
-                        IconButton(
-                            enabled = redoStack.isNotEmpty(),
-                            onClick = { performRedo() },
-                            modifier = Modifier.testTag("photo_editor_redo")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Redo,
-                                contentDescription = "Redo",
-                                tint = if (redoStack.isNotEmpty()) Color.White else Color.Gray
-                            )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.Default.Brush,
+                                    contentDescription = "Brush",
+                                    tint = if (activeTool == EditorTool.BRUSH) Color(0xFFFFB3C1) else Color.White,
+                                    selected = activeTool == EditorTool.BRUSH,
+                                    testTag = "photo_editor_brush",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        activeTool = if (activeTool == EditorTool.BRUSH) EditorTool.NONE else EditorTool.BRUSH
+                                    }
+                                )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.Default.Title,
+                                    contentDescription = "Text",
+                                    tint = if (textStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White,
+                                    selected = textStickers.isNotEmpty(),
+                                    testTag = "photo_editor_text",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        editingTextItem = null
+                                        activeTool = EditorTool.NONE
+                                        showTextComposer = true
+                                    }
+                                )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.Default.EmojiEmotions,
+                                    contentDescription = "Emoji",
+                                    tint = if (activeTool == EditorTool.EMOJI || emojiStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White,
+                                    selected = activeTool == EditorTool.EMOJI,
+                                    testTag = "photo_editor_emoji",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        activeTool = if (activeTool == EditorTool.EMOJI) EditorTool.NONE else EditorTool.EMOJI
+                                    }
+                                )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.Default.Favorite,
+                                    contentDescription = if (isArabic) "ملصقات" else "Stickers",
+                                    tint = if (activeTool == EditorTool.STICKER || romanticStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White,
+                                    selected = activeTool == EditorTool.STICKER,
+                                    testTag = "photo_editor_stickers",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        activeTool = if (activeTool == EditorTool.STICKER) EditorTool.NONE else EditorTool.STICKER
+                                    }
+                                )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.Default.AddPhotoAlternate,
+                                    contentDescription = if (isArabic) "إضافة صورة" else "Add Photo",
+                                    tint = if (overlayPhotos.isNotEmpty()) Color(0xFFFFB3C1) else Color.White,
+                                    selected = overlayPhotos.isNotEmpty(),
+                                    testTag = "photo_editor_add_photo",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        activeTool = EditorTool.NONE
+                                        addPhotoLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.Default.LocationOn,
+                                    contentDescription = "Location",
+                                    tint = if (locationStickers.isNotEmpty()) Color(0xFFFFB3C1) else Color.White,
+                                    selected = locationStickers.isNotEmpty(),
+                                    testTag = "photo_editor_location",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        activeTool = EditorTool.NONE
+                                        customLocationInput = ""
+                                        showLocationDialog = true
+                                    }
+                                )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = "Undo",
+                                    tint = if (undoStack.isNotEmpty()) Color.White else Color.Gray,
+                                    selected = false,
+                                    enabled = undoStack.isNotEmpty(),
+                                    testTag = "photo_editor_undo",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        performUndo()
+                                    }
+                                )
+                            }
+                            item {
+                                EditorOutlinedCircleButton(
+                                    icon = Icons.AutoMirrored.Filled.Redo,
+                                    contentDescription = "Redo",
+                                    tint = if (redoStack.isNotEmpty()) Color.White else Color.Gray,
+                                    selected = false,
+                                    enabled = redoStack.isNotEmpty(),
+                                    testTag = "photo_editor_redo",
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        performRedo()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1582,6 +1779,8 @@ fun PhotoEditorDialog(
             confirmButton = {
                 Button(
                     enabled = tempText.isNotBlank(),
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         pushUndoCheckpoint()
                         if (editing != null) {
@@ -1615,12 +1814,13 @@ fun PhotoEditorDialog(
                 ) { Text(saveText) }
             },
             dismissButton = {
-                TextButton(
+                CircularCancelButton(
+                    text = cancelText,
                     onClick = {
                         showTextComposer = false
                         editingTextItem = null
                     }
-                ) { Text(cancelText) }
+                )
             }
         )
     }
@@ -1711,6 +1911,8 @@ fun PhotoEditorDialog(
             confirmButton = {
                 Button(
                     enabled = customLocationInput.isNotBlank(),
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         pushUndoCheckpoint()
                         val created = LocationStickerItem(locationName = customLocationInput.trim())
@@ -1721,9 +1923,50 @@ fun PhotoEditorDialog(
                 ) { Text(saveText) }
             },
             dismissButton = {
-                TextButton(onClick = { showLocationDialog = false }) { Text(cancelText) }
+                CircularCancelButton(
+                    text = cancelText,
+                    onClick = { showLocationDialog = false }
+                )
             }
         )
+    }
+}
+
+@Composable
+private fun EditorOutlinedCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    selected: Boolean,
+    enabled: Boolean = true,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) Color(0xFFFFB3C1).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+        border = BorderStroke(
+            width = 1.25.dp,
+            color = when {
+                !enabled -> Color.White.copy(alpha = 0.18f)
+                selected -> Color(0xFFFFB3C1)
+                else -> Color.White.copy(alpha = 0.42f)
+            }
+        ),
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -1737,9 +1980,12 @@ private fun DraggableStickerContainer(
     isSelected: Boolean,
     onTap: () -> Unit,
     onTransform: (dx: Float, dy: Float, zoom: Float, rotationDelta: Float) -> Unit,
+    onDragStateChange: (Boolean, Offset) -> Unit,
+    onDragEnd: (Offset) -> Unit,
     content: @Composable () -> Unit
 ) {
     var selfSize by remember { mutableStateOf(IntSize.Zero) }
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val xPx = (normX * boxWidthPx - selfSize.width / 2f).roundToInt()
     val yPx = (normY * boxHeightPx - selfSize.height / 2f).roundToInt()
 
@@ -1748,9 +1994,61 @@ private fun DraggableStickerContainer(
         modifier = Modifier
             .offset { IntOffset(xPx, yPx) }
             .onSizeChanged { selfSize = it }
+            .onGloballyPositioned { coords = it }
             .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, rotationChange ->
-                    onTransform(pan.x, pan.y, zoom, rotationChange)
+                awaitEachGesture {
+                    var rotation = 0f
+                    var zoom = 1f
+                    var pan = Offset.Zero
+                    var pastTouchSlop = false
+                    val touchSlop = viewConfiguration.touchSlop
+                    var dragReported = false
+                    var lastWindowPoint = Offset.Zero
+
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val canceled = event.changes.any { it.isConsumed }
+                        if (!canceled) {
+                            val zoomChange = event.calculateZoom()
+                            val rotationChange = event.calculateRotation()
+                            val panChange = event.calculatePan()
+
+                            if (!pastTouchSlop) {
+                                zoom *= zoomChange
+                                rotation += rotationChange
+                                pan += panChange
+                                val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                val zoomMotion = kotlin.math.abs(1f - zoom) * centroidSize
+                                val rotationMotion = kotlin.math.abs(rotation * kotlin.math.PI.toFloat() * centroidSize / 180f)
+                                val panMotion = pan.getDistance()
+                                if (zoomMotion > touchSlop || rotationMotion > touchSlop || panMotion > touchSlop) {
+                                    pastTouchSlop = true
+                                }
+                            }
+
+                            if (pastTouchSlop) {
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                if (centroid != Offset.Unspecified) {
+                                    coords?.takeIf { it.isAttached }?.let { c ->
+                                        lastWindowPoint = c.localToWindow(centroid)
+                                    }
+                                }
+                                dragReported = true
+                                onDragStateChange(true, lastWindowPoint)
+                                if (rotationChange != 0f || zoomChange != 1f || panChange != Offset.Zero) {
+                                    onTransform(panChange.x, panChange.y, zoomChange, rotationChange)
+                                }
+                                event.changes.forEach {
+                                    if (it.positionChanged()) it.consume()
+                                }
+                            }
+                        }
+                    } while (!canceled && event.changes.any { it.pressed })
+
+                    if (dragReported) {
+                        onDragEnd(lastWindowPoint)
+                    }
                 }
             }
             .clickable(onClick = onTap)
@@ -1969,7 +2267,14 @@ private fun renderAndSaveEditedBitmap(
             if (!stkAssetPath.isNullOrBlank()) {
                 val decoded = runCatching {
                     context.assets.open(stkAssetPath).use { BitmapFactory.decodeStream(it) }
-                }.getOrNull()
+                }.getOrNull() ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runCatching {
+                        val src = ImageDecoder.createSource(context.assets, stkAssetPath)
+                        ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        }
+                    }.getOrNull()
+                } else null
                 if (decoded != null) {
                     val targetSize = (minOf(outBmp.width, outBmp.height) * 0.24f * stk.scale).coerceAtLeast(88f)
                     val dstRect = RectF(

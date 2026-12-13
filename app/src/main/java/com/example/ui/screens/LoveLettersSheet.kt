@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,27 +20,35 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -50,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -57,13 +71,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.audio.AmbientMusicPlayer
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.data.db.LoveLetterEntity
+import com.example.ui.components.CircularCancelButton
 import com.example.ui.i18n.AppStrings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun LoveLettersScreen(
     strings: AppStrings,
@@ -72,11 +89,21 @@ fun LoveLettersScreen(
     musicPlayer: AmbientMusicPlayer,
     onSendLetter: (title: String, body: String, stationeryId: String, musicTrackId: String, delayHours: Int) -> Unit,
     onMarkOpened: (String) -> Unit,
+    onDeleteLetters: (Collection<String>) -> Unit = {},
     onBack: () -> Unit
 ) {
+    val playSound = LocalSoundEffects.current
     var showComposer by remember { mutableStateOf(false) }
     var readingLetter by remember { mutableStateOf<LoveLetterEntity?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeleteIds by remember { mutableStateOf<Set<String>?>(null) }
     val sdf = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        selectedIds = emptySet()
+    }
 
     DisposableEffect(readingLetter?.id) {
         val letter = readingLetter
@@ -96,24 +123,86 @@ fun LoveLettersScreen(
                 windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Text(
-                        text = strings.loveLettersTitle,
+                        text = if (isSelectionMode) {
+                            "${strings.selectBtn} (${selectedIds.size})"
+                        } else {
+                            strings.loveLettersTitle
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.closeBtn)
+                    IconButton(
+                        onClick = {
+                            if (isSelectionMode) {
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            } else {
+                                onBack()
+                            }
+                        }
+                    ) {
+                        Icon(
+                            if (isSelectionMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = strings.closeBtn
+                        )
+                    }
+                },
+                actions = {
+                    if (isSelectionMode) {
+                        val allSelected = letters.isNotEmpty() && selectedIds.size == letters.size
+                        TextButton(
+                            onClick = {
+                                selectedIds = if (allSelected) emptySet() else letters.map { it.id }.toSet()
+                            },
+                            modifier = Modifier.testTag("love_letters_select_all_btn")
+                        ) {
+                            Text(if (allSelected) strings.clearSelectionBtn else strings.selectAllBtn)
+                        }
+                        IconButton(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = { pendingDeleteIds = selectedIds },
+                            modifier = Modifier.testTag("love_letters_delete_selected_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = strings.deleteSelectedBtn,
+                                tint = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (letters.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                isSelectionMode = true
+                                selectedIds = emptySet()
+                            },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .testTag("love_letters_select_mode_btn")
+                        ) {
+                            Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.selectBtn, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showComposer = true },
-                modifier = Modifier.testTag("love_letter_add_fab")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = strings.writeLoveLetter)
+            if (!isSelectionMode) {
+                FloatingActionButton(
+                    onClick = {
+                        playSound(AppSoundEffect.TAP)
+                        showComposer = true
+                    },
+                    modifier = Modifier.testTag("love_letter_add_fab")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = strings.writeLoveLetter)
+                }
             }
         }
     ) { innerPadding ->
@@ -138,12 +227,32 @@ fun LoveLettersScreen(
                 items(letters, key = { it.id }) { letter ->
                     val isLockedScheduled = letter.senderId == "PARTNER" &&
                         letter.deliverAt > System.currentTimeMillis()
+                    val isSelected = letter.id in selectedIds
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !isLockedScheduled) {
-                                readingLetter = letter
-                            },
+                            .clip(RoundedCornerShape(22.dp))
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(22.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - letter.id else selectedIds + letter.id
+                                    } else if (!isLockedScheduled) {
+                                        playSound(AppSoundEffect.LOVE_LETTER)
+                                        readingLetter = letter
+                                    }
+                                },
+                                onLongClick = {
+                                    isSelectionMode = true
+                                    selectedIds = selectedIds + letter.id
+                                }
+                            ),
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = stationeryGradient(letter.stationeryId).first.copy(alpha = 0.28f)
@@ -153,6 +262,15 @@ fun LoveLettersScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (isSelectionMode) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = if (checked) selectedIds + letter.id else selectedIds - letter.id
+                                    }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Icon(
                                 if (isLockedScheduled) Icons.Default.LockClock else Icons.Default.MailOutline,
                                 contentDescription = null,
@@ -174,6 +292,18 @@ fun LoveLettersScreen(
                             }
                             if (letter.musicTrackId != "none") {
                                 Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                            if (!isSelectionMode) {
+                                IconButton(
+                                    onClick = { pendingDeleteIds = setOf(letter.id) },
+                                    modifier = Modifier.testTag("delete_letter_${letter.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = strings.deleteBtn,
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -270,6 +400,8 @@ fun LoveLettersScreen(
             confirmButton = {
                 Button(
                     enabled = title.isNotBlank() && body.isNotBlank(),
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         onSendLetter(title, body, stationery, musicTrack, delayHours)
                         showComposer = false
@@ -277,7 +409,42 @@ fun LoveLettersScreen(
                 ) { Text(strings.sendLetterBtn) }
             },
             dismissButton = {
-                TextButton(onClick = { showComposer = false }) { Text(strings.cancelBtn) }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showComposer = false }
+                )
+            }
+        )
+    }
+
+    pendingDeleteIds?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIds = null },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteSelectedLettersConfirmBody) },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("love_letters_confirm_delete_btn"),
+                    onClick = {
+                        onDeleteLetters(targets)
+                        pendingDeleteIds = null
+                        isSelectionMode = false
+                        selectedIds = emptySet()
+                    }
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteIds = null }
+                )
             }
         )
     }
@@ -315,7 +482,10 @@ fun LoveLettersScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { readingLetter = null }) { Text(strings.closeBtn) }
+                Button(
+                    shape = CircleShape,
+                    onClick = { readingLetter = null }
+                ) { Text(strings.closeBtn) }
             }
         )
     }

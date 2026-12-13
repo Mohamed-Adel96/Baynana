@@ -74,6 +74,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
 import coil.compose.AsyncImage
 import com.example.core.p2p.VoiceCallStatus
+import com.example.ui.components.CircularCancelButton
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import kotlinx.coroutines.delay
@@ -603,20 +604,24 @@ fun VoiceCallOverlay(
             title = { Text(strings.screenShareConfirmTitle) },
             text = { Text(strings.screenShareConfirmBody) },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     onClick = {
                         showScreenShareConfirmDialog = false
                         onStartScreenShare()
                     },
-                    modifier = Modifier.testTag("confirm_screen_share_btn")
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("confirm_screen_share_btn")
                 ) {
                     Text(strings.screenShareBtn)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showScreenShareConfirmDialog = false }) {
-                    Text(strings.cancelBtn)
-                }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showScreenShareConfirmDialog = false }
+                )
             }
         )
     }
@@ -724,6 +729,8 @@ fun GifSelfieCaptureDialog(
         confirmButton = {
             Button(
                 enabled = !isCapturing,
+                shape = CircleShape,
+                modifier = Modifier.padding(horizontal = 4.dp),
                 onClick = {
                     val cap = imageCapture ?: return@Button
                     isCapturing = true
@@ -773,7 +780,10 @@ fun GifSelfieCaptureDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
+            CircularCancelButton(
+                text = strings.cancelBtn,
+                onClick = onDismiss
+            )
         }
     )
 }

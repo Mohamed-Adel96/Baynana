@@ -5,14 +5,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
-import android.widget.MediaController
 import android.widget.Toast
-import android.widget.VideoView
 import com.example.core.time.EpochDayUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -93,6 +90,8 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -136,6 +135,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -146,16 +146,22 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.core.audio.VoiceNoteRecorder
 import com.example.core.chat.ChatMediaAttachment
 import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.p2p.P2pUiState
+import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.db.ChatMessageEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.formatNameWithNickname
+import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.PhotoEditorDialog
+import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.stickers.AnimatedRomanticStickerView
 import com.example.ui.stickers.RomanticSticker
 import com.example.ui.stickers.RomanticStickerCatalog
@@ -212,6 +218,17 @@ fun ChatScreen(
     onOpenFavoritesScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val playSound = LocalSoundEffects.current
+    val myDisplayName = formatNameWithNickname(
+        settings.myDisplayName,
+        settings.myNickname,
+        if (isArabic) "أنا" else "Me"
+    )
+    val partnerDisplayName = formatNameWithNickname(
+        settings.partnerName,
+        settings.partnerCustomNickname.ifBlank { settings.partnerNickname },
+        if (isArabic) "شريكك" else "Partner"
+    )
     var inputText by remember { mutableStateOf("") }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -234,7 +251,13 @@ fun ChatScreen(
     var revealedDateMsgIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var playingMsgId by remember { mutableStateOf<String?>(null) }
     var zoomImagePath by remember { mutableStateOf<String?>(null) }
+    var zoomImageIsPartner by remember { mutableStateOf(false) }
+    var miniProfileIsPartner by remember { mutableStateOf<Boolean?>(null) }
+    var showPartnerCallTypeDialog by remember { mutableStateOf(false) }
     var playingVideoPath by remember { mutableStateOf<String?>(null) }
+    var playingVideoIsPartner by remember { mutableStateOf(false) }
+    var pendingBulkDeleteIsRecall by remember { mutableStateOf<Boolean?>(null) }
+    var pendingSingleDeleteAction by remember { mutableStateOf<Pair<ChatMessageEntity, Boolean>?>(null) }
     var draftBatchItems by remember { mutableStateOf<List<DraftChatMediaItem>>(emptyList()) }
     var showBatchComposer by remember { mutableStateOf(false) }
     var activeBatchViewerMsgId by remember { mutableStateOf<String?>(null) }
@@ -377,11 +400,6 @@ fun ChatScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Chat Top Bar (or Multi-Select Action Bar)
-        val partnerDisplayName = formatNameWithNickname(
-            settings.partnerName,
-            settings.partnerCustomNickname.ifBlank { settings.partnerNickname },
-            if (isArabic) "شريكك" else "Partner"
-        )
         val partnerAvatarFile = remember(settings.partnerAvatarPath) {
             settings.partnerAvatarPath?.let { File(it) }?.takeIf { it.exists() }
         }
@@ -480,7 +498,12 @@ fun ChatScreen(
                             width = 2.5.dp,
                             color = if (p2pState.isPartnerOnline) Color(0xFF22C55E) else HeartGlow,
                             shape = CircleShape
-                        ),
+                        )
+                        .clickable(role = Role.Button) {
+                            playSound(AppSoundEffect.TAP)
+                            miniProfileIsPartner = true
+                        }
+                        .testTag("chat_partner_header_avatar"),
                     contentAlignment = Alignment.Center
                 ) {
                     if (partnerAvatarFile != null) {
@@ -760,6 +783,7 @@ fun ChatScreen(
                         },
                         onSwipeReply = {
                             if (!msg.recalled) {
+                                playSound(AppSoundEffect.SWIPE_REPLY)
                                 editingMessage = null
                                 replyingTo = msg
                             }
@@ -799,9 +823,19 @@ fun ChatScreen(
                                 voiceNoteRecorder.playFile(File(path)) { playingMsgId = null }
                             }
                         },
-                        onZoomImage = { path -> zoomImagePath = path },
-                        onPlayVideo = { path -> playingVideoPath = path },
-                        onOpenBatchViewer = { batchMsg -> activeBatchViewerMsgId = batchMsg.id },
+                        onZoomImage = { path ->
+                            playSound(AppSoundEffect.TAP)
+                            zoomImageIsPartner = msg.senderId == "PARTNER"
+                            zoomImagePath = path
+                        },
+                        onPlayVideo = { path ->
+                            playingVideoIsPartner = msg.senderId == "PARTNER"
+                            playingVideoPath = path
+                        },
+                        onOpenBatchViewer = { batchMsg ->
+                            playSound(AppSoundEffect.TAP)
+                            activeBatchViewerMsgId = batchMsg.id
+                        },
                         onRedialCall = { isVideo ->
                             if (isVideo) onStartVideoCall() else onStartVoiceCall()
                         },
@@ -1089,7 +1123,10 @@ fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = { showPlusActions = !showPlusActions },
+                    onClick = {
+                        playSound(AppSoundEffect.TAP)
+                        showPlusActions = !showPlusActions
+                    },
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
@@ -1251,17 +1288,65 @@ fun ChatScreen(
 
                 when (trayTab) {
                     0 -> {
-                        val enabledStickers = remember(
+                        val allLoadedStickers by RomanticStickerCatalog.stickersState.collectAsStateWithLifecycle()
+                        var stickerMotionTab by remember { mutableIntStateOf(0) } // 0 = Static, 1 = Animated
+                        val enabledAllStickers = remember(
                             settings.enabledStickerPacks,
-                            selectedPackFilter,
-                            RomanticStickerCatalog.allStickers.size
+                            allLoadedStickers
                         ) {
                             RomanticStickerCatalog.stickersForEnabledPacks(settings.enabledStickerPacks)
+                        }
+                        val staticStickersCount = remember(enabledAllStickers) {
+                            enabledAllStickers.count { !it.isAnimatedCategory }
+                        }
+                        val animatedStickersCount = remember(enabledAllStickers) {
+                            enabledAllStickers.count { it.isAnimatedCategory }
+                        }
+                        val enabledStickers = remember(
+                            enabledAllStickers,
+                            stickerMotionTab,
+                            selectedPackFilter
+                        ) {
+                            enabledAllStickers
+                                .filter { it.isAnimatedCategory == (stickerMotionTab == 1) }
                                 .filter { selectedPackFilter == null || it.packId == selectedPackFilter }
                         }
                         Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = stickerMotionTab == 0,
+                                    onClick = {
+                                        stickerMotionTab = 0
+                                        selectedPackFilter = null
+                                    },
+                                    label = {
+                                        Text("${strings.staticStickersTab} ($staticStickersCount)")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("chat_sticker_static_tab")
+                                )
+                                FilterChip(
+                                    selected = stickerMotionTab == 1,
+                                    onClick = {
+                                        stickerMotionTab = 1
+                                        selectedPackFilter = null
+                                    },
+                                    label = {
+                                        Text("${strings.animatedStickersTab} ($animatedStickersCount)")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("chat_sticker_animated_tab")
+                                )
+                            }
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 item {
@@ -1271,7 +1356,12 @@ fun ChatScreen(
                                         label = { Text(if (isArabic) "الكل (${enabledStickers.size})" else "All (${enabledStickers.size})") }
                                     )
                                 }
-                                items(RomanticStickerCatalog.stickerPacks.filter { it.id in settings.enabledStickerPacks }) { pack ->
+                                items(
+                                    RomanticStickerCatalog.stickerPacks.filter { pack ->
+                                        pack.id in settings.enabledStickerPacks &&
+                                            enabledAllStickers.any { it.packId == pack.id && it.isAnimatedCategory == (stickerMotionTab == 1) }
+                                    }
+                                ) { pack ->
                                     FilterChip(
                                         selected = selectedPackFilter == pack.id,
                                         onClick = { selectedPackFilter = pack.id },
@@ -1402,15 +1492,22 @@ fun ChatScreen(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { millis ->
-                        filterEpochDay = EpochDayUtils.datePickerMillisToEpochDay(millis)
+                Button(
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    onClick = {
+                        state.selectedDateMillis?.let { millis ->
+                            filterEpochDay = EpochDayUtils.datePickerMillisToEpochDay(millis)
+                        }
+                        showDatePicker = false
                     }
-                    showDatePicker = false
-                }) { Text(strings.saveBtn) }
+                ) { Text(strings.saveBtn) }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancelBtn) }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showDatePicker = false }
+                )
             }
         ) {
             DatePicker(state = state)
@@ -1428,11 +1525,8 @@ fun ChatScreen(
                     if (hasRecallableMine) {
                         TextButton(
                             onClick = {
-                                selectedList.filter { it.senderId == "ME" && !it.recalled }
-                                    .forEach { onRecallMessage(it.id) }
                                 showBulkDeleteDialog = false
-                                isSelectionMode = false
-                                selectedMsgIds = emptySet()
+                                pendingBulkDeleteIsRecall = true
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1443,21 +1537,59 @@ fun ChatScreen(
                     }
                     TextButton(
                         onClick = {
-                            selectedList.forEach { onDeleteLocal(it.id) }
                             showBulkDeleteDialog = false
-                            isSelectionMode = false
-                            selectedMsgIds = emptySet()
+                            pendingBulkDeleteIsRecall = false
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = null)
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.width(8.dp))
-                        Text(strings.deleteForMe)
+                        Text(strings.deleteForMe, color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
+            confirmButton = {},
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showBulkDeleteDialog = false }
+                )
+            }
+        )
+    }
+
+    pendingBulkDeleteIsRecall?.let { isRecall ->
+        val selectedList = filteredMessages.filter { it.id in selectedMsgIds }
+        AlertDialog(
+            onDismissRequest = { pendingBulkDeleteIsRecall = null },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteBatchConfirmBody) },
             confirmButton = {
-                TextButton(onClick = { showBulkDeleteDialog = false }) { Text(strings.cancelBtn) }
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    onClick = {
+                        if (isRecall) {
+                            selectedList.filter { it.senderId == "ME" && !it.recalled }
+                                .forEach { onRecallMessage(it.id) }
+                        } else {
+                            selectedList.forEach { onDeleteLocal(it.id) }
+                        }
+                        pendingBulkDeleteIsRecall = null
+                        isSelectionMode = false
+                        selectedMsgIds = emptySet()
+                    }
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingBulkDeleteIsRecall = null }
+                )
             }
         )
     }
@@ -1540,8 +1672,8 @@ fun ChatScreen(
                     if (msg.senderId == "ME" && !msg.recalled) {
                         TextButton(
                             onClick = {
-                                onRecallMessage(msg.id)
                                 selectedMessageForMenu = null
+                                pendingSingleDeleteAction = msg to true
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1552,19 +1684,51 @@ fun ChatScreen(
                     }
                     TextButton(
                         onClick = {
-                            onDeleteLocal(msg.id)
                             selectedMessageForMenu = null
+                            pendingSingleDeleteAction = msg to false
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = null)
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.width(8.dp))
-                        Text(strings.deleteForMe)
+                        Text(strings.deleteForMe, color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedMessageForMenu = null }) { Text(strings.closeBtn) }
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = { selectedMessageForMenu = null }
+                )
+            }
+        )
+    }
+
+    pendingSingleDeleteAction?.let { (targetMsg, isRecall) ->
+        AlertDialog(
+            onDismissRequest = { pendingSingleDeleteAction = null },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteMessageConfirmBody) },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    onClick = {
+                        if (isRecall) onRecallMessage(targetMsg.id)
+                        else onDeleteLocal(targetMsg.id)
+                        pendingSingleDeleteAction = null
+                    }
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingSingleDeleteAction = null }
+                )
             }
         )
     }
@@ -1583,6 +1747,8 @@ fun ChatScreen(
             ZoomableImageDialog(
                 imageModel = file,
                 contentDescription = strings.addPhotoBtn,
+                ownerName = if (zoomImageIsPartner) partnerDisplayName else myDisplayName,
+                onOwnerClick = { miniProfileIsPartner = zoomImageIsPartner },
                 closeText = strings.closeBtn,
                 saveText = strings.savePhotoBtn,
                 confirmSaveTitle = strings.savePhotoConfirmTitle,
@@ -1597,11 +1763,16 @@ fun ChatScreen(
     }
 
     playingVideoPath?.let { path ->
-        VideoPlayerDialog(
-            videoPath = path,
-            closeText = strings.closeBtn,
-            onDismiss = { playingVideoPath = null }
-        )
+        val file = File(path)
+        if (file.exists()) {
+            VideoPlayerDialog(
+                videoModel = file,
+                ownerName = if (playingVideoIsPartner) partnerDisplayName else myDisplayName,
+                onOwnerClick = { miniProfileIsPartner = playingVideoIsPartner },
+                closeText = strings.closeBtn,
+                onDismiss = { playingVideoPath = null }
+            )
+        }
     }
 
     if (showBatchComposer && draftBatchItems.isNotEmpty()) {
@@ -1624,7 +1795,10 @@ fun ChatScreen(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                 )
             },
-            onPreviewVideo = { path -> playingVideoPath = path },
+            onPreviewVideo = { path ->
+                playingVideoIsPartner = false
+                playingVideoPath = path
+            },
             onSend = { caption ->
                 onSendMediaBatch(
                     draftBatchItems.map { it.localPath to it.isVideo },
@@ -1657,78 +1831,163 @@ fun ChatScreen(
             strings = strings,
             isArabic = isArabic,
             msg = activeBatchMessage,
-            onOpenPhoto = { path -> zoomImagePath = path },
-            onOpenVideo = { path -> playingVideoPath = path },
+            onOpenPhoto = { path ->
+                playSound(AppSoundEffect.TAP)
+                zoomImageIsPartner = activeBatchMessage.senderId == "PARTNER"
+                zoomImagePath = path
+            },
+            onOpenVideo = { path ->
+                playingVideoIsPartner = activeBatchMessage.senderId == "PARTNER"
+                playingVideoPath = path
+            },
             onDeleteSelectedItems = { ids ->
                 onDeleteBatchMediaItems(activeBatchMessage.id, ids)
             },
             onDismiss = { activeBatchViewerMsgId = null }
         )
     }
-}
 
-@Composable
-fun VideoPlayerDialog(
-    videoPath: String,
-    closeText: String,
-    onDismiss: () -> Unit
-) {
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
+    miniProfileIsPartner?.let { isPartnerTarget ->
+        val isDay = EpochDayUtils.isDaytimeLocalHour()
+        if (isPartnerTarget) {
+            val localizedLoc = remember(settings.partnerLocationLabel, p2pState.isPartnerOnline, isArabic, strings) {
+                if (settings.partnerLocationLabel.isBlank()) {
+                    if (p2pState.isPartnerOnline) strings.e2eeVerifiedBadge else strings.partnerOfflineNotice
+                } else {
+                    EgyptLocationsCatalog.localizeLocationLabel(settings.partnerLocationLabel, isArabic = isArabic)
+                }
+            }
+            MiniProfilePopupDialog(
+                name = partnerDisplayName,
+                avatarPath = settings.partnerAvatarPath,
+                age = settings.partnerAge,
+                birthdayEpochDay = settings.partnerBirthdayEpochDay,
+                birthdayText = settings.partnerBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) },
+                locationText = localizedLoc,
+                weatherEmoji = weatherToEmoji(settings.partnerWeather),
+                tempText = formatDetailedWeatherTemp(
+                    settings.partnerWeatherTempC,
+                    settings.partnerWeatherMaxC,
+                    settings.partnerWeatherMinC,
+                    settings.temperatureUnit,
+                    isDay,
+                    isArabic
+                ),
+                conditionText = settings.partnerWeatherCondition,
+                statusMessage = settings.partnerStatusMessage,
+                statusEmoji = settings.partnerStatusEmoji,
+                gender = settings.partnerGender,
+                isPartner = true,
+                isPartnerOnline = p2pState.isPartnerOnline,
+                isArabic = isArabic,
+                strings = strings,
+                onTapPhotoZoom = {
+                    settings.partnerAvatarPath?.let { path ->
+                        if (File(path).exists()) {
+                            miniProfileIsPartner = null
+                            zoomImageIsPartner = true
+                            zoomImagePath = path
+                        }
+                    }
+                },
+                onPrimaryAction = {
+                    miniProfileIsPartner = null
+                    showPartnerCallTypeDialog = true
+                },
+                onDismiss = { miniProfileIsPartner = null }
+            )
+        } else {
+            val localizedLoc = remember(settings.myLocationLabel, settings.myCity, settings.myGovernorate, isArabic) {
+                val raw = settings.myLocationLabel.ifBlank {
+                    listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+                }
+                EgyptLocationsCatalog.localizeLocationLabel(raw, settings.myGovernorate, settings.myCity, isArabic)
+            }
+            MiniProfilePopupDialog(
+                name = myDisplayName,
+                avatarPath = settings.myAvatarPath,
+                age = settings.myAge,
+                birthdayEpochDay = settings.myBirthdayEpochDay,
+                birthdayText = settings.myBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) },
+                locationText = localizedLoc,
+                weatherEmoji = weatherToEmoji(settings.myWeather),
+                tempText = formatDetailedWeatherTemp(
+                    settings.myWeatherTempC,
+                    settings.myWeatherMaxC,
+                    settings.myWeatherMinC,
+                    settings.temperatureUnit,
+                    isDay,
+                    isArabic
+                ),
+                conditionText = settings.myWeatherCondition,
+                statusMessage = settings.myStatusMessage,
+                statusEmoji = settings.myStatusEmoji,
+                gender = settings.myGender,
+                isPartner = false,
+                isPartnerOnline = true,
+                isArabic = isArabic,
+                strings = strings,
+                onTapPhotoZoom = {
+                    settings.myAvatarPath?.let { path ->
+                        if (File(path).exists()) {
+                            miniProfileIsPartner = null
+                            zoomImageIsPartner = false
+                            zoomImagePath = path
+                        }
+                    }
+                },
+                onPrimaryAction = {
+                    playSound(AppSoundEffect.TAP)
+                    miniProfileIsPartner = null
+                },
+                onDismiss = { miniProfileIsPartner = null }
+            )
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black),
-            contentAlignment = Alignment.Center
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
-                        }
-                        val mc = MediaController(ctx)
-                        mc.setAnchorView(this)
-                        setMediaController(mc)
-                        val fileOk = File(videoPath).exists()
-                        if (!fileOk) {
-                            onDismiss()
-                        } else {
-                            runCatching { setVideoPath(videoPath) }.onFailure { onDismiss() }
-                        }
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = false
-                            start()
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            onDismiss()
-                            true
-                        }
-                        videoViewRef = this
+    if (showPartnerCallTypeDialog) {
+        AlertDialog(
+            onDismissRequest = { showPartnerCallTypeDialog = false },
+            title = { Text(strings.chooseCallTypeTitle) },
+            text = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            showPartnerCallTypeDialog = false
+                            onStartVoiceCall()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.callVoiceAnsweredLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(20.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-            ) {
-                Icon(Icons.Default.Close, contentDescription = closeText, tint = Color.White)
+                    Button(
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            showPartnerCallTypeDialog = false
+                            onStartVideoCall()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.videoCallBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showPartnerCallTypeDialog = false }
+                )
             }
-        }
+        )
     }
 }
 
@@ -2798,7 +3057,8 @@ fun BatchMediaViewerDialog(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteBatchConfirmBody) },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     onClick = {
                         val toDelete = selectedIds
                         showDeleteConfirm = false
@@ -2806,18 +3066,22 @@ fun BatchMediaViewerDialog(
                         selectedIds = emptySet()
                         onDeleteSelectedItems(toDelete)
                     },
-                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier.testTag("confirm_delete_batch_items_btn")
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("confirm_delete_batch_items_btn")
                 ) {
                     Text(strings.deleteBtn)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(strings.cancelBtn)
-                }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showDeleteConfirm = false }
+                )
             }
         )
     }

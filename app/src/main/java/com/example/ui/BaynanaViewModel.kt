@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BaynanaApplication
 import com.example.core.audio.AmbientMusicPlayer
+import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.VoiceNoteRecorder
 import com.example.core.crypto.CryptoManager
 import com.example.core.p2p.DiscoveredWifiPeer
@@ -211,6 +212,16 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     fun setExtraSettings(tempUnit: String, photoQuality: String, previewDayCount: Boolean) {
         container.appScope.launch {
             prefsStore.setExtraSettings(tempUnit, photoQuality, previewDayCount)
+        }
+    }
+
+    fun playSound(effect: AppSoundEffect) {
+        container.playSound(effect)
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        container.appScope.launch {
+            prefsStore.setSoundEffectsEnabled(enabled)
         }
     }
 
@@ -661,6 +672,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         container.markLetterOpened(id)
     }
 
+    fun deleteLoveLetters(ids: Collection<String>) {
+        container.deleteLoveLetters(ids)
+    }
+
     fun addMemoryPhoto(uri: Uri, albumName: String, caption: String, storyEpochDay: Long) {
         addMemoryMedia(
             uri = uri,
@@ -693,6 +708,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteMemory(id: String) {
         container.deleteMemory(id)
+    }
+
+    fun deleteMemories(ids: Collection<String>) {
+        container.deleteMemories(ids)
     }
 
     fun downloadAllMemories(msgDone: String) {
@@ -728,6 +747,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         container.deleteCustomAlbum(album)
     }
 
+    fun deleteCustomAlbums(albums: List<AlbumEntity>) {
+        container.deleteCustomAlbums(albums)
+    }
+
     fun saveSharedNote(
         id: String?,
         title: String,
@@ -745,6 +768,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteNote(id: String) {
         container.deleteNote(id)
+    }
+
+    fun deleteNotes(ids: Collection<String>) {
+        container.deleteNotes(ids)
     }
 
     fun saveCalendarItem(
@@ -869,6 +896,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearNotifications() {
         container.clearNotifications()
+    }
+
+    fun deleteNotifications(ids: Collection<String>) {
+        container.deleteNotificationsByIds(ids)
     }
 
     fun exportChatTxt(uri: Uri, doneMsg: String) {

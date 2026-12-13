@@ -12,6 +12,8 @@ import android.util.Base64
 import androidx.core.graphics.scale
 import com.example.MainActivity
 import com.example.core.audio.AmbientMusicPlayer
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.BaynanaSoundEffects
 import com.example.core.audio.VoiceNoteRecorder
 import com.example.core.chat.ChatMediaAttachment
 import com.example.core.chat.ChatMediaBatchUtils
@@ -73,6 +75,7 @@ class BaynanaAppContainer(application: Application) {
     val crypto = CryptoManager(appContext)
     val voiceNoteRecorder = VoiceNoteRecorder(appContext)
     val ambientMusicPlayer = AmbientMusicPlayer(appScope)
+    val soundEffects = BaynanaSoundEffects(appScope) { settingsSnapshot.soundEffectsEnabled }
     val notificationHelper = BaynanaNotificationHelper(appContext)
     val p2p = P2pSessionManager(appContext, appScope, db, prefsStore, crypto)
     val backupManager = BackupAndTransferManager(appContext, db, prefsStore, crypto)
@@ -386,7 +389,66 @@ class BaynanaAppContainer(application: Application) {
             }
         },
         onEditChatMessage = { id, newText -> editChatMessage(id, newText) },
-        onDeleteCallLogs = { ids -> p2p.deleteCallLogsByIds(ids) }
+        onDeleteCallLogs = { ids -> p2p.deleteCallLogsByIds(ids) },
+        isPartnerTypingProvider = { p2p.partnerTyping.value },
+        onSendTyping = { typing -> p2p.sendTypingIndicator(typing) },
+        onSetFloatingHearts = { enabled ->
+            appScope.launch(Dispatchers.IO) {
+                prefsStore.setFloatingHomeHearts(enabled)
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_HOME_COVER,
+                    "home_floating_hearts",
+                    homeCoverPayloadAdapter.toJson(
+                        HomeCoverSyncPayload(
+                            actionType = "FLOATING_HEARTS",
+                            floatingHeartsEnabled = enabled
+                        )
+                    )
+                )
+            }
+        },
+        onSendMediaBatchWeb = { items, caption, replyToId ->
+            sendMediaBatchInChat(items, caption, replyToId)
+        },
+        onDeleteBatchMediaItems = { msgId, itemIds ->
+            deleteBatchMediaItems(msgId, itemIds)
+        },
+        onUpdateSoundEffects = { enabled ->
+            appScope.launch(Dispatchers.IO) {
+                prefsStore.setSoundEffectsEnabled(enabled)
+            }
+        },
+        onDeleteMemories = { ids -> deleteMemories(ids) },
+        onDeleteAlbumsByIds = { ids ->
+            appScope.launch(Dispatchers.IO) {
+                val albums = db.albumDao().getAllAlbums().filter { it.id in ids }
+                if (albums.isNotEmpty()) deleteCustomAlbums(albums)
+            }
+        },
+        onDeleteNotes = { ids -> deleteNotes(ids) },
+        onDeleteLoveLetters = { ids -> deleteLoveLetters(ids) },
+        onDeleteNotifications = { ids -> deleteNotificationsByIds(ids) },
+        onRemoveHomeCover = { coverId ->
+            appScope.launch(Dispatchers.IO) {
+                prefsStore.removeHomeCoverEntry(coverId)
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_HOME_COVER,
+                    "cover_del_$coverId",
+                    homeCoverPayloadAdapter.toJson(
+                        HomeCoverSyncPayload(
+                            actionType = "DELETE",
+                            coverId = coverId
+                        )
+                    )
+                )
+            }
+        },
+        onUpdateStickerSuggestions = { enabled ->
+            appScope.launch(Dispatchers.IO) {
+                val cur = prefsStore.settingsFlow.first()
+                prefsStore.setChatToggles(cur.walkieTalkieMode, enabled)
+            }
+        }
     )
 
     init {
@@ -447,14 +509,23 @@ class BaynanaAppContainer(application: Application) {
         appScope.launch {
             p2p.backgroundAlerts.collect { notif ->
                 val cur = settingsSnapshot
-                val allowed = when (notif.kind.lowercase(Locale.US)) {
+                val kindLower = notif.kind.lowercase(Locale.US)
+                val allowed = when (kindLower) {
                     "chat", "letter" -> cur.notifyChat
                     "calendar" -> cur.notifyCalendar
                     "home" -> cur.notifyHeartPulse
                     else -> true
                 }
-                if (allowed && !isAppForeground.value) {
-                    notificationHelper.showActivityNotification(notif, isArabicNow())
+                if (allowed) {
+                    when (kindLower) {
+                        "home" -> playSound(AppSoundEffect.HEART_PULSE)
+                        "letter" -> playSound(AppSoundEffect.LOVE_LETTER)
+                        "chat" -> playSound(AppSoundEffect.MESSAGE_RECEIVED)
+                        else -> playSound(AppSoundEffect.NOTIFICATION)
+                    }
+                    if (!isAppForeground.value) {
+                        notificationHelper.showActivityNotification(notif, isArabicNow())
+                    }
                 }
             }
         }
@@ -464,6 +535,7 @@ class BaynanaAppContainer(application: Application) {
                 .distinctUntilChanged()
                 .collect { (callStatus, isVideo) ->
                     if (callStatus == VoiceCallStatus.INCOMING_RINGING && settingsSnapshot.notifyCalls) {
+                        playSound(AppSoundEffect.CALL_CHIME)
                         val keyguard = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                         val power = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
                         val deviceLockedOrOff = (keyguard?.isKeyguardLocked == true) || (power?.isInteractive == false)
@@ -652,7 +724,12 @@ class BaynanaAppContainer(application: Application) {
         }
     }
 
+    fun playSound(effect: AppSoundEffect) {
+        soundEffects.play(effect)
+    }
+
     fun sendHeartPulse() {
+        playSound(AppSoundEffect.HEART_PULSE)
         p2p.sendEncryptedAction(P2pSessionManager.ACTION_HEART_BURST, UUID.randomUUID().toString(), "{}")
     }
 
@@ -681,6 +758,11 @@ class BaynanaAppContainer(application: Application) {
                 createdAt = now
             )
             db.chatDao().upsert(entity)
+            if (msgType.equals("HEART_BURST", ignoreCase = true)) {
+                playSound(AppSoundEffect.HEART_PULSE)
+            } else if (!msgType.equals("CALL", ignoreCase = true)) {
+                playSound(AppSoundEffect.MESSAGE_SENT)
+            }
 
             val mediaB64 = localFilePath?.let { path ->
                 val f = File(path)
@@ -785,6 +867,7 @@ class BaynanaAppContainer(application: Application) {
                 createdAt = now
             )
             db.chatDao().upsert(entity)
+            playSound(AppSoundEffect.MESSAGE_SENT)
 
             val maxItemBytes = 15L * 1024 * 1024
             var totalSyncBytes = 0L
@@ -902,6 +985,7 @@ class BaynanaAppContainer(application: Application) {
                 createdAt = now
             )
             db.loveLetterDao().upsert(entity)
+            playSound(AppSoundEffect.LOVE_LETTER)
             val payload = LoveLetterSyncPayload(
                 id, myName, entity.title, entity.body, stationeryId, musicTrackId, deliverAt, now
             )
@@ -916,6 +1000,21 @@ class BaynanaAppContainer(application: Application) {
     fun markLetterOpened(id: String) {
         appScope.launch(Dispatchers.IO) {
             db.loveLetterDao().markOpened(id)
+        }
+    }
+
+    fun deleteLoveLetters(ids: Collection<String>) {
+        val idList = ids.distinct()
+        if (idList.isEmpty()) return
+        appScope.launch(Dispatchers.IO) {
+            db.loveLetterDao().deleteByIds(idList)
+            idList.forEach { id ->
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_LOVE_LETTER_DELETE,
+                    id,
+                    deletePayloadAdapter.toJson(DeleteSyncPayload(id))
+                )
+            }
         }
     }
 
@@ -1022,13 +1121,21 @@ class BaynanaAppContainer(application: Application) {
     }
 
     fun deleteMemory(id: String) {
+        deleteMemories(listOf(id))
+    }
+
+    fun deleteMemories(ids: Collection<String>) {
+        val idList = ids.distinct()
+        if (idList.isEmpty()) return
         appScope.launch(Dispatchers.IO) {
-            db.memoryPhotoDao().deleteById(id)
-            p2p.sendEncryptedAction(
-                P2pSessionManager.ACTION_MEMORY_DELETE,
-                id,
-                deletePayloadAdapter.toJson(DeleteSyncPayload(id))
-            )
+            db.memoryPhotoDao().deleteByIds(idList)
+            idList.forEach { id ->
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_MEMORY_DELETE,
+                    id,
+                    deletePayloadAdapter.toJson(DeleteSyncPayload(id))
+                )
+            }
         }
     }
 
@@ -1234,14 +1341,24 @@ class BaynanaAppContainer(application: Application) {
     }
 
     fun deleteCustomAlbum(album: AlbumEntity) {
+        deleteCustomAlbums(listOf(album))
+    }
+
+    fun deleteCustomAlbums(albums: List<AlbumEntity>) {
+        if (albums.isEmpty()) return
         appScope.launch(Dispatchers.IO) {
-            db.memoryPhotoDao().moveAlbumMemoriesToFallback(album.name, "Photos", System.currentTimeMillis())
-            db.albumDao().deleteById(album.id)
-            p2p.sendEncryptedAction(
-                P2pSessionManager.ACTION_ALBUM_DELETE,
-                album.id,
-                deletePayloadAdapter.toJson(DeleteSyncPayload(album.id))
-            )
+            val now = System.currentTimeMillis()
+            albums.forEach { album ->
+                db.memoryPhotoDao().moveAlbumMemoriesToFallback(album.name, "Photos", now)
+            }
+            db.albumDao().deleteByIds(albums.map { it.id })
+            albums.forEach { album ->
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_ALBUM_DELETE,
+                    album.id,
+                    deletePayloadAdapter.toJson(DeleteSyncPayload(album.id))
+                )
+            }
         }
     }
 
@@ -1307,13 +1424,21 @@ class BaynanaAppContainer(application: Application) {
     }
 
     fun deleteNote(id: String) {
+        deleteNotes(listOf(id))
+    }
+
+    fun deleteNotes(ids: Collection<String>) {
+        val idList = ids.distinct()
+        if (idList.isEmpty()) return
         appScope.launch(Dispatchers.IO) {
-            db.sharedNoteDao().deleteById(id)
-            p2p.sendEncryptedAction(
-                P2pSessionManager.ACTION_NOTE_DELETE,
-                id,
-                deletePayloadAdapter.toJson(DeleteSyncPayload(id))
-            )
+            db.sharedNoteDao().deleteByIds(idList)
+            idList.forEach { id ->
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_NOTE_DELETE,
+                    id,
+                    deletePayloadAdapter.toJson(DeleteSyncPayload(id))
+                )
+            }
         }
     }
 
@@ -1512,6 +1637,12 @@ class BaynanaAppContainer(application: Application) {
 
     fun clearNotifications() {
         appScope.launch(Dispatchers.IO) { db.notificationDao().clearAll() }
+    }
+
+    fun deleteNotificationsByIds(ids: Collection<String>) {
+        val idList = ids.distinct()
+        if (idList.isEmpty()) return
+        appScope.launch(Dispatchers.IO) { db.notificationDao().deleteByIds(idList) }
     }
 
     fun copyUriToInternalFile(uri: Uri, targetName: String): String? {

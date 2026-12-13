@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -57,10 +59,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -103,7 +107,9 @@ import com.example.core.time.EpochDayUtils
 import com.example.data.db.AlbumEntity
 import com.example.data.db.MemoryPhotoEntity
 import com.example.data.db.SharedNoteEntity
+import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.PhotoEditorDialog
+import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
@@ -132,7 +138,10 @@ fun MemoriesAndNotesScreen(
     onDeleteNote: (String) -> Unit,
     onCreateAlbum: (name: String, coverUri: Uri?, selectedMemoryIds: List<String>) -> Unit = { _, _, _ -> },
     onUpdateAlbum: (album: AlbumEntity, newName: String, newCoverUri: Uri?, addMemoryIds: List<String>, addNewPhotoUris: List<Uri>, removeMemoryIds: List<String>) -> Unit = { _, _, _, _, _, _ -> },
-    onDeleteAlbum: (AlbumEntity) -> Unit = {}
+    onDeleteAlbum: (AlbumEntity) -> Unit = {},
+    onDeleteMemories: (Collection<String>) -> Unit = { ids -> ids.forEach(onDeleteMemory) },
+    onDeleteNotes: (Collection<String>) -> Unit = { ids -> ids.forEach(onDeleteNote) },
+    onDeleteAlbums: (List<AlbumEntity>) -> Unit = { list -> list.forEach(onDeleteAlbum) }
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var isGridView by remember { mutableStateOf(false) }
@@ -154,6 +163,35 @@ fun MemoriesAndNotesScreen(
     var editingNote by remember { mutableStateOf<SharedNoteEntity?>(null) }
     var longPressedNote by remember { mutableStateOf<SharedNoteEntity?>(null) }
     var showMediaTypeDialog by remember { mutableStateOf(false) }
+
+    var isMemSelectionMode by remember { mutableStateOf(false) }
+    var selectedMemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isAlbumSelectionMode by remember { mutableStateOf(false) }
+    var selectedAlbumIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isNoteSelectionMode by remember { mutableStateOf(false) }
+    var selectedNoteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    var pendingDeleteMemoryIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingDeleteNoteIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingDeleteAlbums by remember { mutableStateOf<List<AlbumEntity>>(emptyList()) }
+
+    BackHandler(enabled = isMemSelectionMode || isAlbumSelectionMode || isNoteSelectionMode || selectedAlbumFilter != null) {
+        when {
+            isMemSelectionMode -> {
+                isMemSelectionMode = false
+                selectedMemIds = emptySet()
+            }
+            isAlbumSelectionMode -> {
+                isAlbumSelectionMode = false
+                selectedAlbumIds = emptySet()
+            }
+            isNoteSelectionMode -> {
+                isNoteSelectionMode = false
+                selectedNoteIds = emptySet()
+            }
+            selectedAlbumFilter != null -> selectedAlbumFilter = null
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -203,14 +241,40 @@ fun MemoriesAndNotesScreen(
                 .padding(innerPadding)
         ) {
             PrimaryTabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(strings.storyTab) })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(strings.albumsTab) })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(strings.notesTab) })
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = {
+                        selectedTab = 0
+                        isAlbumSelectionMode = false
+                        isNoteSelectionMode = false
+                    },
+                    text = { Text(strings.storyTab) }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = {
+                        selectedTab = 1
+                        isMemSelectionMode = false
+                        selectedMemIds = emptySet()
+                        isNoteSelectionMode = false
+                    },
+                    text = { Text(strings.albumsTab) }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = {
+                        selectedTab = 2
+                        isMemSelectionMode = false
+                        selectedMemIds = emptySet()
+                        isAlbumSelectionMode = false
+                    },
+                    text = { Text(strings.notesTab) }
+                )
             }
 
             when (selectedTab) {
                 0 -> {
-                    // Story Timeline (Photos + Videos) with Grid | List toggle
+                    // Story Timeline (Photos + Videos) with Grid | List toggle + Multi-Select
                     if (memories.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text(strings.emptyMemoriesBody, style = MaterialTheme.typography.bodyLarge)
@@ -220,33 +284,66 @@ fun MemoriesAndNotesScreen(
                             memories.groupBy { it.storyDateEpochDay }
                         }
                         Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(
-                                    onClick = onDownloadAllPhotos,
+                            if (isMemSelectionMode) {
+                                MultiSelectActionBar(
+                                    selectedCount = selectedMemIds.size,
+                                    selectAllText = strings.selectAllBtn,
+                                    deleteSelectedText = strings.deleteSelectedBtn,
+                                    cancelText = strings.clearSelectionBtn,
+                                    onSelectAll = { selectedMemIds = memories.map { it.id }.toSet() },
+                                    onDeleteSelected = {
+                                        if (selectedMemIds.isNotEmpty()) {
+                                            pendingDeleteMemoryIds = selectedMemIds.toList()
+                                        }
+                                    },
+                                    onCancel = {
+                                        isMemSelectionMode = false
+                                        selectedMemIds = emptySet()
+                                    }
+                                )
+                            } else {
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("download_all_photos_button")
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        strings.downloadAllPhotosBtn,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    OutlinedButton(
+                                        onClick = onDownloadAllPhotos,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("download_all_photos_button")
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            strings.downloadAllPhotosBtn,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            isMemSelectionMode = true
+                                            selectedMemIds = emptySet()
+                                        },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.testTag("memories_select_mode_btn")
+                                    ) {
+                                        Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(strings.selectBtn, maxLines = 1)
+                                    }
+                                    GridListSegmentedToggle(
+                                        isGridView = isGridView,
+                                        gridLabel = strings.gridViewLabel,
+                                        listLabel = strings.listViewLabel,
+                                        onToggle = { isGridView = it }
                                     )
                                 }
-                                GridListSegmentedToggle(
-                                    isGridView = isGridView,
-                                    gridLabel = strings.gridViewLabel,
-                                    listLabel = strings.listViewLabel,
-                                    onToggle = { isGridView = it }
-                                )
                             }
 
                             if (isGridView) {
@@ -287,6 +384,11 @@ fun MemoriesAndNotesScreen(
                                         items(dayItems, key = { it.id }) { item ->
                                             MemoryGridThumbTile(
                                                 photo = item,
+                                                isSelectionMode = isMemSelectionMode,
+                                                isSelected = item.id in selectedMemIds,
+                                                onToggleSelect = {
+                                                    selectedMemIds = if (item.id in selectedMemIds) selectedMemIds - item.id else selectedMemIds + item.id
+                                                },
                                                 onOpenMedia = {
                                                     if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
                                                         playingVideoPath = item.localImagePath
@@ -331,6 +433,11 @@ fun MemoriesAndNotesScreen(
                                             MemoryMediaCard(
                                                 photo = item,
                                                 isArabic = isArabic,
+                                                isSelectionMode = isMemSelectionMode,
+                                                isSelected = item.id in selectedMemIds,
+                                                onToggleSelect = {
+                                                    selectedMemIds = if (item.id in selectedMemIds) selectedMemIds - item.id else selectedMemIds + item.id
+                                                },
                                                 onOpenMedia = {
                                                     if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
                                                         playingVideoPath = item.localImagePath
@@ -376,29 +483,63 @@ fun MemoriesAndNotesScreen(
 
                     if (selectedAlbumFilter == null) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = { showCreateAlbumDialog = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("create_album_button")
-                                ) {
-                                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(strings.createAlbumBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                GridListSegmentedToggle(
-                                    isGridView = isGridView,
-                                    gridLabel = strings.gridViewLabel,
-                                    listLabel = strings.listViewLabel,
-                                    onToggle = { isGridView = it }
+                            if (isAlbumSelectionMode) {
+                                MultiSelectActionBar(
+                                    selectedCount = selectedAlbumIds.size,
+                                    selectAllText = strings.selectAllBtn,
+                                    deleteSelectedText = strings.deleteSelectedBtn,
+                                    cancelText = strings.clearSelectionBtn,
+                                    onSelectAll = { selectedAlbumIds = customAlbumsList.map { it.id }.toSet() },
+                                    onDeleteSelected = {
+                                        val picked = customAlbumsList.filter { it.id in selectedAlbumIds }
+                                        if (picked.isNotEmpty()) pendingDeleteAlbums = picked
+                                    },
+                                    onCancel = {
+                                        isAlbumSelectionMode = false
+                                        selectedAlbumIds = emptySet()
+                                    }
                                 )
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = { showCreateAlbumDialog = true },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("create_album_button")
+                                    ) {
+                                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(strings.createAlbumBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (customAlbumsList.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                isAlbumSelectionMode = true
+                                                selectedAlbumIds = emptySet()
+                                            },
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.testTag("albums_select_mode_btn")
+                                        ) {
+                                            Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(strings.selectBtn, maxLines = 1)
+                                        }
+                                    }
+                                    GridListSegmentedToggle(
+                                        isGridView = isGridView,
+                                        gridLabel = strings.gridViewLabel,
+                                        listLabel = strings.listViewLabel,
+                                        onToggle = { isGridView = it }
+                                    )
+                                }
                             }
 
                             if (isGridView) {
@@ -442,17 +583,28 @@ fun MemoriesAndNotesScreen(
                                             ?: albumPhotos.firstOrNull { !it.localImagePath.endsWith(".mp4", true) }?.localImagePath
                                             ?: albumPhotos.firstOrNull()?.localImagePath
                                         val coverIsVideo = coverPath?.endsWith(".mp4", ignoreCase = true) == true
+                                        val isAlbumSelected = album.id in selectedAlbumIds
                                         Card(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(172.dp)
                                                 .combinedClickable(
-                                                    onClick = { selectedAlbumFilter = album.name },
-                                                    onLongClick = { albumMenuTarget = album }
+                                                    onClick = {
+                                                        if (isAlbumSelectionMode) {
+                                                            selectedAlbumIds = if (isAlbumSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                                        } else {
+                                                            selectedAlbumFilter = album.name
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (!isAlbumSelectionMode) albumMenuTarget = album
+                                                    }
                                                 )
                                                 .testTag("album_card_${album.name}"),
-                                            shape = RoundedCornerShape(20.dp)
+                                            shape = RoundedCornerShape(20.dp),
+                                            border = if (isAlbumSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                                         ) {
+                                            Box(modifier = Modifier.fillMaxSize()) {
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxSize()
@@ -512,6 +664,16 @@ fun MemoriesAndNotesScreen(
                                                     Text("${albumPhotos.size}", style = MaterialTheme.typography.bodyMedium)
                                                 }
                                             }
+                                            if (isAlbumSelectionMode) {
+                                                Checkbox(
+                                                    checked = isAlbumSelected,
+                                                    onCheckedChange = {
+                                                        selectedAlbumIds = if (isAlbumSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                                    },
+                                                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                                                )
+                                            }
+                                            }
                                         }
                                     }
                                 }
@@ -551,20 +713,38 @@ fun MemoriesAndNotesScreen(
                                         }
                                         val coverPath = album.coverPath?.takeIf { File(it).exists() }
                                             ?: albumPhotos.firstOrNull { !it.localImagePath.endsWith(".mp4", true) }?.localImagePath
+                                        val isAlbumSelected = album.id in selectedAlbumIds
                                         Card(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .combinedClickable(
-                                                    onClick = { selectedAlbumFilter = album.name },
-                                                    onLongClick = { albumMenuTarget = album }
+                                                    onClick = {
+                                                        if (isAlbumSelectionMode) {
+                                                            selectedAlbumIds = if (isAlbumSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                                        } else {
+                                                            selectedAlbumFilter = album.name
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (!isAlbumSelectionMode) albumMenuTarget = album
+                                                    }
                                                 )
                                                 .testTag("album_list_row_${album.name}"),
-                                            shape = RoundedCornerShape(18.dp)
+                                            shape = RoundedCornerShape(18.dp),
+                                            border = if (isAlbumSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(12.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
+                                                if (isAlbumSelectionMode) {
+                                                    Checkbox(
+                                                        checked = isAlbumSelected,
+                                                        onCheckedChange = {
+                                                            selectedAlbumIds = if (isAlbumSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                                        }
+                                                    )
+                                                }
                                                 if (coverPath != null && File(coverPath).exists()) {
                                                     AsyncImage(
                                                         model = File(coverPath),
@@ -595,8 +775,10 @@ fun MemoriesAndNotesScreen(
                                                     Text(album.name, style = MaterialTheme.typography.titleMedium)
                                                     Text("${albumPhotos.size}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                                                 }
-                                                IconButton(onClick = { albumMenuTarget = album }) {
-                                                    Icon(Icons.Default.Edit, contentDescription = strings.editAlbumTitle)
+                                                if (!isAlbumSelectionMode) {
+                                                    IconButton(onClick = { albumMenuTarget = album }) {
+                                                        Icon(Icons.Default.Edit, contentDescription = strings.editAlbumTitle)
+                                                    }
                                                 }
                                             }
                                         }
@@ -622,7 +804,7 @@ fun MemoriesAndNotesScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -630,6 +812,13 @@ fun MemoriesAndNotesScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
+                                    IconButton(onClick = {
+                                        isMemSelectionMode = false
+                                        selectedMemIds = emptySet()
+                                        selectedAlbumFilter = null
+                                    }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.closeBtn)
+                                    }
                                     Text(
                                         albumTitle,
                                         style = MaterialTheme.typography.titleLarge,
@@ -642,16 +831,43 @@ fun MemoriesAndNotesScreen(
                                         }
                                     }
                                 }
+                                if (albumPhotos.isNotEmpty() && !isMemSelectionMode) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            isMemSelectionMode = true
+                                            selectedMemIds = emptySet()
+                                        },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(strings.selectBtn, maxLines = 1)
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                }
                                 GridListSegmentedToggle(
                                     isGridView = isGridView,
                                     gridLabel = strings.gridViewLabel,
                                     listLabel = strings.listViewLabel,
                                     onToggle = { isGridView = it }
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                TextButton(onClick = { selectedAlbumFilter = null }) {
-                                    Text(strings.closeBtn)
-                                }
+                            }
+                            if (isMemSelectionMode) {
+                                MultiSelectActionBar(
+                                    selectedCount = selectedMemIds.size,
+                                    selectAllText = strings.selectAllBtn,
+                                    deleteSelectedText = strings.deleteSelectedBtn,
+                                    cancelText = strings.clearSelectionBtn,
+                                    onSelectAll = { selectedMemIds = albumPhotos.map { it.id }.toSet() },
+                                    onDeleteSelected = {
+                                        if (selectedMemIds.isNotEmpty()) pendingDeleteMemoryIds = selectedMemIds.toList()
+                                    },
+                                    onCancel = {
+                                        isMemSelectionMode = false
+                                        selectedMemIds = emptySet()
+                                    }
+                                )
                             }
                             if (isGridView) {
                                 LazyVerticalGrid(
@@ -664,6 +880,11 @@ fun MemoriesAndNotesScreen(
                                     items(albumPhotos, key = { it.id }) { item ->
                                         MemoryGridThumbTile(
                                             photo = item,
+                                            isSelectionMode = isMemSelectionMode,
+                                            isSelected = item.id in selectedMemIds,
+                                            onToggleSelect = {
+                                                selectedMemIds = if (item.id in selectedMemIds) selectedMemIds - item.id else selectedMemIds + item.id
+                                            },
                                             onOpenMedia = {
                                                 if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
                                                     playingVideoPath = item.localImagePath
@@ -685,6 +906,11 @@ fun MemoriesAndNotesScreen(
                                         MemoryMediaCard(
                                             photo = item,
                                             isArabic = isArabic,
+                                            isSelectionMode = isMemSelectionMode,
+                                            isSelected = item.id in selectedMemIds,
+                                            onToggleSelect = {
+                                                selectedMemIds = if (item.id in selectedMemIds) selectedMemIds - item.id else selectedMemIds + item.id
+                                            },
                                             onOpenMedia = {
                                                 if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
                                                     playingVideoPath = item.localImagePath
@@ -702,89 +928,144 @@ fun MemoriesAndNotesScreen(
                     }
                 }
                 2 -> {
-                    // Shared Notes (Long-Press for Edit / Favorite / Delete — zero visible trash icon on cards)
+                    // Shared Notes (Long-Press + Multi-Select + Delete Confirm)
                     if (notes.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text(strings.emptyNotesBody, style = MaterialTheme.typography.bodyLarge)
                         }
                     } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(notes, key = { it.id }) { note ->
-                                val canEdit = note.mode == "TOGETHER" || note.authorId == "ME"
-                                Card(
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (isNoteSelectionMode) {
+                                val editableNotes = notes.filter { it.mode == "TOGETHER" || it.authorId == "ME" }
+                                MultiSelectActionBar(
+                                    selectedCount = selectedNoteIds.size,
+                                    selectAllText = strings.selectAllBtn,
+                                    deleteSelectedText = strings.deleteSelectedBtn,
+                                    cancelText = strings.clearSelectionBtn,
+                                    onSelectAll = { selectedNoteIds = editableNotes.map { it.id }.toSet() },
+                                    onDeleteSelected = {
+                                        if (selectedNoteIds.isNotEmpty()) pendingDeleteNoteIds = selectedNoteIds.toList()
+                                    },
+                                    onCancel = {
+                                        isNoteSelectionMode = false
+                                        selectedNoteIds = emptySet()
+                                    }
+                                )
+                            } else {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .combinedClickable(
-                                            onClick = {
-                                                if (canEdit) {
-                                                    editingNote = note
-                                                    showNoteEditor = true
-                                                }
-                                            },
-                                            onLongClick = {
-                                                longPressedNote = note
-                                            }
-                                        )
-                                        .testTag("note_card_${note.id}"),
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                    )
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.End
                                 ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                note.title.ifBlank { strings.notesTab },
-                                                style = MaterialTheme.typography.titleMedium,
-                                                modifier = Modifier.weight(1f)
+                                    OutlinedButton(
+                                        onClick = {
+                                            isNoteSelectionMode = true
+                                            selectedNoteIds = emptySet()
+                                        },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("notes_select_mode_btn")
+                                    ) {
+                                        Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(strings.selectBtn, maxLines = 1)
+                                    }
+                                }
+                            }
+                            LazyColumn(
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(notes, key = { it.id }) { note ->
+                                    val canEdit = note.mode == "TOGETHER" || note.authorId == "ME"
+                                    val isNoteSelected = note.id in selectedNoteIds
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (isNoteSelectionMode) {
+                                                        if (canEdit) {
+                                                            selectedNoteIds = if (isNoteSelected) selectedNoteIds - note.id else selectedNoteIds + note.id
+                                                        }
+                                                    } else if (canEdit) {
+                                                        editingNote = note
+                                                        showNoteEditor = true
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!isNoteSelectionMode) longPressedNote = note
+                                                }
                                             )
+                                            .testTag("note_card_${note.id}"),
+                                        shape = RoundedCornerShape(20.dp),
+                                        border = if (isNoteSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                    ) {
+                                        Column(modifier = Modifier.padding(16.dp)) {
                                             Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                if (note.isFavorite) {
-                                                    Icon(
-                                                        Icons.Default.Favorite,
-                                                        contentDescription = strings.favoritesTab,
-                                                        tint = HeartGlow,
-                                                        modifier = Modifier.size(16.dp)
+                                                if (isNoteSelectionMode && canEdit) {
+                                                    Checkbox(
+                                                        checked = isNoteSelected,
+                                                        onCheckedChange = {
+                                                            selectedNoteIds = if (isNoteSelected) selectedNoteIds - note.id else selectedNoteIds + note.id
+                                                        }
                                                     )
                                                 }
-                                                if (note.isDraft) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        color = MaterialTheme.colorScheme.primaryContainer
-                                                    ) {
-                                                        Text(
-                                                            strings.draftBadge,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                Text(
+                                                    note.title.ifBlank { strings.notesTab },
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (note.isFavorite) {
+                                                        Icon(
+                                                            Icons.Default.Favorite,
+                                                            contentDescription = strings.favoritesTab,
+                                                            tint = HeartGlow,
+                                                            modifier = Modifier.size(16.dp)
                                                         )
                                                     }
+                                                    if (note.isDraft) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = MaterialTheme.colorScheme.primaryContainer
+                                                        ) {
+                                                            Text(
+                                                                strings.draftBadge,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Icon(
+                                                        if (note.mode == "TOGETHER") Icons.Default.Group else Icons.Default.Lock,
+                                                        contentDescription = note.mode,
+                                                        modifier = Modifier.size(18.dp),
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
                                                 }
-                                                Icon(
-                                                    if (note.mode == "TOGETHER") Icons.Default.Group else Icons.Default.Lock,
-                                                    contentDescription = note.mode,
-                                                    modifier = Modifier.size(18.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
                                             }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(note.content, style = MaterialTheme.typography.bodyLarge)
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                EpochDayUtils.formatEpochDayUtc(note.displayEpochDay),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(note.content, style = MaterialTheme.typography.bodyLarge)
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            EpochDayUtils.formatEpochDayUtc(note.displayEpochDay),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             }
@@ -830,7 +1111,10 @@ fun MemoriesAndNotesScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMediaTypeDialog = false }) { Text(strings.cancelBtn) }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showMediaTypeDialog = false }
+                )
             }
         )
     }
@@ -895,24 +1179,30 @@ fun MemoriesAndNotesScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onAddMemoryMedia(
-                        if (pendingEditedPhotoPath == null) uri else null,
-                        pendingEditedPhotoPath,
-                        pendingIsVideo,
-                        albumName,
-                        caption,
-                        targetStoryEpochDay
-                    )
-                    pendingPickedMediaUri = null
-                    pendingEditedPhotoPath = null
-                }) { Text(strings.saveBtn) }
+                Button(
+                    shape = CircleShape,
+                    onClick = {
+                        onAddMemoryMedia(
+                            if (pendingEditedPhotoPath == null) uri else null,
+                            pendingEditedPhotoPath,
+                            pendingIsVideo,
+                            albumName,
+                            caption,
+                            targetStoryEpochDay
+                        )
+                        pendingPickedMediaUri = null
+                        pendingEditedPhotoPath = null
+                    }
+                ) { Text(strings.saveBtn) }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    pendingPickedMediaUri = null
-                    pendingEditedPhotoPath = null
-                }) { Text(strings.cancelBtn) }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = {
+                        pendingPickedMediaUri = null
+                        pendingEditedPhotoPath = null
+                    }
+                )
             }
         )
         if (showUploadDatePicker) {
@@ -922,15 +1212,21 @@ fun MemoriesAndNotesScreen(
             DatePickerDialog(
                 onDismissRequest = { showUploadDatePicker = false },
                 confirmButton = {
-                    TextButton(onClick = {
-                        pickerState.selectedDateMillis?.let {
-                            targetStoryEpochDay = EpochDayUtils.datePickerMillisToEpochDay(it)
+                    Button(
+                        shape = CircleShape,
+                        onClick = {
+                            pickerState.selectedDateMillis?.let {
+                                targetStoryEpochDay = EpochDayUtils.datePickerMillisToEpochDay(it)
+                            }
+                            showUploadDatePicker = false
                         }
-                        showUploadDatePicker = false
-                    }) { Text(strings.saveBtn) }
+                    ) { Text(strings.saveBtn) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showUploadDatePicker = false }) { Text(strings.cancelBtn) }
+                    CircularCancelButton(
+                        text = strings.cancelBtn,
+                        onClick = { showUploadDatePicker = false }
+                    )
                 }
             ) { DatePicker(state = pickerState) }
         }
@@ -985,25 +1281,31 @@ fun MemoriesAndNotesScreen(
                     }
                     TextButton(
                         onClick = {
-                            onDeleteMemory(mem.id)
+                            pendingDeleteMemoryIds = listOf(mem.id)
                             editingMemory = null
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = null)
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.deleteBtn)
+                        Text(strings.deleteBtn, color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onUpdateMemoryMeta(mem.id, caption, albumName, epochDay)
-                    editingMemory = null
-                }) { Text(strings.saveBtn) }
+                Button(
+                    shape = CircleShape,
+                    onClick = {
+                        onUpdateMemoryMeta(mem.id, caption, albumName, epochDay)
+                        editingMemory = null
+                    }
+                ) { Text(strings.saveBtn) }
             },
             dismissButton = {
-                TextButton(onClick = { editingMemory = null }) { Text(strings.cancelBtn) }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { editingMemory = null }
+                )
             }
         )
 
@@ -1012,13 +1314,19 @@ fun MemoriesAndNotesScreen(
             DatePickerDialog(
                 onDismissRequest = { showDateDialog = false },
                 confirmButton = {
-                    TextButton(onClick = {
-                        pickerState.selectedDateMillis?.let { epochDay = EpochDayUtils.datePickerMillisToEpochDay(it) }
-                        showDateDialog = false
-                    }) { Text(strings.saveBtn) }
+                    Button(
+                        shape = CircleShape,
+                        onClick = {
+                            pickerState.selectedDateMillis?.let { epochDay = EpochDayUtils.datePickerMillisToEpochDay(it) }
+                            showDateDialog = false
+                        }
+                    ) { Text(strings.saveBtn) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDateDialog = false }) { Text(strings.cancelBtn) }
+                    CircularCancelButton(
+                        text = strings.cancelBtn,
+                        onClick = { showDateDialog = false }
+                    )
                 }
             ) { DatePicker(state = pickerState) }
         }
@@ -1071,7 +1379,7 @@ fun MemoriesAndNotesScreen(
                     if (canEdit) {
                         TextButton(
                             onClick = {
-                                onDeleteNote(note.id)
+                                pendingDeleteNoteIds = listOf(note.id)
                                 longPressedNote = null
                             },
                             modifier = Modifier
@@ -1086,7 +1394,10 @@ fun MemoriesAndNotesScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { longPressedNote = null }) { Text(strings.closeBtn) }
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = { longPressedNote = null }
+                )
             }
         )
     }
@@ -1113,8 +1424,7 @@ fun MemoriesAndNotesScreen(
                     }
                     TextButton(
                         onClick = {
-                            onDeleteAlbum(targetAlbum)
-                            if (selectedAlbumFilter == targetAlbum.name) selectedAlbumFilter = null
+                            pendingDeleteAlbums = listOf(targetAlbum)
                             albumMenuTarget = null
                         },
                         modifier = Modifier
@@ -1128,7 +1438,10 @@ fun MemoriesAndNotesScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { albumMenuTarget = null }) { Text(strings.closeBtn) }
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = { albumMenuTarget = null }
+                )
             }
         )
     }
@@ -1285,6 +1598,7 @@ fun MemoriesAndNotesScreen(
             },
             confirmButton = {
                 Button(
+                    shape = CircleShape,
                     enabled = title.isNotBlank() || content.isNotBlank(),
                     onClick = {
                         onSaveNote(existing?.id, title, content, mode, displayEpoch, false)
@@ -1293,13 +1607,20 @@ fun MemoriesAndNotesScreen(
                 ) { Text(strings.publishNoteBtn) }
             },
             dismissButton = {
-                TextButton(
-                    enabled = title.isNotBlank() || content.isNotBlank(),
-                    onClick = {
-                        onSaveNote(existing?.id, title, content, mode, displayEpoch, true)
-                        showNoteEditor = false
-                    }
-                ) { Text(strings.saveDraftBtn) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CircularCancelButton(
+                        text = strings.cancelBtn,
+                        onClick = { showNoteEditor = false }
+                    )
+                    OutlinedButton(
+                        enabled = title.isNotBlank() || content.isNotBlank(),
+                        shape = CircleShape,
+                        onClick = {
+                            onSaveNote(existing?.id, title, content, mode, displayEpoch, true)
+                            showNoteEditor = false
+                        }
+                    ) { Text(strings.saveDraftBtn) }
+                }
             }
         )
 
@@ -1308,13 +1629,19 @@ fun MemoriesAndNotesScreen(
             DatePickerDialog(
                 onDismissRequest = { showClockPicker = false },
                 confirmButton = {
-                    TextButton(onClick = {
-                        state.selectedDateMillis?.let { displayEpoch = EpochDayUtils.datePickerMillisToEpochDay(it) }
-                        showClockPicker = false
-                    }) { Text(strings.saveBtn) }
+                    Button(
+                        shape = CircleShape,
+                        onClick = {
+                            state.selectedDateMillis?.let { displayEpoch = EpochDayUtils.datePickerMillisToEpochDay(it) }
+                            showClockPicker = false
+                        }
+                    ) { Text(strings.saveBtn) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showClockPicker = false }) { Text(strings.cancelBtn) }
+                    CircularCancelButton(
+                        text = strings.cancelBtn,
+                        onClick = { showClockPicker = false }
+                    )
                 }
             ) { DatePicker(state = state) }
         }
@@ -1340,11 +1667,175 @@ fun MemoriesAndNotesScreen(
     }
 
     playingVideoPath?.let { path ->
-        VideoPlayerDialog(
-            videoPath = path,
-            closeText = strings.closeBtn,
-            onDismiss = { playingVideoPath = null }
+        val f = File(path)
+        if (f.exists()) {
+            VideoPlayerDialog(
+                videoModel = f,
+                closeText = strings.closeBtn,
+                onDismiss = { playingVideoPath = null }
+            )
+        }
+    }
+
+    if (pendingDeleteMemoryIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteMemoryIds = emptyList() },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = {
+                Text(
+                    if (pendingDeleteMemoryIds.size == 1) strings.deleteMemoryConfirmBody
+                    else "${strings.deleteSelectedMemoriesConfirmBody} (${pendingDeleteMemoryIds.size})"
+                )
+            },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onDeleteMemories(pendingDeleteMemoryIds)
+                        pendingDeleteMemoryIds = emptyList()
+                        isMemSelectionMode = false
+                        selectedMemIds = emptySet()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_memories_btn")
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteMemoryIds = emptyList() }
+                )
+            }
         )
+    }
+
+    if (pendingDeleteNoteIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteNoteIds = emptyList() },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = {
+                Text(
+                    if (pendingDeleteNoteIds.size == 1) strings.deleteNoteConfirmBody
+                    else "${strings.deleteSelectedNotesConfirmBody} (${pendingDeleteNoteIds.size})"
+                )
+            },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onDeleteNotes(pendingDeleteNoteIds)
+                        pendingDeleteNoteIds = emptyList()
+                        isNoteSelectionMode = false
+                        selectedNoteIds = emptySet()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_notes_btn")
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteNoteIds = emptyList() }
+                )
+            }
+        )
+    }
+
+    if (pendingDeleteAlbums.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteAlbums = emptyList() },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = {
+                Text(
+                    if (pendingDeleteAlbums.size == 1) strings.deleteAlbumConfirmBody
+                    else "${strings.deleteSelectedAlbumsConfirmBody} (${pendingDeleteAlbums.size})"
+                )
+            },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        val names = pendingDeleteAlbums.map { it.name }.toSet()
+                        onDeleteAlbums(pendingDeleteAlbums)
+                        if (selectedAlbumFilter in names) selectedAlbumFilter = null
+                        pendingDeleteAlbums = emptyList()
+                        isAlbumSelectionMode = false
+                        selectedAlbumIds = emptySet()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_albums_btn")
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteAlbums = emptyList() }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun MultiSelectActionBar(
+    selectedCount: Int,
+    selectAllText: String,
+    deleteSelectedText: String,
+    cancelText: String,
+    onSelectAll: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "$selectedCount",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            OutlinedButton(
+                onClick = onSelectAll,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("multiselect_select_all_btn")
+            ) {
+                Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(selectAllText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(
+                enabled = selectedCount > 0,
+                onClick = onDeleteSelected,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("multiselect_delete_selected_btn")
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(deleteSelectedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            CircularCancelButton(
+                text = cancelText,
+                onClick = onCancel,
+                modifier = Modifier.testTag("multiselect_cancel_btn")
+            )
+        }
     }
 }
 
@@ -1400,6 +1891,9 @@ private fun GridListSegmentedToggle(
 @Composable
 private fun MemoryGridThumbTile(
     photo: MemoryPhotoEntity,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
     onOpenMedia: () -> Unit,
     onLongPressEdit: () -> Unit
 ) {
@@ -1409,9 +1903,17 @@ private fun MemoryGridThumbTile(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
+            .then(
+                if (isSelected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                else Modifier
+            )
             .combinedClickable(
-                onClick = onOpenMedia,
-                onLongClick = onLongPressEdit
+                onClick = {
+                    if (isSelectionMode) onToggleSelect() else onOpenMedia()
+                },
+                onLongClick = {
+                    if (isSelectionMode) onToggleSelect() else onLongPressEdit()
+                }
             )
     ) {
         if (isVideo) {
@@ -1429,6 +1931,13 @@ private fun MemoryGridThumbTile(
                 contentDescription = photo.caption,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (isSelectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onToggleSelect() },
+                modifier = Modifier.align(Alignment.TopStart)
             )
         }
         if (photo.isFavorite) {
@@ -1553,12 +2062,16 @@ private fun CreateAlbumDialog(
         },
         confirmButton = {
             Button(
+                shape = CircleShape,
                 enabled = name.isNotBlank(),
                 onClick = { onCreate(name.trim(), coverUri, selectedIds.toList()) }
             ) { Text(strings.saveBtn) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
+            CircularCancelButton(
+                text = strings.cancelBtn,
+                onClick = onDismiss
+            )
         }
     )
 
@@ -1694,6 +2207,7 @@ private fun EditAlbumDialog(
         },
         confirmButton = {
             Button(
+                shape = CircleShape,
                 enabled = name.isNotBlank(),
                 onClick = {
                     val addIds = (selectedExistingIds - initialInAlbumIds).toList()
@@ -1703,7 +2217,10 @@ private fun EditAlbumDialog(
             ) { Text(strings.saveBtn) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
+            CircularCancelButton(
+                text = strings.cancelBtn,
+                onClick = onDismiss
+            )
         }
     )
 
@@ -1757,7 +2274,10 @@ private fun SelectCoverFromMemoriesDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(cancelText) }
+            CircularCancelButton(
+                text = cancelText,
+                onClick = onDismiss
+            )
         }
     )
 }
@@ -1837,14 +2357,22 @@ private fun SmartFolderCard(
 private fun MemoryMediaCard(
     photo: MemoryPhotoEntity,
     isArabic: Boolean,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
     onOpenMedia: () -> Unit,
     onToggleFavorite: () -> Unit,
     onEditMeta: () -> Unit
 ) {
     val isVideo = photo.localImagePath.endsWith(".mp4", ignoreCase = true)
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isSelectionMode) Modifier.clickable { onToggleSelect() } else Modifier
+            ),
+        shape = RoundedCornerShape(22.dp),
+        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
     ) {
         Column {
             val file = File(photo.localImagePath)
@@ -1853,7 +2381,7 @@ private fun MemoryMediaCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
-                        .clickable { onOpenMedia() },
+                        .clickable { if (isSelectionMode) onToggleSelect() else onOpenMedia() },
                     contentAlignment = Alignment.Center
                 ) {
                     if (isVideo) {
@@ -1900,6 +2428,15 @@ private fun MemoryMediaCard(
                             )
                         }
                     }
+                    if (isSelectionMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onToggleSelect() },
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                        )
+                    }
                 }
             }
             Row(
@@ -1920,16 +2457,18 @@ private fun MemoryMediaCard(
                         Text(photo.caption, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
-                Row {
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            if (photo.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (photo.isFavorite) HeartGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onEditMeta) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit")
+                if (!isSelectionMode) {
+                    Row {
+                        IconButton(onClick = onToggleFavorite) {
+                            Icon(
+                                if (photo.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Favorite",
+                                tint = if (photo.isFavorite) HeartGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onEditMeta) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit")
+                        }
                     }
                 }
             }

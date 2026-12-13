@@ -109,7 +109,14 @@ class WebPortalAndSecurityTest {
         val baseUrl = "http://127.0.0.1:${server.serverPort.value}"
 
         // 1. HTML SPA contains Desktop / Computer Mode controls, Baynana logo, language-aware tab title, and full Home Cover gallery controls
-        val homeRes = httpGet("$baseUrl/")
+        val siteRes = httpGet("$baseUrl/")
+        assertEquals(200, siteRes.first)
+        assertTrue(siteRes.second.contains("href=\"/app\""))
+        assertTrue(siteRes.second.contains("/logo.svg"))
+        for (sitePath in listOf("/features", "/how-it-works", "/stickers", "/privacy", "/faq", "/download")) {
+            assertEquals(200, httpGet("$baseUrl" + sitePath).first)
+        }
+        val homeRes = httpGet("$baseUrl/app")
         assertEquals(200, homeRes.first)
         assertTrue(homeRes.second.contains("<title>بيننا</title>"))
         assertTrue(homeRes.second.contains("/logo.svg"))
@@ -308,7 +315,7 @@ class WebPortalAndSecurityTest {
             assertTrue(enServer.isRunning.value)
             val baseUrl = "http://127.0.0.1:${enServer.serverPort.value}"
 
-            val htmlRes = httpGet("$baseUrl/")
+            val htmlRes = httpGet("$baseUrl/app")
             assertEquals(200, htmlRes.first)
             assertTrue(htmlRes.second.contains("<title>Baynana</title>"))
 

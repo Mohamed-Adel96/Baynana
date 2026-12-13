@@ -124,6 +124,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.core.p2p.P2pUiState
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
@@ -132,6 +134,8 @@ import com.example.data.db.CalendarItemEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.HomeCoverEntry
 import com.example.data.prefs.formatNameWithNickname
+import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.HeartViewerOverlayControls
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
@@ -188,8 +192,11 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
+    val playSound = LocalSoundEffects.current
     var showDecorateDialog by remember { mutableStateOf(false) }
     var editingCoverEntry by remember { mutableStateOf<HomeCoverEntry?>(null) }
+    var pendingDeleteCoverId by remember { mutableStateOf<String?>(null) }
+    var showConfirmResetCover by remember { mutableStateOf(false) }
     var showSpecialDayPicker by remember { mutableStateOf(false) }
     var showMyMiniProfile by remember { mutableStateOf(false) }
     var showPartnerMiniProfile by remember { mutableStateOf(false) }
@@ -197,6 +204,7 @@ fun HomeScreen(
     var showSaveShowcaseConfirm by remember { mutableStateOf(false) }
     var isSavingShowcase by remember { mutableStateOf(false) }
     var zoomImageModel by remember { mutableStateOf<Any?>(null) }
+    var zoomImageIsPartner by remember { mutableStateOf(false) }
     var heartCurtainDirection by remember { mutableStateOf<String?>(null) }
     var oneShotBurstTrigger by remember { mutableIntStateOf(0) }
     var hudManuallyHidden by remember { mutableStateOf(false) }
@@ -391,8 +399,19 @@ fun HomeScreen(
                             hudManuallyHidden = !hudManuallyHidden
                         }
                     },
+                    onDoubleClick = {
+                        if (isShowcaseMode && validCovers.isNotEmpty()) {
+                            if (showcaseZoom > 1.5f) {
+                                showcaseZoom = 1f
+                                showcaseOffset = Offset.Zero
+                            } else {
+                                showcaseZoom = 4f
+                            }
+                        }
+                    },
                     onLongClick = {
                         if (!isShowcaseMode && heartCurtainDirection == null && validCovers.isNotEmpty()) {
+                            playSound(AppSoundEffect.TAP)
                             heartCurtainDirection = "ENTER"
                         }
                     }
@@ -502,34 +521,41 @@ fun HomeScreen(
                             .testTag("empty_home_cover_prompt"),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
+                        val emptyTwinHeartPath = remember { buildUnitHeartPath() }
+                        Canvas(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(width = 86.dp, height = 62.dp)
                                 .graphicsLayer {
                                     val s = pulseScaleState.value
                                     scaleX = s
                                     scaleY = s
                                 }
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.24f))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape),
-                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AddPhotoAlternate,
-                                contentDescription = strings.pickCoverPhoto,
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            val w = size.width
+                            val h = size.height
+                            val heartRadius = 15.dp.toPx()
+                            withTransform({
+                                translate(left = w * 0.39f, top = h * 0.44f)
+                                rotate(degrees = -14f, pivot = Offset.Zero)
+                                scale(scaleX = heartRadius, scaleY = heartRadius, pivot = Offset.Zero)
+                            }) {
+                                drawPath(
+                                    path = emptyTwinHeartPath,
+                                    color = Color(0xFFFF88AC).copy(alpha = 0.88f)
+                                )
+                            }
+                            withTransform({
+                                translate(left = w * 0.61f, top = h * 0.56f)
+                                rotate(degrees = 14f, pivot = Offset.Zero)
+                                scale(scaleX = heartRadius * 1.05f, scaleY = heartRadius * 1.05f, pivot = Offset.Zero)
+                            }) {
+                                drawPath(
+                                    path = emptyTwinHeartPath,
+                                    color = Color(0xFFFFE5EE).copy(alpha = 0.96f)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = strings.homeGreetingDefault,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White.copy(alpha = 0.95f),
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(6.dp))
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = Color.Black.copy(alpha = 0.25f)
@@ -757,14 +783,20 @@ fun HomeScreen(
                             icon = Icons.Default.Image,
                             contentDescription = strings.customizeHomeBtn,
                             badgeCount = 0,
-                            onClick = { showDecorateDialog = true },
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                showDecorateDialog = true
+                            },
                             modifier = Modifier.testTag("home_decorate_button")
                         )
                         FrostedHomeActionCircle(
                             icon = Icons.Default.MailOutline,
                             contentDescription = strings.loveLettersBtn,
                             badgeCount = unreadLettersCount,
-                            onClick = onOpenLoveLetters,
+                            onClick = {
+                                playSound(AppSoundEffect.LOVE_LETTER)
+                                onOpenLoveLetters()
+                            },
                             modifier = Modifier.testTag("home_love_letters_button")
                         )
                         FrostedHomeActionCircle(
@@ -783,7 +815,10 @@ fun HomeScreen(
                             icon = Icons.Default.Call,
                             contentDescription = strings.callLogBtn,
                             badgeCount = 0,
-                            onClick = onOpenCallLog,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                onOpenCallLog()
+                            },
                             modifier = Modifier.testTag("home_call_log_button")
                         )
                         FrostedHomeActionCircle(
@@ -791,6 +826,7 @@ fun HomeScreen(
                             contentDescription = strings.notificationsBtn,
                             badgeCount = unreadNotifCount,
                             onClick = {
+                                playSound(AppSoundEffect.TAP)
                                 onMarkNotificationsRead()
                                 onOpenNotifications()
                             },
@@ -801,95 +837,44 @@ fun HomeScreen(
             }
         }
 
-        // Fullscreen Showcase Mode HUD: Owner pill + Spaced Download circle + Close circle (tap toggles visibility)
+        // Fullscreen Showcase Mode HUD: Unified with ZoomableImageViewer (Top-right Close + Bottom Owner & Save pills)
         AnimatedVisibility(
             visible = showShowcaseHud,
             enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180))
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize()
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(top = 12.dp, start = 14.dp, end = 14.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (currentShowcaseCover != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.62f),
-                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
-                            modifier = Modifier
-                                .height(46.dp)
-                                .testTag("home_showcase_owner_pill")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 14.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = currentShowcaseOwnerName,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { showSaveShowcaseConfirm = true },
-                            enabled = !isSavingShowcase,
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.62f))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                                .testTag("home_showcase_download_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = strings.savePhotoBtn,
-                                tint = Color.White,
-                                modifier = Modifier.size(21.dp)
-                            )
+            HeartViewerOverlayControls(
+                ownerName = if (currentShowcaseCover != null) currentShowcaseOwnerName else null,
+                onOwnerClick = if (currentShowcaseCover != null) {
+                    {
+                        playSound(AppSoundEffect.TAP)
+                        if (currentShowcaseCover.addedBy.equals("PARTNER", ignoreCase = true)) {
+                            showPartnerMiniProfile = true
+                        } else {
+                            showMyMiniProfile = true
                         }
                     }
-
-                    IconButton(
-                        onClick = {
-                            if (heartCurtainDirection == null) {
-                                heartCurtainDirection = "EXIT"
-                            }
-                        },
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                            .testTag("home_showcase_exit_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = strings.exitShowcaseBtn,
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                } else null,
+                closeText = strings.exitShowcaseBtn,
+                saveText = strings.savePhotoBtn,
+                isSaving = isSavingShowcase,
+                onSavePhoto = {
+                    if (!isSavingShowcase && currentShowcaseCover != null) {
+                        playSound(AppSoundEffect.TAP)
+                        showSaveShowcaseConfirm = true
                     }
-                }
-            }
+                },
+                onDismiss = {
+                    playSound(AppSoundEffect.TAP)
+                    if (heartCurtainDirection == null) {
+                        heartCurtainDirection = "EXIT"
+                    }
+                },
+                closeTestTag = "home_showcase_exit_button",
+                ownerTestTag = "home_showcase_owner_pill",
+                saveTestTag = "home_showcase_download_button"
+            )
         }
 
         // 1-second animated heart curtain when entering or exiting Showcase mode
@@ -901,6 +886,27 @@ fun HomeScreen(
             onFinished = {
                 heartCurtainDirection = null
             }
+        )
+    }
+
+    // Zoomable Image Dialog (rendered BEFORE MiniProfilePopupDialog so clicking Owner stacks popup cleanly on top)
+    zoomImageModel?.let { model ->
+        ZoomableImageDialog(
+            imageModel = model,
+            contentDescription = if (zoomImageIsPartner) partnerDisplay else myDisplay,
+            ownerName = if (zoomImageIsPartner) partnerDisplay else myDisplay,
+            onOwnerClick = {
+                if (zoomImageIsPartner) showPartnerMiniProfile = true else showMyMiniProfile = true
+            },
+            closeText = strings.closeBtn,
+            saveText = strings.savePhotoBtn,
+            confirmSaveTitle = strings.savePhotoConfirmTitle,
+            confirmSaveBody = strings.savePhotoConfirmBody,
+            confirmSaveYesText = strings.saveBtn,
+            confirmSaveCancelText = strings.cancelBtn,
+            savedSuccessText = strings.photoSavedMsg,
+            saveFailedText = strings.photoSaveFailedMsg,
+            onDismiss = { zoomImageModel = null }
         )
     }
 
@@ -937,11 +943,16 @@ fun HomeScreen(
             onTapPhotoZoom = {
                 settings.myAvatarPath?.let { path ->
                     val f = File(path)
-                    if (f.exists()) zoomImageModel = f
+                    if (f.exists()) {
+                        showMyMiniProfile = false
+                        zoomImageIsPartner = false
+                        zoomImageModel = f
+                    }
                 }
             },
             onPrimaryAction = {
                 showMyMiniProfile = false
+                if (isShowcaseMode) onSetShowcaseMode(false)
                 onRequestOpenEditProfile()
             },
             onDismiss = { showMyMiniProfile = false }
@@ -980,7 +991,11 @@ fun HomeScreen(
             onTapPhotoZoom = {
                 settings.partnerAvatarPath?.let { path ->
                     val f = File(path)
-                    if (f.exists()) zoomImageModel = f
+                    if (f.exists()) {
+                        showPartnerMiniProfile = false
+                        zoomImageIsPartner = true
+                        zoomImageModel = f
+                    }
                 }
             },
             onPrimaryAction = {
@@ -1030,9 +1045,10 @@ fun HomeScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showPartnerCallTypeDialog = false }) {
-                    Text(strings.cancelBtn)
-                }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showPartnerCallTypeDialog = false }
+                )
             }
         )
     }
@@ -1045,6 +1061,8 @@ fun HomeScreen(
             confirmButton = {
                 Button(
                     enabled = !isSavingShowcase,
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         isSavingShowcase = true
                         val filePath = currentShowcaseCover.path
@@ -1052,6 +1070,7 @@ fun HomeScreen(
                             val saved = saveCoverFileToGallery(context, filePath)
                             isSavingShowcase = false
                             showSaveShowcaseConfirm = false
+                            if (saved) playSound(AppSoundEffect.PHOTO_SAVED)
                             Toast.makeText(
                                 context,
                                 if (saved) strings.photoSavedMsg else strings.photoSaveFailedMsg,
@@ -1064,12 +1083,11 @@ fun HomeScreen(
                 }
             },
             dismissButton = {
-                TextButton(
+                CircularCancelButton(
+                    text = strings.cancelBtn,
                     enabled = !isSavingShowcase,
                     onClick = { showSaveShowcaseConfirm = false }
-                ) {
-                    Text(strings.cancelBtn)
-                }
+                )
             }
         )
     }
@@ -1152,7 +1170,7 @@ fun HomeScreen(
                                             .padding(5.dp)
                                             .size(26.dp)
                                             .clip(CircleShape)
-                                            .clickable { onRemoveCoverPhoto(entry.id) }
+                                            .clickable { pendingDeleteCoverId = entry.id }
                                     ) {
                                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                             Icon(
@@ -1235,8 +1253,7 @@ fun HomeScreen(
 
                     OutlinedButton(
                         onClick = {
-                            onResetCover()
-                            showDecorateDialog = false
+                            showConfirmResetCover = true
                         },
                         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
                         shape = RoundedCornerShape(14.dp),
@@ -1251,7 +1268,67 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showDecorateDialog = false }) { Text(strings.closeBtn) }
+                Button(
+                    shape = CircleShape,
+                    onClick = { showDecorateDialog = false }
+                ) { Text(strings.closeBtn) }
+            }
+        )
+    }
+
+    pendingDeleteCoverId?.let { coverId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCoverId = null },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteCoverConfirmBody) },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    onClick = {
+                        onRemoveCoverPhoto(coverId)
+                        pendingDeleteCoverId = null
+                    }
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteCoverId = null }
+                )
+            }
+        )
+    }
+
+    if (showConfirmResetCover) {
+        AlertDialog(
+            onDismissRequest = { showConfirmResetCover = false },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.resetCoverConfirmBody) },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    onClick = {
+                        onResetCover()
+                        showConfirmResetCover = false
+                        showDecorateDialog = false
+                    }
+                ) { Text(strings.deleteBtn) }
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showConfirmResetCover = false }
+                )
             }
         )
     }
@@ -1364,6 +1441,8 @@ fun HomeScreen(
             },
             confirmButton = {
                 Button(
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         showSpecialDayPicker = false
                         onOpenCalendarTab()
@@ -1373,26 +1452,11 @@ fun HomeScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSpecialDayPicker = false }) {
-                    Text(strings.closeBtn)
-                }
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = { showSpecialDayPicker = false }
+                )
             }
-        )
-    }
-
-    zoomImageModel?.let { model ->
-        ZoomableImageDialog(
-            imageModel = model,
-            contentDescription = myDisplay,
-            closeText = strings.closeBtn,
-            saveText = strings.savePhotoBtn,
-            confirmSaveTitle = strings.savePhotoConfirmTitle,
-            confirmSaveBody = strings.savePhotoConfirmBody,
-            confirmSaveYesText = strings.saveBtn,
-            confirmSaveCancelText = strings.cancelBtn,
-            savedSuccessText = strings.photoSavedMsg,
-            saveFailedText = strings.photoSaveFailedMsg,
-            onDismiss = { zoomImageModel = null }
         )
     }
 }

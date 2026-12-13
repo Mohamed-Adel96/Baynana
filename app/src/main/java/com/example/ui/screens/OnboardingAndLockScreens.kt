@@ -177,6 +177,7 @@ import com.example.core.p2p.P2pUiState
 import com.example.core.p2p.SasPromptState
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
+import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
@@ -1040,6 +1041,8 @@ fun OnboardingChoiceScreen(
             confirmButton = {
                 Button(
                     enabled = importPassword.isNotEmpty() && !isImporting,
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         errorMessage = null
                         isImporting = true
@@ -1066,10 +1069,11 @@ fun OnboardingChoiceScreen(
                 }
             },
             dismissButton = {
-                TextButton(
+                CircularCancelButton(
+                    text = strings.cancelBtn,
                     enabled = !isImporting,
                     onClick = { pendingImportUri = null }
-                ) { Text(strings.cancelBtn) }
+                )
             }
         )
     }
@@ -1490,7 +1494,9 @@ fun ProfileSetupScreen(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         dpState.selectedDateMillis?.let {
                             birthdayEpochDay = EpochDayUtils.datePickerMillisToEpochDay(it)
@@ -1500,7 +1506,10 @@ fun ProfileSetupScreen(
                 ) { Text(strings.saveBtn) }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancelBtn) }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showDatePicker = false }
+                )
             }
         ) { DatePicker(state = dpState) }
     }
@@ -1988,23 +1997,27 @@ fun SasVerificationDialog(
         confirmButton = {
             Button(
                 enabled = partnerCodeInput.length == 15,
+                shape = CircleShape,
                 onClick = {
                     if (!onVerifyPartnerCode(partnerCodeInput)) {
                         showMismatchErr = true
                     }
                 },
-                modifier = Modifier.testTag("sas_confirm_button")
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag("sas_confirm_button")
             ) {
                 Text(strings.verifyPairBtn)
             }
         },
         dismissButton = {
-            TextButton(
+            CircularCancelButton(
+                text = strings.sasReject,
+                borderColor = themeColor.copy(alpha = 0.72f),
+                contentColor = themeColor,
                 onClick = onReject,
                 modifier = Modifier.testTag("sas_reject_button")
-            ) {
-                Text(strings.sasReject, color = themeColor)
-            }
+            )
         }
     )
 }
@@ -2773,8 +2786,11 @@ fun QrCameraScannerBox(
                 .height(240.dp)
                 .clip(RoundedCornerShape(18.dp))
         )
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onCancel) { Text(cancelText) }
+        Spacer(Modifier.height(10.dp))
+        CircularCancelButton(
+            text = cancelText,
+            onClick = onCancel
+        )
     }
 }
 

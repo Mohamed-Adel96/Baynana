@@ -162,7 +162,20 @@ class LocalWebPortalServer(
         tempUnit: String
     ) -> Unit = { _, _, _, _, _, _, _ -> },
     private val onEditChatMessage: (id: String, newText: String) -> Unit = { _, _ -> },
-    private val onDeleteCallLogs: (List<String>) -> Unit = {}
+    private val onDeleteCallLogs: (List<String>) -> Unit = {},
+    private val isPartnerTypingProvider: () -> Boolean = { false },
+    private val onSendTyping: (Boolean) -> Unit = {},
+    private val onSetFloatingHearts: (Boolean) -> Unit = {},
+    private val onSendMediaBatchWeb: (items: List<Pair<String, Boolean>>, caption: String, replyToId: String?) -> Unit = { _, _, _ -> },
+    private val onDeleteBatchMediaItems: (msgId: String, itemIds: Set<String>) -> Unit = { _, _ -> },
+    private val onUpdateSoundEffects: (Boolean) -> Unit = {},
+    private val onDeleteMemories: (List<String>) -> Unit = { ids -> ids.forEach(onDeleteMemory) },
+    private val onDeleteAlbumsByIds: (List<String>) -> Unit = { ids -> ids.forEach(onDeleteAlbumById) },
+    private val onDeleteNotes: (List<String>) -> Unit = { ids -> ids.forEach(onDeleteNote) },
+    private val onDeleteLoveLetters: (List<String>) -> Unit = {},
+    private val onDeleteNotifications: (List<String>) -> Unit = {},
+    private val onRemoveHomeCover: (String) -> Unit = {},
+    private val onUpdateStickerSuggestions: (Boolean) -> Unit = {}
 ) {
     private val random = SecureRandom()
     private val pendingQueue = ConcurrentHashMap<String, WebApprovalRequest>()
@@ -480,14 +493,25 @@ class LocalWebPortalServer(
 
     private fun routeRequest(req: ParsedHttpRequest, out: OutputStream) {
         when {
-            req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> {
+            req.method == "GET" && (req.path == "/app" || req.path == "/app/") -> {
                 writeHtmlResponse(out, 200, buildWebPortalHtml())
+            }
+            req.method == "GET" && WebSitePages.isSitePath(req.path) -> {
+                val sitePage = loadSitePageAsset(req.path)
+                if (sitePage != null) {
+                    writeHtmlResponse(out, 200, sitePage)
+                } else {
+                    writeHtmlResponse(out, 200, WebSitePages.render(req.path, isArabicProvider(), buildSiteStickersJson()))
+                }
             }
             req.method == "GET" && (req.path == "/logo.svg" || req.path == "/favicon.ico") -> {
                 writeBytesResponse(out, 200, "image/svg+xml; charset=utf-8", BAYNANA_LOGO_SVG.toByteArray(Charsets.UTF_8))
             }
             req.method == "GET" && req.path.startsWith("/zodiac/") -> {
                 handleGetZodiacIcon(req, out)
+            }
+            req.method == "GET" && req.path.startsWith("/site/") -> {
+                handleGetSiteAsset(req, out)
             }
             req.method == "GET" && req.path.startsWith("/sticker/") -> {
                 handleGetStickerAsset(req, out)
@@ -530,8 +554,12 @@ class LocalWebPortalServer(
                     req.method == "POST" && req.path == "/api/call-logs/delete" -> handlePostCallLogsDelete(req, out)
                     req.method == "GET" && req.path == "/api/media" -> handleGetMedia(req, out)
                     req.method == "POST" && req.path == "/api/chat/send" -> handlePostChat(req, out)
+                    req.method == "POST" && req.path == "/api/chat/typing" -> handlePostChatTyping(req, out)
                     req.method == "POST" && req.path == "/api/chat/upload" -> handlePostChatUpload(req, out)
+                    req.method == "POST" && req.path == "/api/chat/upload-batch" -> handlePostChatUploadBatch(req, out)
                     req.method == "POST" && req.path == "/api/chat/action" -> handlePostChatAction(req, out)
+                    req.method == "POST" && req.path == "/api/home/floating-hearts" -> handlePostHomeFloatingHearts(req, out)
+                    req.method == "POST" && req.path == "/api/home/cover/delete" -> handlePostHomeCoverDelete(req, out)
                     req.method == "POST" && req.path == "/api/heart-pulse" -> {
                         onSendHeartPulse()
                         writeJsonResponse(out, 200, JSONObject().put("ok", true))
@@ -548,12 +576,15 @@ class LocalWebPortalServer(
                     req.method == "POST" && req.path == "/api/calendar/holidays" -> handlePostHolidayToggle(req, out)
                     req.method == "POST" && req.path == "/api/letter/send" -> handlePostLetterSend(req, out)
                     req.method == "POST" && req.path == "/api/letter/open" -> handlePostLetterOpen(req, out)
+                    req.method == "POST" && req.path == "/api/letter/delete" -> handlePostLetterDelete(req, out)
                     req.method == "POST" && req.path == "/api/profile/update" -> handlePostProfileUpdate(req, out)
                     req.method == "POST" && req.path == "/api/settings/update" -> handlePostAlertSettingsUpdate(req, out)
+                    req.method == "POST" && req.path == "/api/web-sessions/revoke" -> handlePostWebSessionRevoke(req, out)
                     req.method == "POST" && req.path == "/api/notifications/clear" -> {
                         onClearNotifications()
                         writeJsonResponse(out, 200, JSONObject().put("ok", true))
                     }
+                    req.method == "POST" && req.path == "/api/notifications/delete" -> handlePostNotificationsDelete(req, out)
                     req.method == "POST" && req.path == "/api/notifications/read" -> {
                         onMarkNotificationsRead()
                         writeJsonResponse(out, 200, JSONObject().put("ok", true))
@@ -811,6 +842,38 @@ class LocalWebPortalServer(
         writeBytesResponse(out, 200, "image/png", bytes)
     }
 
+    /**
+     * The public site pages (same design as the standalone website) are pre-built self-contained HTML files in
+     * assets/site/pages/. If one is missing, the built-in Kotlin version (WebSitePages) is used instead.
+     */
+    private fun loadSitePageAsset(path: String): String? {
+        var p = path.substringBefore('?')
+        if (p == "/index.html") p = "/"
+        if (p.length > 1) p = p.trimEnd('/')
+        val name = if (p == "/") "index" else p.removePrefix("/").removeSuffix(".html")
+        if (!name.matches(Regex("^[a-z-]{3,20}$"))) return null
+        return runCatching {
+            context.assets.open("site/pages/" + name + ".html").use { String(it.readBytes(), Charsets.UTF_8) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /** Real app screenshots for the public site pages (assets/site/NAME.webp). Strict file-name whitelist. */
+    private fun handleGetSiteAsset(req: ParsedHttpRequest, out: OutputStream) {
+        val file = req.path.removePrefix("/site/").lowercase(Locale.US)
+        if (!file.matches(Regex("^[a-z]{3,12}\\.webp$"))) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        val bytes = runCatching {
+            context.assets.open("site/" + file).use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        writeBytesResponse(out, 200, "image/webp", bytes)
+    }
+
     private fun handleGetStickerAsset(req: ParsedHttpRequest, out: OutputStream) {
         val parts = req.path.removePrefix("/sticker/").split('/')
         if (parts.size != 3) {
@@ -835,6 +898,30 @@ class LocalWebPortalServer(
             return
         }
         writeBytesResponse(out, 200, "image/webp", bytes)
+    }
+
+    /** Compact public sticker list for the marketing site gallery (no auth needed, same data as /sticker/ files). */
+    private fun buildSiteStickersJson(): String {
+        return try {
+            RomanticStickerCatalog.ensureLoaded(context)
+            val arr = JSONArray()
+            for (stk in RomanticStickerCatalog.allStickers) {
+                val urlAr = stk.assetPathAr?.takeIf { it.isNotBlank() }?.let { "/sticker/" + it.removePrefix("stickers/") } ?: ""
+                val urlEn = stk.assetPathEn?.takeIf { it.isNotBlank() }?.let { "/sticker/" + it.removePrefix("stickers/") } ?: ""
+                if (urlAr.isEmpty() && urlEn.isEmpty()) continue
+                arr.put(
+                    JSONObject()
+                        .put("u", urlAr)
+                        .put("ue", urlEn)
+                        .put("a", if (stk.isAnimatedWebp) 1 else 0)
+                        .put("l", stk.labelAr)
+                        .put("le", stk.labelEn)
+                )
+            }
+            arr.toString()
+        } catch (e: Exception) {
+            "[]"
+        }
     }
 
     private fun handleGetStickers(out: OutputStream) {
@@ -946,6 +1033,7 @@ class LocalWebPortalServer(
                             .put("id", cov.id)
                             .put("addedBy", cov.addedBy)
                             .put("ownerLabel", if (cov.addedBy == "ME") meDisplay else partnerDisplay)
+                            .put("ownerIsPartner", cov.addedBy != "ME")
                             .put("url", "/api/media?type=cover&id=${cov.id}")
                     )
                 }
@@ -1171,6 +1259,9 @@ class LocalWebPortalServer(
                 .put("appTitle", if (isAr) "بيننا" else "Baynana")
                 .put("isDaytime", isDaytime)
                 .put("partnerOnline", isPartnerOnlineProvider())
+                .put("partnerTyping", isPartnerTypingProvider())
+                .put("floatingHomeHeartsEnabled", s.floatingHomeHeartsEnabled)
+                .put("soundEffectsEnabled", s.soundEffectsEnabled)
                 .put("themeMode", s.themeMode.name)
                 .put("languageMode", s.languageMode.name)
                 .put("temperatureUnit", s.temperatureUnit)
@@ -1183,6 +1274,8 @@ class LocalWebPortalServer(
                         .put("nickname", s.myNickname)
                         .put("name", formatNameWithNickname(s.myDisplayName, s.myNickname, "Me"))
                         .put("gender", s.myGender)
+                        .put("age", s.myAge ?: JSONObject.NULL)
+                        .put("birthdayText", s.myBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) } ?: "")
                         .put("zodiac", buildZodiacJson(s.myBirthdayEpochDay))
                         .put("mood", s.myMood)
                         .put("statusMessage", s.myStatusMessage)
@@ -1209,6 +1302,8 @@ class LocalWebPortalServer(
                         .put("name", formatNameWithNickname(partnerBaseName, partnerNicknameArg, "Partner"))
                         .put("customNickname", s.partnerCustomNickname)
                         .put("gender", s.partnerGender)
+                        .put("age", s.partnerAge ?: JSONObject.NULL)
+                        .put("birthdayText", s.partnerBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) } ?: "")
                         .put("zodiac", buildZodiacJson(s.partnerBirthdayEpochDay))
                         .put("mood", s.partnerMood)
                         .put("statusMessage", s.partnerStatusMessage)
@@ -1246,6 +1341,10 @@ class LocalWebPortalServer(
                         .put("notifyHeartPulse", s.notifyHeartPulse)
                         .put("loginAlertEnabled", s.loginAlertEnabled)
                         .put("previewDayCountInNotif", s.previewDayCountInNotif)
+                        .put("soundEffectsEnabled", s.soundEffectsEnabled)
+                        .put("stickerSuggestionsEnabled", s.stickerSuggestionsEnabled)
+                        .put("pinLockEnabled", s.pinLockEnabled)
+                        .put("biometricLockEnabled", s.biometricLockEnabled)
                         .put("temperatureUnit", s.temperatureUnit)
                 )
                 .put(
@@ -1253,6 +1352,22 @@ class LocalWebPortalServer(
                     JSONObject()
                         .put("registeredText", if (s.firstRegisteredAt > 0L) EpochDayUtils.formatDateTime12h(s.firstRegisteredAt, isAr) else "—")
                         .put("lastAccessText", if (s.lastAccessAt > 0L) EpochDayUtils.formatDateTime12h(s.lastAccessAt, isAr) else "—")
+                )
+                .put(
+                    "trustedWebDevices",
+                    JSONArray().apply {
+                        for (dev in s.trustedWebDevices) {
+                            put(
+                                JSONObject()
+                                    .put("id", dev.id)
+                                    .put("deviceName", dev.deviceName)
+                                    .put("browserName", dev.browserName)
+                                    .put("clientIp", dev.clientIp)
+                                    .put("tokenHash", dev.tokenHash)
+                                    .put("lastSeenText", EpochDayUtils.formatDateTime12h(dev.lastSeenAt, isAr))
+                            )
+                        }
+                    }
                 )
                 .put("governorates", govJson)
                 .put("emojiCategories", emojiCatsJson)
@@ -1326,6 +1441,20 @@ class LocalWebPortalServer(
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
+    private fun handlePostChatTyping(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val typing = json?.optBoolean("typing", false) ?: false
+        onSendTyping(typing)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handlePostHomeFloatingHearts(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val enabled = json?.optBoolean("enabled", false) ?: false
+        onSetFloatingHearts(enabled)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
     private fun handlePostChatUpload(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val rawName = json?.optString("fileName", "upload.bin").orEmpty()
@@ -1354,6 +1483,44 @@ class LocalWebPortalServer(
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
+    private fun handlePostChatUploadBatch(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull() ?: run {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Invalid batch payload"))
+            return
+        }
+        val arr = json.optJSONArray("items")
+        if (arr == null || arr.length() == 0 || arr.length() > 24) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Invalid batch items"))
+            return
+        }
+        val caption = json.optString("caption", "").trim().take(2000)
+        val replyToId = json.optString("replyToId", "").trim().takeIf { it.isNotBlank() }
+        val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
+        val allowedRoot = mediaDir.canonicalPath + File.separator
+        val savedItems = ArrayList<Pair<String, Boolean>>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val rawName = obj.optString("fileName", "media_$i.jpg")
+            val mime = obj.optString("mimeType", "").lowercase(Locale.US)
+            val rawB64 = obj.optString("base64", "")
+            val b64 = rawB64.substringAfter("base64,", rawB64)
+            val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+            if (bytes == null || bytes.isEmpty() || bytes.size > 10 * 1024 * 1024) continue
+            val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "media_$i.jpg" }.take(64)
+            val isVideo = mime.startsWith("video/") || safeName.endsWith(".mp4", true) || safeName.endsWith(".webm", true)
+            val destFile = File(mediaDir, "web_batch_${System.currentTimeMillis()}_${i}_$safeName")
+            if (!destFile.canonicalPath.startsWith(allowedRoot)) continue
+            destFile.writeBytes(bytes)
+            savedItems.add(destFile.absolutePath to isVideo)
+        }
+        if (savedItems.isEmpty()) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "No valid media files"))
+            return
+        }
+        onSendMediaBatchWeb(savedItems, caption, replyToId)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
     private fun handlePostChatAction(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val action = json?.optString("action", "").orEmpty()
@@ -1375,6 +1542,21 @@ class LocalWebPortalServer(
             "recall" -> ids.forEach { onRecallChatMessage(it) }
             "favorite" -> ids.forEach { onToggleChatFavorite(it) }
             "delete" -> ids.forEach { onDeleteChatLocal(it) }
+            "delete_batch_items" -> {
+                val itemArr = json?.optJSONArray("itemIds")
+                val itemSet = LinkedHashSet<String>()
+                if (itemArr != null) {
+                    for (i in 0 until itemArr.length()) {
+                        val itId = itemArr.optString(i).trim()
+                        if (itId.isNotBlank()) itemSet.add(itId)
+                    }
+                }
+                if (itemSet.isEmpty()) {
+                    writeJsonResponse(out, 400, JSONObject().put("error", "Missing itemIds"))
+                    return
+                }
+                onDeleteBatchMediaItems(ids.first(), itemSet)
+            }
             "edit" -> {
                 val newText = json?.optString("text", "")?.trim().orEmpty()
                 if (newText.isBlank() || newText.length > 4000) {
@@ -1447,17 +1629,31 @@ class LocalWebPortalServer(
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
+    private fun extractIdsFromJson(json: JSONObject?): List<String> {
+        val ids = ArrayList<String>()
+        val singleId = json?.optString("id", "")?.trim().orEmpty()
+        if (singleId.isNotBlank()) ids.add(singleId)
+        val arr = json?.optJSONArray("ids")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotBlank() && !ids.contains(item)) ids.add(item)
+            }
+        }
+        return ids
+    }
+
     private fun handlePostMemoryAction(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val action = json?.optString("action", "").orEmpty()
-        val id = json?.optString("id", "").orEmpty()
-        if (id.isBlank()) {
+        val ids = extractIdsFromJson(json)
+        if (ids.isEmpty()) {
             writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
             return
         }
         when (action) {
-            "favorite" -> onToggleMemoryFavorite(id)
-            "delete" -> onDeleteMemory(id)
+            "favorite" -> ids.forEach { onToggleMemoryFavorite(it) }
+            "delete" -> onDeleteMemories(ids)
             else -> {
                 writeJsonResponse(out, 400, JSONObject().put("error", "Unknown action"))
                 return
@@ -1480,12 +1676,12 @@ class LocalWebPortalServer(
 
     private fun handlePostAlbumDelete(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
-        val id = json?.optString("id", "").orEmpty()
-        if (id.isBlank()) {
+        val ids = extractIdsFromJson(json)
+        if (ids.isEmpty()) {
             writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
             return
         }
-        onDeleteAlbumById(id)
+        onDeleteAlbumsByIds(ids)
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
@@ -1507,14 +1703,14 @@ class LocalWebPortalServer(
     private fun handlePostNoteAction(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val action = json?.optString("action", "").orEmpty()
-        val id = json?.optString("id", "").orEmpty()
-        if (id.isBlank()) {
+        val ids = extractIdsFromJson(json)
+        if (ids.isEmpty()) {
             writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
             return
         }
         when (action) {
-            "favorite" -> onToggleNoteFavorite(id)
-            "delete" -> onDeleteNote(id)
+            "favorite" -> ids.forEach { onToggleNoteFavorite(it) }
+            "delete" -> onDeleteNotes(ids)
             else -> {
                 writeJsonResponse(out, 400, JSONObject().put("error", "Unknown action"))
                 return
@@ -1588,6 +1784,60 @@ class LocalWebPortalServer(
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
+    private fun handlePostLetterDelete(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val ids = extractIdsFromJson(json)
+        if (ids.isEmpty()) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
+            return
+        }
+        onDeleteLoveLetters(ids)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handlePostNotificationsDelete(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val ids = extractIdsFromJson(json)
+        if (ids.isEmpty()) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
+            return
+        }
+        onDeleteNotifications(ids)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handlePostHomeCoverDelete(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val ids = extractIdsFromJson(json)
+        if (ids.isEmpty()) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Missing id"))
+            return
+        }
+        ids.forEach { onRemoveHomeCover(it) }
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handlePostWebSessionRevoke(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val revokeAll = json?.optBoolean("all", false) ?: false
+        if (revokeAll) {
+            revokeAllSessionsAndPending()
+            writeJsonResponse(out, 200, JSONObject().put("ok", true))
+            return
+        }
+        val tokenHash = json?.optString("tokenHash", "")?.trim().orEmpty()
+        val devId = json?.optString("id", "")?.trim().orEmpty()
+        if (tokenHash.isNotBlank()) {
+            revokeTokenHash(tokenHash)
+        } else if (devId.isNotBlank()) {
+            runBlocking(Dispatchers.IO) { prefs.removeTrustedWebDevice(devId) }
+        } else {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Missing target"))
+            return
+        }
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
     private fun handlePostCalendarPin(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val id = json?.optString("id", "")?.trim().orEmpty()
@@ -1653,6 +1903,12 @@ class LocalWebPortalServer(
         val tempUnitRaw = json.optString("temperatureUnit", current.temperatureUnit).uppercase(Locale.US)
         val tempUnit = if (tempUnitRaw == "F") "F" else "C"
         onUpdateAlertSettings(notifyChat, notifyCalls, notifyCal, notifyHeart, loginAlert, previewDay, tempUnit)
+        if (json.has("soundEffectsEnabled")) {
+            onUpdateSoundEffects(json.optBoolean("soundEffectsEnabled", current.soundEffectsEnabled))
+        }
+        if (json.has("stickerSuggestionsEnabled")) {
+            onUpdateStickerSuggestions(json.optBoolean("stickerSuggestionsEnabled", current.stickerSuggestionsEnabled))
+        }
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
@@ -1840,6 +2096,7 @@ class LocalWebPortalServer(
         val langAttr = if (arabicDefault) "ar" else "en"
         val dirAttr = if (arabicDefault) "rtl" else "ltr"
         val initialTitle = if (arabicDefault) "بيننا" else "Baynana"
+        val backLabel = if (arabicDefault) "← موقع بيننا" else "← Baynana site"
         return """<!DOCTYPE html>
 <html lang="$langAttr" dir="$dirAttr">
 <head>
@@ -1891,9 +2148,9 @@ class LocalWebPortalServer(
   .center-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 24px; padding: 20px; box-shadow: 0 10px 30px rgba(200,75,110,0.08); }
   .auth-card { max-width: 480px; width: 100%; text-align: center; }
-  .badge-circle { width: 78px; height: 78px; border-radius: 24px; overflow: hidden; display: flex; align-items: center; justify-content: center; margin: 0 auto 14px; box-shadow: 0 8px 22px rgba(164,74,92,0.28); }
-  .badge-circle img { width: 100%; height: 100%; display: block; }
-  .brand-logo { width: 42px; height: 42px; border-radius: 14px; flex-shrink: 0; box-shadow: 0 4px 12px rgba(164,74,92,0.22); }
+  .badge-circle { width: 84px; height: 84px; border-radius: 50%; overflow: visible; display: flex; align-items: center; justify-content: center; margin: 0 auto 14px; background: radial-gradient(circle, rgba(244,114,182,0.22) 0%, transparent 72%); }
+  .auth-hearts-svg { width: 82px; height: 82px; display: block; filter: drop-shadow(0 8px 18px rgba(200,75,110,0.28)); }
+  .brand-logo { width: 42px; height: 42px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
   .intro-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin: 10px 0 14px; }
   .intro-chip { background: var(--surface-var); color: var(--primary-dark); padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
   .qr-box { margin: 12px auto; padding: 12px; background: #FFFDFC; border: 1.5px solid var(--border); border-radius: 18px; display: inline-flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -1902,26 +2159,100 @@ class LocalWebPortalServer(
   p { margin: 4px 0 10px; color: var(--muted); line-height: 1.45; }
   .pin-input { width: 100%; max-width: 240px; font-size: 28px; letter-spacing: 8px; text-align: center; padding: 12px; border-radius: 16px; border: 2px solid var(--border); outline: none; margin: 10px auto; display: block; background: var(--bg); color: var(--text); }
   .pin-input:focus { border-color: var(--primary); }
-  .btn { background: var(--primary); color: #fff; border: none; border-radius: 14px; padding: 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; }
-  .btn:hover { opacity: 0.9; }
+  .btn { background: var(--primary); color: #fff; border: none; border-radius: 999px; padding: 10px 18px; font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.25; transition: transform .12s, opacity .15s; }
+  .btn:hover { opacity: 0.92; }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-  .btn-outline { background: transparent; color: var(--primary); border: 1.5px solid var(--primary); border-radius: 14px; padding: 8px 13px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn-outline { background: transparent; color: var(--primary); border: 1.5px solid var(--primary); border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.25; transition: background .15s; }
   .btn-outline:hover { background: var(--surface-var); }
-  .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 10px; }
+  .btn-cancel-pill { background: transparent; color: var(--text); border: 1.5px solid var(--border); border-radius: 999px; padding: 10px 20px; min-height: 44px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.25; transition: background .15s, border-color .15s; }
+  .btn-cancel-pill:hover { background: var(--surface-var); border-color: var(--primary); }
+  .btn-danger-pill { background: #DC2626; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; min-height: 44px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .btn-danger-pill:hover { opacity: 0.92; }
+  .btn-sm { padding: 6px 12px; font-size: 12px; min-height: 36px; border-radius: 999px; }
+  .modal-footer-spaced { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
   .err { color: #EF4444; font-size: 14px; margin-top: 8px; font-weight: 600; }
   .hidden { display: none !important; }
   .shell { max-width: 1040px; margin: 0 auto; padding: 14px; }
   .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
   .couple-pill { display: flex; align-items: center; gap: 10px; }
-  .avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 2.5px solid var(--primary); background: var(--surface-var); }
+  .avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 3px solid #F472B6; background: var(--surface-var); cursor: pointer; transition: transform .15s; }
+  .avatar:hover { transform: scale(1.06); }
   .avatar.partner-ring-online { border: 3px solid var(--online); }
-  .avatar.partner-ring-offline { border: 3px solid var(--border); }
+  .avatar.partner-ring-offline { border: 3px solid #F472B6; }
   .workspace { display: block; }
   .sidebar-nav { display: none; }
-  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
-  .tab-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 8px 14px; border-radius: 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
-  .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-  .main-pane { min-width: 0; }
+  .tabs { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
+  .tab-btn { background: var(--surface); border: 1.5px solid var(--border); color: var(--text); padding: 9px 14px; border-radius: 999px; font-weight: 700; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.25; vertical-align: middle; min-height: 40px; transition: all .15s; }
+  .tab-btn::before { content: '♥'; font-size: 11px; color: var(--muted); opacity: 0.55; }
+  .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); box-shadow: 0 4px 14px rgba(200,75,110,0.28); }
+  .tab-btn.active::before { color: #fff; opacity: 1; }
+  .main-pane { min-width: 0; position: relative; overflow-x: hidden; }
+  @keyframes slideInLtoR { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: translateX(0); } }
+  @keyframes slideInRtoL { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: translateX(0); } }
+  .anim-slide-forward { animation: slideInLtoR 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+  .anim-slide-back { animation: slideInRtoL 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+  .home-empty-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 18px 10px 8px; text-align: center; }
+  .home-empty-hearts { width: 92px; height: 74px; display: block; animation: pulseBeat 3.2s infinite ease-in-out; }
+  .floating-hearts-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+  .fheart { position: absolute; bottom: -40px; color: #F472B6; opacity: 0; animation: slowHeartFloat 8.5s linear infinite; user-select: none; }
+  @keyframes slowHeartFloat {
+    0% { transform: translateY(0) scale(0.75) rotate(-8deg); opacity: 0; }
+    15% { opacity: 0.72; }
+    80% { opacity: 0.58; }
+    100% { transform: translateY(-640px) scale(1.18) rotate(10deg); opacity: 0; }
+  }
+  @keyframes pulseBeat {
+    0%, 100% { transform: scale(0.92); opacity: 0.85; }
+    50% { transform: scale(1.06); opacity: 1; }
+  }
+  .seen-hearts { display: inline-flex; align-items: center; letter-spacing: -4px; font-size: 13px; font-weight: 800; margin-inline-start: 5px; user-select: none; }
+  .seen-hearts.read { color: #EC4899; }
+  .seen-hearts.sent { color: #9CA3AF; }
+  .typing-bubble { align-self: flex-start; background: var(--surface); border: 1.5px solid #F472B6; border-radius: 18px; padding: 8px 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--primary-dark); }
+  .typing-heart { display: inline-block; animation: pulseBeat 1.1s infinite ease-in-out; }
+  .msg-revealed-dt { font-size: 11px; font-weight: 700; color: var(--primary-dark); background: var(--surface-var); border-radius: 999px; padding: 3px 10px; margin-top: 6px; display: inline-block; }
+  .batch-preview-grid { display: grid; grid-template-columns: repeat(2, minmax(96px, 130px)); gap: 6px; margin-top: 4px; cursor: pointer; }
+  .batch-preview-tile { position: relative; border-radius: 12px; overflow: hidden; height: 108px; background: #140B0E; border: 1px solid var(--border); }
+  .batch-preview-tile img, .batch-preview-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .batch-more-overlay { position: absolute; inset: 0; background: rgba(15,8,12,0.62); color: #fff; font-weight: 800; font-size: 18px; display: flex; align-items: center; justify-content: center; }
+  .batch-vid-tag { position: absolute; top: 6px; left: 6px; background: rgba(15,8,12,0.75); color: #fff; border-radius: 999px; padding: 2px 7px; font-size: 11px; }
+  .video-thumb-wrap { position: relative; border-radius: 14px; overflow: hidden; background: #140B0E; cursor: pointer; border: 1px solid var(--border); }
+  .video-thumb-wrap video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+  .video-play-badge { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 48px; height: 48px; border-radius: 50%; background: rgba(200,75,110,0.88); color: #fff; border: 2px solid rgba(255,255,255,0.8); font-size: 19px; display: flex; align-items: center; justify-content: center; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,0.4); }
+  .sel-bar { padding: 10px 14px; margin-bottom: 10px; background: var(--surface-var); border-radius: 18px; border: 1px solid var(--border); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .sel-card { position: relative; transition: outline .12s, transform .12s; }
+  .sel-card.selected { outline: 2.5px solid var(--primary); }
+  .sel-badge { position: absolute; top: 10px; inset-inline-end: 10px; width: 26px; height: 26px; border-radius: 50%; background: rgba(20,11,14,0.55); color: #fff; font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; z-index: 3; }
+  .sel-card.selected .sel-badge { background: var(--primary); }
+  .web-modal-backdrop { position: fixed; inset: 0; background: rgba(15, 8, 12, 0.78); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1050; }
+  .web-modal-backdrop.top-modal { z-index: 1180; }
+  .web-modal-backdrop.confirm-modal { z-index: 1300; }
+  .web-modal-card { background: var(--surface); border: 1.5px solid var(--border); border-radius: 26px; padding: 20px; width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 50px rgba(0,0,0,0.38); }
+  .profile-popup-avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 3.5px solid #F472B6; margin: 0 auto 10px; display: block; cursor: zoom-in; background: var(--surface-var); }
+  .profile-popup-avatar.online { border-color: var(--online); }
+  .editor-canvas-wrap { position: relative; background: #140B0E; border-radius: 18px; overflow: hidden; display: flex; align-items: center; justify-content: center; touch-action: none; min-height: 260px; max-height: 54vh; margin: 10px 0; border: 1px solid var(--border); }
+  .editor-canvas-wrap canvas { max-width: 100%; max-height: 54vh; touch-action: none; display: block; }
+  .editor-toolbar-slot { min-height: 52px; display: flex; align-items: center; justify-content: center; margin-bottom: 8px; }
+  .btn-editor-pill { background: var(--surface); color: var(--primary-dark); border: 1.5px solid var(--primary); border-radius: 999px; padding: 8px 14px; min-height: 40px; font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background .15s; }
+  .btn-editor-pill.active { background: var(--primary); color: #fff; }
+  .editor-trash-zone { width: 100%; max-width: 340px; padding: 12px 20px; border-radius: 999px; border: 2px dashed #EF4444; background: rgba(239,68,68,0.12); color: #EF4444; font-weight: 800; font-size: 14px; text-align: center; transition: transform .15s, background .15s, color .15s; }
+  .editor-trash-zone.active { background: #DC2626; color: #fff; border-color: #DC2626; transform: scale(1.06); }
+  .settings-pill-btn { width: 100%; min-height: 52px; border-radius: 999px; padding: 12px 18px; background: var(--surface); border: 1.5px solid var(--border); color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; transition: background .15s, border-color .15s; }
+  .settings-pill-btn:hover { background: var(--surface-var); border-color: var(--primary); }
+  .settings-pill-btn.primary { background: var(--primary); color: #fff; border-color: var(--primary); justify-content: center; }
+  .settings-radio-pill { width: 100%; min-height: 48px; border-radius: 999px; padding: 10px 18px; background: var(--surface); border: 1.5px solid var(--border); color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
+  .settings-radio-pill.selected { background: var(--surface-var); border-color: var(--primary); color: var(--primary-dark); }
+  .settings-switch-pill { width: 100%; min-height: 48px; border-radius: 999px; padding: 10px 18px; background: var(--surface); border: 1.5px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .settings-topbar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .composer-thumb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 10px; margin: 10px 0; }
+  .composer-thumb-card { position: relative; border: 1.5px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--bg); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .composer-thumb-card img, .composer-thumb-card video { width: 100%; height: 104px; object-fit: cover; border-radius: 10px; }
+  .batch-modal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-top: 10px; }
+  .batch-modal-item { position: relative; border: 2px solid var(--border); border-radius: 16px; overflow: hidden; background: #140B0E; cursor: pointer; }
+  .batch-modal-item.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary); }
+  .batch-modal-item img, .batch-modal-item video { width: 100%; height: 210px; object-fit: cover; display: block; }
+  .batch-select-badge { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; z-index: 2; }
+  #profileForm .input-field, #profileForm select, #saveProfileWebBtn { border-radius: 999px; min-height: 48px; padding: 11px 18px; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
   .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
   .hero-stage { position: relative; background: #140B0E; border-radius: 20px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 260px; max-height: 480px; margin: 8px 0 10px; border: 1px solid var(--border); }
@@ -1932,8 +2263,9 @@ class LocalWebPortalServer(
   .hero-nav-next { right: 12px; }
   .hero-counter { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,11,14,0.75); color: #fff; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
   .hero-owner-bar { position: absolute; bottom: 10px; inset-inline-end: 12px; display: flex; align-items: center; gap: 10px; z-index: 3; }
-  .hero-owner-pill { background: rgba(20,11,14,0.78); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .hero-owner-pill { background: rgba(20,11,14,0.78); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; }
   .hero-dl-btn { background: rgba(200,75,110,0.92); color: #fff; border: 1.5px solid rgba(255,255,255,0.65); border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .hero-del-btn { background: rgba(185,28,28,0.9); color: #fff; border: 1.5px solid rgba(255,255,255,0.55); border-radius: 999px; padding: 6px 11px; font-size: 12px; font-weight: 700; cursor: pointer; }
   .hero-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
   .hero-thumb { height: 74px; min-width: 96px; border-radius: 12px; object-fit: cover; cursor: pointer; border: 2px solid transparent; opacity: 0.72; }
   .hero-thumb.active { border-color: var(--primary); opacity: 1; }
@@ -1941,7 +2273,7 @@ class LocalWebPortalServer(
   .pill { background: var(--surface-var); color: var(--primary-dark); padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
   .chat-box { max-height: 62vh; min-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--bg); border-radius: 18px; border: 1px solid var(--border); }
   .date-pill { align-self: center; background: var(--surface-var); color: var(--primary-dark); padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; margin: 4px 0; }
-  .bubble { max-width: 82%; padding: 10px 14px; border-radius: 18px; word-break: break-word; position: relative; transition: outline .12s; }
+  .bubble { max-width: 82%; padding: 10px 14px; border-radius: 18px; word-break: break-word; position: relative; transition: outline .12s, transform .14s ease; }
   .bubble.me { align-self: flex-end; background: var(--me-bubble); }
   .bubble.partner { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); }
   .bubble.selected { outline: 2.5px solid var(--primary); }
@@ -1957,7 +2289,7 @@ class LocalWebPortalServer(
   .row-wrap { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .chat-img { max-width: 240px; border-radius: 12px; margin-top: 6px; display: block; cursor: zoom-in; }
   .chat-sticker-img { width: 132px; height: 132px; object-fit: contain; display: block; border-radius: 14px; }
-  .chat-video { max-width: 260px; border-radius: 12px; margin-top: 6px; display: block; }
+  .chat-video-thumb { width: 240px; height: 160px; margin-top: 6px; }
   .web-sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 250px; overflow-y: auto; }
   .web-sticker-tile { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
   .web-sticker-tile:hover { background: var(--surface-var); border-color: var(--primary); }
@@ -1966,23 +2298,28 @@ class LocalWebPortalServer(
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
   .home-desktop-dock { display: none; margin-top: 16px; }
-  .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 999; overflow: hidden; }
-  .lightbox-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-  .lightbox img { max-width: 96vw; max-height: 86vh; width: auto; height: auto; border-radius: 14px; object-fit: contain; transition: transform .18s ease; cursor: zoom-in; }
-  .lightbox-close { position: fixed; top: 18px; inset-inline-end: 22px; background: var(--primary); color: #fff; border: 1.5px solid rgba(255,255,255,0.6); border-radius: 999px; width: 44px; height: 44px; font-size: 20px; font-weight: 700; cursor: pointer; z-index: 1001; }
-  .lightbox-zoom-bar { position: fixed; top: 18px; inset-inline-start: 22px; display: flex; gap: 8px; z-index: 1001; }
-  .lightbox-zoom-btn { background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 999px; width: 40px; height: 40px; font-size: 18px; font-weight: 700; cursor: pointer; }
+  .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000; overflow: hidden; }
+  .lightbox-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; touch-action: none; }
+  .lightbox img, .lightbox video { max-width: 96vw; max-height: 82vh; width: auto; height: auto; border-radius: 14px; object-fit: contain; transition: transform .14s ease; cursor: zoom-in; touch-action: none; user-select: none; }
+  .lightbox-video-wrap { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+  .lightbox-video-hud { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); width: min(92vw, 560px); background: rgba(20,11,14,0.82); border: 1px solid rgba(255,255,255,0.28); border-radius: 22px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; z-index: 1001; color: #fff; }
+  .lightbox-video-controls { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .lightbox-hud-btn { background: rgba(255,255,255,0.16); color: #fff; border: 1px solid rgba(255,255,255,0.4); border-radius: 999px; min-width: 44px; min-height: 38px; padding: 0 12px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+  .lightbox-hud-btn.primary { background: var(--primary); border-color: var(--primary); }
+  .lightbox-seek { width: 100%; accent-color: var(--primary); cursor: pointer; }
+  .lightbox-close { position: fixed; top: 18px; right: 22px; background: var(--primary); color: #fff; border: 1.5px solid rgba(255,255,255,0.65); border-radius: 999px; width: 48px; height: 48px; font-size: 20px; font-weight: 700; cursor: pointer; z-index: 1001; display: inline-flex; align-items: center; justify-content: center; }
   .lightbox-nav { position: fixed; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 999px; width: 52px; height: 52px; font-size: 28px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1001; }
   .lightbox-nav:hover { background: var(--primary); }
   .lightbox-prev { left: 18px; }
   .lightbox-next { right: 18px; }
-  .lightbox-bottom-bar { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; z-index: 1001; flex-wrap: wrap; justify-content: center; }
-  .lightbox-owner-pill { background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 40px; display: inline-flex; align-items: center; }
-  .lightbox-dl-btn { background: rgba(200,75,110,0.9); color: #fff; border: 1.5px solid rgba(255,255,255,0.55); padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 40px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-  .lightbox-counter { background: rgba(255,255,255,0.16); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 40px; display: inline-flex; align-items: center; }
+  .lightbox-bottom-bar { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; z-index: 1001; flex-wrap: wrap; justify-content: center; }
+  .lightbox-owner-pill { background: rgba(255,255,255,0.18); color: #fff; border: 1.5px solid rgba(255,255,255,0.5); padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .lightbox-owner-pill:hover { background: rgba(244,114,182,0.45); }
+  .lightbox-dl-btn { background: rgba(200,75,110,0.92); color: #fff; border: 1.5px solid rgba(255,255,255,0.55); padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 44px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .lightbox-counter { background: rgba(255,255,255,0.16); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; min-height: 44px; display: inline-flex; align-items: center; }
   .lightbox.hud-hidden .lightbox-hud { opacity: 0; pointer-events: none; transition: opacity .18s ease; }
   .lightbox .lightbox-hud { transition: opacity .18s ease; }
-  .heart-toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; padding: 12px 22px; border-radius: 999px; font-weight: 700; z-index: 998; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
+  .heart-toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; padding: 12px 22px; border-radius: 999px; font-weight: 700; z-index: 1400; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
   .emoji-drawer { margin-top: 10px; padding: 12px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 18px; }
   .emoji-cats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
   .emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 4px; max-height: 190px; overflow-y: auto; }
@@ -1997,7 +2334,7 @@ class LocalWebPortalServer(
   body.desktop-mode .tabs { display: none; }
   body.desktop-mode .workspace { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 18px; align-items: start; }
   body.desktop-mode .sidebar-nav { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 18px; }
-  body.desktop-mode .side-btn { width: 100%; text-align: start; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 16px; border-radius: 16px; font-size: 15px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
+  body.desktop-mode .side-btn { width: 100%; text-align: start; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 16px; border-radius: 999px; font-size: 15px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
   body.desktop-mode .side-btn:hover { background: var(--surface-var); }
   body.desktop-mode .side-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
   body.desktop-mode .chat-box { max-height: calc(100vh - 280px); min-height: 480px; }
@@ -2006,12 +2343,136 @@ class LocalWebPortalServer(
   body.desktop-mode .split-2col { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 18px; align-items: start; }
   body.desktop-mode .split-2col > * + * { margin-top: 0; }
   body.desktop-mode .home-desktop-dock { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.9fr); gap: 16px; }
+
+  /* ===== Baynana site look (matches the website served at "/") ===== */
+  :root { --bg: #FFF6F7; --surface: #FFFFFF; --surface-var: #FBEAEE; --primary: #B8485F; --primary-dark: #3A1520; --text: #3A1520; --muted: #85626D; --border: #EBCFD6; --me-bubble: #F8DDE3; --btn-ink: #FFF6F7; --shadow-soft: 0 10px 30px rgba(114,47,61,0.08); }
+  body.theme-dark { --bg: #150F14; --surface: #251A23; --surface-var: #1D141B; --primary: #E8A0AC; --primary-dark: #F7E9ED; --text: #F7E9ED; --muted: #BFA2AC; --border: #3B2A38; --me-bubble: #5A2A38; --btn-ink: #3A1520; --shadow-soft: 0 10px 30px rgba(0,0,0,0.3); }
+  body.theme-burgundy { --bg: #1E0D14; --surface: #2B131C; --surface-var: #451F2D; --primary: #E8A0AC; --primary-dark: #FBE3E8; --text: #FCEEF2; --muted: #DFBDC6; --border: #6E2D3E; --me-bubble: #6E2D3E; --btn-ink: #3A1520; --shadow-soft: 0 10px 30px rgba(0,0,0,0.35); }
+  * { font-family: "Segoe UI", Tahoma, system-ui, -apple-system, Roboto, sans-serif; }
+  body { line-height: 1.6; }
+  .card { border-radius: 22px; box-shadow: var(--shadow-soft); }
+  .btn { background: var(--primary); color: var(--btn-ink); border: 1.5px solid var(--primary); padding: 11px 22px; font-weight: 700; }
+  .btn:hover { opacity: 0.93; transform: translateY(-1px); }
+  .btn-outline { background: transparent; color: var(--primary); border: 1.5px solid var(--primary); padding: 9px 16px; font-weight: 700; }
+  .btn-outline:hover { background: var(--surface-var); }
+  .btn-sm { padding: 7px 14px; }
+  .tab-btn { background: transparent; color: var(--muted); border: 1px solid transparent; font-weight: 600; }
+  .tab-btn::before { content: none; }
+  .tab-btn:hover { color: var(--text); background: var(--surface); border-color: var(--border); }
+  .tab-btn.active { background: var(--primary); color: var(--btn-ink); border-color: var(--primary); box-shadow: none; }
+  body.desktop-mode .side-btn { background: transparent; color: var(--muted); border: 1px solid transparent; font-weight: 600; }
+  body.desktop-mode .side-btn:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
+  body.desktop-mode .side-btn.active { background: var(--primary); color: var(--btn-ink); border-color: var(--primary); }
+  .topbar { position: sticky; top: 8px; z-index: 30; backdrop-filter: blur(10px); }
+  .btn-editor-pill.active, .settings-pill-btn.primary, .batch-select-badge, .lightbox-close, .heart-toast { color: var(--btn-ink); }
+  .site-logo { width: 44px; height: 44px; border-radius: 50%; display: block; flex-shrink: 0; }
+  .site-logo-lg { width: 84px; height: 84px; border-radius: 50%; display: block; margin: 0 auto 6px; box-shadow: 0 8px 22px rgba(114,47,61,0.35); }
+  .badge-circle { background: none; }
+  .brand-logo { width: 44px; height: 44px; }
+  .intro-chip { background: var(--surface-var); color: var(--primary); border: 1px solid var(--border); font-weight: 700; }
+  .pin-input { border-radius: 18px; }
+  .site-back { display: inline-flex; margin-top: 12px; text-decoration: none; }
+  .pill { background: var(--surface-var); color: var(--primary); border-radius: 999px; }
+  .qr-box { background: #FFFFFF; }
+  .web-modal-card { border-radius: 22px; }
+
+  /* ===== WhatsApp Web / Messenger Web style chat ===== */
+  .wa-chat { padding: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 20px; }
+  .wa-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--surface-var); border-bottom: 1px solid var(--border); }
+  .wa-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--surface); border: 2px solid var(--primary); flex-shrink: 0; }
+  .wa-head-info { flex: 1; min-width: 0; }
+  .wa-name { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wa-status { font-size: 12px; color: var(--muted); min-height: 16px; }
+  .wa-head-actions { display: flex; gap: 4px; }
+  .wa-icon { width: 40px; height: 40px; min-width: 40px; border-radius: 50%; border: none; background: transparent; color: var(--muted); font-size: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0; transition: background .15s; }
+  .wa-icon::before { content: attr(data-ico); font-size: 20px; line-height: 1; }
+  .wa-icon:hover { background: var(--surface); }
+  .wa-icon.btn { background: var(--primary); color: var(--btn-ink); }
+  .wa-searchbar { padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  #chatSearchInput { border-radius: 999px; background: var(--surface-var); border: 1px solid transparent; padding: 9px 16px; min-width: 0; width: 100%; }
+  #chatSearchInput:focus { border-color: var(--primary); }
+  #tabChat .sel-bar { margin: 0; border-radius: 0; }
+  #tabChat .chat-box { border: none; border-radius: 0; max-height: none; height: 58vh; min-height: 340px; padding: 16px 14px; gap: 6px; background-color: var(--bg); background-image: radial-gradient(var(--border) 1px, transparent 1.6px); background-size: 24px 24px; }
+  body.desktop-mode #tabChat .chat-box { height: calc(100vh - 330px); min-height: 440px; max-height: none; }
+  #tabChat .bubble { max-width: 74%; padding: 8px 12px 6px; border-radius: 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+  #tabChat .bubble.me { align-self: flex-end; background: var(--me-bubble); color: var(--text); border-bottom-right-radius: 5px; }
+  #tabChat .bubble.partner { align-self: flex-start; background: var(--surface); border: none; border-bottom-left-radius: 5px; }
+  html[dir="rtl"] #tabChat .bubble.me { align-self: flex-start; border-bottom-right-radius: 5px; }
+  html[dir="rtl"] #tabChat .bubble.partner { align-self: flex-end; border-bottom-left-radius: 5px; }
+  #tabChat .bubble-meta { justify-content: flex-end; font-size: 10.5px; margin-top: 3px; opacity: 0.8; }
+  #tabChat .date-pill { background: var(--surface); border: 1px solid var(--border); box-shadow: 0 1px 2px rgba(0,0,0,0.08); margin: 8px 0; }
+  .wa-quick { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; margin: 0 !important; background: var(--surface); border-top: 1px solid var(--border); flex-wrap: nowrap; scrollbar-width: none; }
+  .wa-quick::-webkit-scrollbar { display: none; }
+  .wa-quick .btn-outline { flex-shrink: 0; white-space: nowrap; }
+  #tabChat .emoji-drawer { margin: 0; border-radius: 0; border-left: none; border-right: none; }
+  #tabChat #chatReplyBanner { margin: 0; border-radius: 0; justify-content: space-between; display: flex; align-items: center; padding: 8px 14px; border-inline-start: 4px solid var(--primary); }
+  #tabChat #chatEditBar { margin: 0; border-radius: 0; box-shadow: none; }
+  .wa-composer { display: flex; align-items: center; gap: 6px; padding: 10px 12px; margin: 0; background: var(--surface-var); border-top: 1px solid var(--border); flex-wrap: nowrap; }
+  .wa-composer .input-field { border-radius: 999px; padding: 11px 18px; min-width: 0; background: var(--surface); }
+  #sendChatBtn { width: 44px; height: 44px; min-width: 44px; padding: 0; border-radius: 50%; font-size: 0; flex-shrink: 0; }
+  #sendChatBtn::before { content: "\27A4"; font-size: 18px; display: inline-block; }
+  html[dir="rtl"] #sendChatBtn::before { transform: scaleX(-1); }
+
+  /* ===== Site-style navigation: one tidy scrollable row of pills ===== */
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; padding: 6px 2px; margin-bottom: 12px; position: sticky; top: 0; z-index: 25; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn { flex-shrink: 0; white-space: nowrap; min-height: 38px; padding: 8px 16px; }
+  .topbar .row-wrap { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; padding-bottom: 2px; }
+  .topbar .row-wrap::-webkit-scrollbar { display: none; }
+  .topbar .row-wrap > * { flex-shrink: 0; white-space: nowrap; }
+  @media (max-width: 760px) {
+    .shell { padding: 8px 10px; }
+    .topbar { position: static; padding: 10px 12px; gap: 8px; border-radius: 18px; }
+    .topbar .row-wrap { width: 100%; }
+    .topbar .btn, .topbar .btn-outline { padding: 7px 14px; font-size: 12.5px; }
+    .couple-pill { width: 100%; }
+  }
+
+  /* ===== Sign-in page styled like the website ===== */
+  #authScreen { position: relative; flex-direction: column; padding-top: 84px; background: radial-gradient(60% 50% at 80% 0%, color-mix(in srgb, var(--primary) 18%, transparent), transparent), radial-gradient(50% 40% at 10% 100%, color-mix(in srgb, var(--primary) 10%, transparent), transparent); }
+  .auth-head { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+  .auth-brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-size: 18px; }
+  .auth-brand img { border-radius: 50%; }
+  .auth-site-link { text-decoration: none; }
+  .auth-card { max-width: 460px; padding: 30px 26px; border-radius: 28px; }
+  .auth-card h1 { font-size: 26px; line-height: 1.25; color: var(--text); margin: 6px 0 10px; }
+  .auth-card .site-logo-lg { width: 76px; height: 76px; }
+  .auth-card .btn { width: 100%; max-width: 280px; padding: 13px 24px; font-size: 15px; }
+  .auth-card .btn-outline { padding: 10px 22px; }
+  .auth-card .pin-input { background: var(--surface-var); border: 1.5px solid var(--border); }
+  .auth-card .pin-input:focus { border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 20%, transparent); }
+  .auth-card .qr-box { border-radius: 22px; }
+  .auth-card .err:empty { display: none; }
+  @media (max-width: 480px) { .auth-card { padding: 24px 18px; } .auth-card h1 { font-size: 23px; } }
+
+  /* ===== One sticky site-style header: brand + actions, tabs underneath ===== */
+  .site-bar { position: sticky; top: 0; z-index: 40; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 calc(50% - 50vw) 14px; padding: 10px calc(50vw - 50% + 16px) 0; border: none; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(12px); }
+  .site-bar .couple-pill { flex: 1 1 auto; min-width: 0; }
+  .site-bar .row-wrap { flex: 0 1 auto; }
+  .site-bar .tabs { order: 3; flex: 0 0 100%; position: static; margin: 0; padding: 8px 0; background: none; backdrop-filter: none; border: none; border-top: 1px solid var(--border); }
+  body.desktop-mode .site-bar .tabs { display: none; }
+  body.desktop-mode .site-bar { padding-bottom: 10px; }
+  @media (max-width: 760px) {
+    .site-bar { position: sticky; top: 0; padding-top: 8px; border-radius: 0; }
+    .site-bar .couple-pill, .site-bar .row-wrap { width: 100%; flex: 0 0 100%; }
+    .shell { padding-top: 0; }
+  }
+
+  /* ===== Status feature (same idea as the app: emoji + short message pill) ===== */
+  .status-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 14px; border-radius: 14px; background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--text); font-size: 14px; word-break: break-word; margin: 4px 0; }
+  .status-count { font-size: 11px; color: var(--muted); min-width: 44px; text-align: center; }
+  .wa-status-msg { color: var(--primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #onlineStatus { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
 </style>
 </head>
 <body>
 <div id="authScreen" class="center-wrap">
+  <header class="auth-head">
+    <a class="auth-brand" href="/"><img src="/logo.svg" alt="" width="36" height="36"><b>$initialTitle</b></a>
+    <a class="btn-outline btn-sm auth-site-link" href="/">$backLabel</a>
+  </header>
   <div class="card auth-card">
-    <div class="badge-circle"><img src="/logo.svg" alt="Baynana Logo"></div>
+    <img class="site-logo-lg" src="/logo.svg" alt="">
     <h1 id="authTitle">بيننا — المتصفح</h1>
     <div id="authIntroPills" class="intro-pills">
       <span class="intro-chip" id="introChip1">💬 شات مشفر</span>
@@ -2037,11 +2498,11 @@ class LocalWebPortalServer(
 </div>
 
 <div id="appScreen" class="shell hidden">
-  <div class="card topbar">
+  <header class="topbar site-bar">
     <div class="couple-pill">
-      <img src="/logo.svg" class="brand-logo" alt="Baynana Logo">
-      <img id="myAvatar" class="avatar hidden" alt="">
-      <img id="partnerAvatar" class="avatar partner-ring-offline hidden" alt="">
+      <a class="brand-logo" href="/" aria-label="$backLabel"><img class="site-logo" src="/logo.svg" alt=""></a>
+      <img id="myAvatar" class="avatar hidden" alt="Me" title="بياناتي">
+      <img id="partnerAvatar" class="avatar partner-ring-offline hidden" alt="Partner" title="بيانات الشريك">
       <div>
         <div id="coupleNames" style="font-weight:700;font-size:17px;"></div>
         <div id="onlineStatus" style="font-size:13px;color:var(--muted);"></div>
@@ -2053,18 +2514,19 @@ class LocalWebPortalServer(
       <button id="pulseBtn" class="btn" type="button">💖 بحبك موت</button>
       <button id="notifTopBtn" class="btn-outline" type="button">🔔 الإشعارات (<span id="notifBadge">0</span>)</button>
     </div>
-  </div>
+    <nav class="tabs" aria-label="tabs">
+      <button class="tab-btn active" data-tab="home" id="tabBtnHome" type="button">الرئيسية</button>
+      <button class="tab-btn" data-tab="chat" id="tabBtnChat" type="button">الشات</button>
+      <button class="tab-btn" data-tab="calls" id="tabBtnCalls" type="button">سجل المكالمات</button>
+      <button class="tab-btn" data-tab="memories" id="tabBtnMemories" type="button">الذكريات والألبومات</button>
+      <button class="tab-btn" data-tab="notes" id="tabBtnNotes" type="button">الملاحظات</button>
+      <button class="tab-btn" data-tab="calendar" id="tabBtnCalendar" type="button">التقويم</button>
+      <button class="tab-btn" data-tab="letters" id="tabBtnLetters" type="button">جوابات الحب</button>
+      <button class="tab-btn" data-tab="notifications" id="tabBtnNotifications" type="button">الإشعارات</button>
+      <button class="tab-btn" data-tab="profile" id="tabBtnProfile" type="button">حسابي</button>
+    </nav>
+  </header>
 
-  <div class="tabs">
-    <button class="tab-btn active" data-tab="home" id="tabBtnHome" type="button">الرئيسية</button>
-    <button class="tab-btn" data-tab="chat" id="tabBtnChat" type="button">الشات</button>
-    <button class="tab-btn" data-tab="calls" id="tabBtnCalls" type="button">سجل المكالمات</button>
-    <button class="tab-btn" data-tab="memories" id="tabBtnMemories" type="button">الذكريات والألبومات</button>
-    <button class="tab-btn" data-tab="notes" id="tabBtnNotes" type="button">الملاحظات</button>
-    <button class="tab-btn" data-tab="calendar" id="tabBtnCalendar" type="button">التقويم</button>
-    <button class="tab-btn" data-tab="letters" id="tabBtnLetters" type="button">جوابات الحب</button>
-    <button class="tab-btn" data-tab="profile" id="tabBtnProfile" type="button">حسابي</button>
-  </div>
 
   <div class="workspace">
     <aside class="card sidebar-nav" id="desktopSidebar">
@@ -2076,15 +2538,20 @@ class LocalWebPortalServer(
       <button class="side-btn" data-tab="notes" id="sideBtnNotes" type="button"><span>📝 الملاحظات</span></button>
       <button class="side-btn" data-tab="calendar" id="sideBtnCalendar" type="button"><span>📅 التقويم</span></button>
       <button class="side-btn" data-tab="letters" id="sideBtnLetters" type="button"><span>💌 جوابات الحب</span></button>
+      <button class="side-btn" data-tab="notifications" id="sideBtnNotifications" type="button"><span>🔔 الإشعارات</span></button>
       <button class="side-btn" data-tab="profile" id="sideBtnProfile" type="button"><span>👤 حسابي والإعدادات</span></button>
     </aside>
 
     <main class="main-pane">
-      <div id="tabHome" class="stack">
+      <div id="tabHome" class="stack" style="position:relative;">
+        <div id="homeFloatingHearts" class="floating-hearts-layer hidden" aria-hidden="true"></div>
         <div id="homeCoversBox" class="card">
           <div class="row-wrap" style="justify-content:space-between;">
             <h3 id="homeCoversHeading">🖼️ صور الشاشة الرئيسية</h3>
-            <button id="homePhotosFullBtn" class="btn btn-sm" type="button">⛶ عرض الصور كاملة</button>
+            <div class="row-wrap">
+              <button id="homeFloatingHeartsBtn" class="btn-outline btn-sm hidden" type="button">💕 قلوب الشاشة</button>
+              <button id="homePhotosFullBtn" class="btn btn-sm" type="button">⛶ عرض الصور كاملة</button>
+            </div>
           </div>
           <div id="homeCoverStage" class="hero-stage hidden" dir="ltr">
             <button id="homeCoverPrevBtn" class="hero-nav-btn hero-nav-prev" type="button" aria-label="Previous">‹</button>
@@ -2092,12 +2559,19 @@ class LocalWebPortalServer(
             <button id="homeCoverNextBtn" class="hero-nav-btn hero-nav-next" type="button" aria-label="Next">›</button>
             <div id="homeCoverCounter" class="hero-counter">1 / 1</div>
             <div class="hero-owner-bar">
-              <span id="homeCoverOwnerBadge" class="hero-owner-pill hidden"></span>
-              <button id="homeCoverDownloadBtn" class="hero-dl-btn hidden" type="button">⬇️ تحميل</button>
+              <button id="homeCoverOwnerBadge" class="hero-owner-pill hidden" type="button"></button>
+              <button id="homeCoverDownloadBtn" class="hero-dl-btn hidden" type="button">⬇️ حفظ الصورة</button>
+              <button id="homeCoverDeleteBtn" class="hero-del-btn hidden" type="button">🗑️</button>
             </div>
           </div>
           <div id="homeCoversStrip" class="hero-strip"></div>
-          <p id="homeCoversEmptyNote" class="hidden" style="margin:6px 0 0;">الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.</p>
+          <div id="homeEmptyHero" class="home-empty-wrap hidden">
+            <svg class="home-empty-hearts" viewBox="0 0 110 86" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path fill="#C84B6E" d="M44,74 C44,74 14,55 14,34 C14,22 23,14 33,14 C39,14 43.2,17.2 45,21.5 C46.8,17.2 51,14 57,14 C67,14 76,22 76,34 C76,55 44,74 44,74 Z"/>
+              <path fill="#F472B6" fill-opacity="0.88" d="M66,76 C66,76 42,61 42,44 C42,34.5 49,28 57.2,28 C61.9,28 65.2,30.5 66.5,33.8 C67.8,30.5 71.1,28 75.8,28 C84,28 91,34.5 91,44 C91,61 66,76 66,76 Z"/>
+            </svg>
+            <span id="homeCoversEmptyNote" class="pill">الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.</span>
+          </div>
         </div>
         <div id="homeCardsGrid" class="grid3"></div>
         <div class="card">
@@ -2109,21 +2583,16 @@ class LocalWebPortalServer(
             </div>
             <form id="quickStatusForm" class="row-wrap" style="flex:1;min-width:220px;">
               <button id="quickStatusEmojiBtn" class="btn-outline btn-sm" type="button" title="إيموجي الحالة" style="font-size:18px;min-width:44px;">✨</button>
-              <input id="quickStatusInput" class="input-field" placeholder="اكتب حالتك الحالية...">
+              <input id="quickStatusInput" class="input-field" maxlength="140" placeholder="اكتب حالتك الحالية...">
+              <span id="quickStatusCount" class="status-count">0/140</span>
               <button type="submit" class="btn btn-sm" id="quickStatusSaveBtn">تحديث الحالة</button>
+              <button type="button" class="btn-outline btn-sm" id="quickStatusClearBtn">مسح الحالة</button>
             </form>
           </div>
           <div id="webEmojiDrawer" class="emoji-drawer hidden">
             <div id="webEmojiCats" class="emoji-cats"></div>
             <div id="webEmojiGrid" class="emoji-grid"></div>
           </div>
-        </div>
-        <div id="homeNotifCard" class="card hidden">
-          <div class="row-wrap" style="justify-content:space-between;">
-            <h3 id="homeNotifHeading">الإشعارات</h3>
-            <button id="clearNotifBtn" class="btn-outline btn-sm" type="button">مسح الكل</button>
-          </div>
-          <div id="homeNotifList" class="stack"></div>
         </div>
         <div id="homeDesktopDock" class="home-desktop-dock">
           <div class="card">
@@ -2141,46 +2610,76 @@ class LocalWebPortalServer(
         </div>
       </div>
 
-      <div id="tabChat" class="card hidden">
-        <div class="row-wrap" style="margin-bottom:10px;">
-          <input id="chatSearchInput" class="input-field" placeholder="ابحث في الرسايل...">
-          <button id="chatFavOnlyBtn" class="btn-outline btn-sm" type="button">★ المفضلة فقط</button>
-          <button id="chatSelectModeBtn" class="btn-outline btn-sm" type="button">☑️ تحديد الرسائل</button>
+      <div id="tabNotifications" class="stack hidden">
+        <div class="card">
+          <div class="row-wrap" style="justify-content:space-between;margin-bottom:10px;">
+            <h3 id="notifScreenHeading" style="margin:0;">🔔 الإشعارات</h3>
+            <div class="row-wrap">
+              <button id="notifSelectModeBtn" class="btn-outline btn-sm" type="button">☑️ تحديد</button>
+              <button id="clearNotifBtn" class="btn-outline btn-sm" type="button">مسح الكل</button>
+            </div>
+          </div>
+          <div id="notifSelectionBar" class="sel-bar hidden">
+            <span id="notifSelectedCount" style="font-weight:700;font-size:13px;">0 محدد</span>
+            <button id="notifSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+            <button id="notifDeleteSelectedBtn" class="btn-danger-pill btn-sm" type="button">🗑️ حذف المحدد</button>
+            <button id="notifCancelSelectBtn" class="btn-cancel-pill btn-sm" type="button">إلغاء</button>
+          </div>
+          <div id="notifSpecialDayCard" class="card hidden" style="background:var(--surface-var);margin-bottom:12px;"></div>
+          <div id="homeNotifList" class="stack"></div>
         </div>
-        <div id="chatSelectionBar" class="row-wrap card hidden" style="padding:10px 12px;margin-bottom:10px;background:var(--surface-var);">
+      </div>
+
+      <div id="tabChat" class="card hidden wa-chat">
+        <div class="wa-head">
+          <img id="waHeadAvatar" class="wa-avatar" src="/logo.svg" alt="">
+          <div class="wa-head-info">
+            <div id="waHeadName" class="wa-name"></div>
+            <div id="waHeadStatus" class="wa-status"></div>
+            <div id="waHeadMsg" class="wa-status wa-status-msg"></div>
+          </div>
+          <div class="wa-head-actions">
+            <button id="chatFavOnlyBtn" class="wa-icon" data-ico="★" title="★" type="button">★</button>
+            <button id="chatSelectModeBtn" class="wa-icon" data-ico="☑" title="☑" type="button">☑️</button>
+          </div>
+        </div>
+        <div class="wa-searchbar">
+          <input id="chatSearchInput" class="input-field" placeholder="ابحث في الرسايل...">
+        </div>
+        <div id="chatSelectionBar" class="sel-bar hidden">
           <span id="chatSelectedCount" style="font-weight:700;font-size:13px;">0 محدد</span>
           <button id="chatSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
           <button id="chatCopySelectedBtn" class="btn-outline btn-sm" type="button">نسخ</button>
           <button id="chatReplySelectedBtn" class="btn-outline btn-sm" type="button">رد</button>
           <button id="chatDeleteMeSelectedBtn" class="btn-outline btn-sm" type="button">مسح من عندي</button>
-          <button id="chatRecallBothSelectedBtn" class="btn-outline btn-sm" type="button">مسح من عند الطرفين</button>
-          <button id="chatCancelSelectBtn" class="btn-outline btn-sm" type="button">إلغاء</button>
+          <button id="chatRecallBothSelectedBtn" class="btn-danger-pill btn-sm" type="button">مسح من عند الطرفين</button>
+          <button id="chatCancelSelectBtn" class="btn-cancel-pill btn-sm" type="button">إلغاء</button>
         </div>
         <div id="chatMessages" class="chat-box"></div>
-        <div id="chatEditBar" class="row-wrap card hidden" style="padding:10px 12px;margin-top:8px;background:var(--surface-var);">
+        <div id="chatEditBar" class="row-wrap card hidden" style="padding:10px 12px;margin-top:0;background:var(--surface-var);gap:10px;">
           <input id="chatEditInput" class="input-field" placeholder="تعديل الرسالة...">
+          <button id="chatEditCancelBtn" class="btn-cancel-pill btn-sm" type="button">إلغاء</button>
           <button id="chatEditSaveBtn" class="btn btn-sm" type="button">حفظ</button>
-          <button id="chatEditCancelBtn" class="btn-outline btn-sm" type="button">إلغاء</button>
         </div>
-        <div id="chatReplyBanner" class="pill hidden" style="margin-top:8px;">
+        <div id="chatReplyBanner" class="pill hidden" style="margin-top:0;">
           <span id="chatReplyText"></span>
           <button id="chatCancelReplyBtn" class="btn-outline btn-sm" type="button">✕</button>
         </div>
-        <div class="chip-row" style="margin-top:8px;">
+        <div class="chip-row wa-quick">
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_love_you" data-txt="بحبك موت 💖" type="button">💖 بحبك موت</button>
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_hug" data-txt="حضن كبير 🫂" type="button">🫂 حضن</button>
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_miss_you" data-txt="بتوحشني 🥺" type="button">🥺 بتوحشني</button>
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_kiss" data-txt="بوسة 😘" type="button">😘 بوسة</button>
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_coffee" data-txt="يلا نشرب قهوة ☕" type="button">☕ قهوة سوا</button>
-          <button id="webStickerToggleBtn" class="btn-outline btn-sm" type="button">🎨 الملصقات (120+)</button>
-          <input id="chatFileInput" type="file" accept="image/*,video/*,audio/*,*/*" class="hidden">
-          <button id="chatAttachBtn" class="btn-outline btn-sm" type="button">📎 إرفاق صورة / فيديو / ملف</button>
         </div>
         <div id="webStickerDrawer" class="emoji-drawer hidden">
           <div id="webStickerFilterRow" class="emoji-cats"></div>
           <div id="webStickerGrid" class="web-sticker-grid"></div>
         </div>
-        <form id="chatForm" class="chat-form">
+        <form id="chatForm" class="chat-form wa-composer">
+          <button id="webStickerToggleBtn" class="wa-icon" data-ico="😊" title="😊" type="button">🎨</button>
+          <input id="chatFileInput" type="file" multiple accept="image/*,video/*,audio/*,*/*" class="hidden">
+          <button id="chatAttachBtn" class="wa-icon" data-ico="📎" title="📎" type="button">🖼️</button>
           <input id="chatInput" class="input-field" placeholder="اكتب رسالة للشريك...">
           <button type="submit" class="btn" id="sendChatBtn">إرسال</button>
         </form>
@@ -2204,6 +2703,7 @@ class LocalWebPortalServer(
             <button id="memSubStoryBtn" class="btn btn-sm" type="button">القصة</button>
             <button id="memSubAlbumsBtn" class="btn-outline btn-sm" type="button">الألبومات</button>
             <button id="memViewModeBtn" class="btn-outline btn-sm" type="button">شبكة / قائمة</button>
+            <button id="memSelectModeBtn" class="btn-outline btn-sm" type="button">☑️ تحديد</button>
           </div>
           <form id="memUploadForm" class="row-wrap">
             <input id="memFileInput" type="file" accept="image/*,video/*" class="hidden">
@@ -2211,6 +2711,12 @@ class LocalWebPortalServer(
             <input id="memAlbumInput" class="input-field" placeholder="اسم الألبوم (اختياري)" style="max-width:160px;">
             <button id="memPickFileBtn" class="btn" type="button">📸 إضافة صورة / فيديو</button>
           </form>
+        </div>
+        <div id="memSelectionBar" class="sel-bar hidden">
+          <span id="memSelectedCount" style="font-weight:700;font-size:13px;">0 محدد</span>
+          <button id="memSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+          <button id="memDeleteSelectedBtn" class="btn-danger-pill btn-sm" type="button">🗑️ حذف المحدد</button>
+          <button id="memCancelSelectBtn" class="btn-cancel-pill btn-sm" type="button">إلغاء</button>
         </div>
         <div id="memAlbumCreateBar" class="card hidden">
           <form id="albumCreateForm" class="row-wrap">
@@ -2237,7 +2743,19 @@ class LocalWebPortalServer(
             </div>
             <button type="submit" class="btn" id="saveNoteBtn">حفظ ومشاركة</button>
           </form>
-          <div id="notesList" class="stack"></div>
+          <div class="stack">
+            <div class="row-wrap" style="justify-content:space-between;">
+              <h3 id="notesListHeading" style="margin:0;">📝 الملاحظات</h3>
+              <button id="notesSelectModeBtn" class="btn-outline btn-sm" type="button">☑️ تحديد</button>
+            </div>
+            <div id="notesSelectionBar" class="sel-bar hidden">
+              <span id="notesSelectedCount" style="font-weight:700;font-size:13px;">0 محدد</span>
+              <button id="notesSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+              <button id="notesDeleteSelectedBtn" class="btn-danger-pill btn-sm" type="button">🗑️ حذف المحدد</button>
+              <button id="notesCancelSelectBtn" class="btn-cancel-pill btn-sm" type="button">إلغاء</button>
+            </div>
+            <div id="notesList" class="stack"></div>
+          </div>
         </div>
       </div>
 
@@ -2273,7 +2791,16 @@ class LocalWebPortalServer(
 
       <div id="tabLetters" class="stack hidden">
         <div class="card">
-          <h3 id="composeLetterHeading">اكتب جواب حب جديد 💌</h3>
+          <div class="row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+            <h3 id="composeLetterHeading" style="margin:0;">اكتب جواب حب جديد 💌</h3>
+            <button id="lettersSelectModeBtn" class="btn-outline btn-sm" type="button">☑️ تحديد</button>
+          </div>
+          <div id="lettersSelectionBar" class="sel-bar hidden">
+            <span id="lettersSelectedCount" style="font-weight:700;font-size:13px;">0 محدد</span>
+            <button id="lettersSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+            <button id="lettersDeleteSelectedBtn" class="btn-danger-pill btn-sm" type="button">🗑️ حذف المحدد</button>
+            <button id="lettersCancelSelectBtn" class="btn-cancel-pill btn-sm" type="button">إلغاء</button>
+          </div>
           <form id="letterForm" class="stack">
             <input id="letterTitleInput" class="input-field" placeholder="عنوان الجواب...">
             <textarea id="letterBodyInput" class="input-field" rows="3" placeholder="اكتب كلامك من قلبك..."></textarea>
@@ -2299,64 +2826,137 @@ class LocalWebPortalServer(
       </div>
 
       <div id="tabProfile" class="stack hidden">
-        <div class="card">
-          <h3 id="profileHeading">حسابي والإعدادات</h3>
-          <form id="profileForm" class="stack">
-            <div class="grid2">
-              <input id="profNameInput" class="input-field" placeholder="اسمك">
-              <input id="profNickInput" class="input-field" placeholder="اسم الدلع (اختياري)">
+        <div id="profileViewAccount" class="stack">
+          <div id="profileDetailsSummaryCard" class="card stack">
+            <div class="row-wrap" style="justify-content:space-between;">
+              <div class="row-wrap">
+                <div id="profileZodiacPreview" class="zodiac-inline"></div>
+              </div>
+              <div class="row-wrap">
+                <button id="viewMyProfileBtn" class="btn-outline btn-sm" type="button">🪪 عرض بياناتي</button>
+                <button id="viewPartnerProfileBtn" class="btn-outline btn-sm" type="button">💞 بيانات شريكي</button>
+              </div>
             </div>
-            <div class="grid2">
-              <select id="profGenderSelect" class="input-field">
-                <option value="">الجنس: غير محدد</option>
-                <option value="MALE">ذكر</option>
-                <option value="FEMALE">أنثى</option>
-              </select>
-              <input id="profPartnerNickInput" class="input-field" placeholder="اسم دلع شريكك (يظهر لك)">
-            </div>
-            <div class="grid2">
-              <select id="profGovSelect" class="input-field"></select>
-              <select id="profCitySelect" class="input-field"></select>
-            </div>
-            <div class="grid2">
-              <select id="profThemeSelect" class="input-field">
-                <option value="AUTO">الثيم: تلقائي</option>
-                <option value="LIGHT">الثيم: نهاري هادئ</option>
-                <option value="DARK">الثيم: ليلي مريح</option>
-                <option value="BURGUNDY">الثيم: عنابي رومانسي</option>
-              </select>
-              <select id="profLangSelect" class="input-field">
-                <option value="AR_EG">اللغة: العامية المصرية</option>
-                <option value="EN">Language: English</option>
-              </select>
-            </div>
-            <button type="submit" class="btn" id="saveProfileWebBtn">حفظ ومزامنة</button>
-          </form>
-        </div>
-        <div class="card">
-          <h3 id="alertSettingsHeading">🔔 إعدادات التنبيهات والطقس</h3>
-          <div class="stack">
-            <div class="row-wrap">
-              <label for="setTempUnitSelect" id="setTempUnitLbl" style="font-weight:600;">وحدة الحرارة:</label>
-              <select id="setTempUnitSelect" class="input-field" style="max-width:180px;">
-                <option value="C">°C مئوية</option>
-                <option value="F">°F فهرنهايت</option>
-              </select>
-            </div>
-            <label class="toggle-row"><span id="setNotifyChatLbl">تنبيهات رسائل الشات</span><input id="setNotifyChat" type="checkbox"></label>
-            <label class="toggle-row"><span id="setNotifyCallsLbl">تنبيهات المكالمات</span><input id="setNotifyCalls" type="checkbox"></label>
-            <label class="toggle-row"><span id="setNotifyCalLbl">تذكيرات التقويم والمناسبات</span><input id="setNotifyCal" type="checkbox"></label>
-            <label class="toggle-row"><span id="setNotifyHeartLbl">تنبيهات نبضة القلب (بحبك موت)</span><input id="setNotifyHeart" type="checkbox"></label>
-            <label class="toggle-row"><span id="setLoginAlertLbl">تنبيه عند تسجيل دخول متصفح جديد</span><input id="setLoginAlert" type="checkbox"></label>
-            <label class="toggle-row"><span id="setPreviewDayNotifLbl">إظهار عداد الأيام في إشعار الخلفية</span><input id="setPreviewDayNotif" type="checkbox"></label>
-            <button type="button" class="btn" id="saveAlertSettingsBtn">حفظ إعدادات التنبيهات</button>
+            <button id="openSettingsHubBtn" class="settings-pill-btn primary" type="button">⚙️ الإعدادات</button>
+          </div>
+          <div class="card">
+            <h3 id="profileHeading">حسابي</h3>
+            <form id="profileForm" class="stack">
+              <div class="grid2">
+                <input id="profNameInput" class="input-field" placeholder="اسمك">
+                <input id="profNickInput" class="input-field" placeholder="اسم الدلع (اختياري)">
+              </div>
+              <div class="grid2">
+                <select id="profGenderSelect" class="input-field">
+                  <option value="">الجنس: غير محدد</option>
+                  <option value="MALE">ذكر</option>
+                  <option value="FEMALE">أنثى</option>
+                </select>
+                <input id="profPartnerNickInput" class="input-field" placeholder="اسم دلع شريكك (يظهر لك)">
+              </div>
+              <div class="grid2">
+                <select id="profGovSelect" class="input-field"></select>
+                <select id="profCitySelect" class="input-field"></select>
+              </div>
+              <button type="submit" class="btn btn-pill" id="saveProfileWebBtn">حفظ ومزامنة</button>
+            </form>
           </div>
         </div>
-        <div class="card" id="deviceInfoCard">
-          <h3 id="deviceInfoHeading">📱 معلومات الجهاز والجلسة</h3>
-          <p id="deviceInfoRegistered"></p>
-          <p id="deviceInfoLastAccess"></p>
-          <p id="deviceInfoSessions"></p>
+
+        <div id="profileViewHub" class="card stack hidden">
+          <div class="settings-topbar">
+            <button id="settingsBackToAccountBtn" class="btn-cancel-pill btn-sm" type="button">← حسابي</button>
+            <h3 id="settingsHubHeading" style="margin:0;">⚙️ الإعدادات</h3>
+          </div>
+          <button class="settings-pill-btn" data-sub="appearance" id="hubBtnAppearance" type="button"><span>🎨 المظهر والثيم</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="language" id="hubBtnLanguage" type="button"><span>🌐 اللغة والمنطقة</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="display" id="hubBtnDisplay" type="button"><span>🎵 العرض والصوت</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="security" id="hubBtnSecurity" type="button"><span>🔒 الأمان والخصوصية</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="alerts" id="hubBtnAlerts" type="button"><span>🔔 التنبيهات والطقس</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="backup" id="hubBtnBackup" type="button"><span>📱 الجلسة والمعلومات</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="web" id="hubBtnWeb" type="button"><span>🌐 جلسات المتصفح المتصلة</span><span>‹</span></button>
+        </div>
+
+        <div id="profileSubAppearance" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="subAppearanceHeading" style="margin:0;">🎨 المظهر والثيم</h3>
+          </div>
+          <button class="settings-radio-pill web-theme-opt" data-theme="AUTO" type="button"><span id="themeOptAutoLbl">تلقائي</span><span></span></button>
+          <button class="settings-radio-pill web-theme-opt" data-theme="LIGHT" type="button"><span id="themeOptLightLbl">نهاري هادئ</span><span></span></button>
+          <button class="settings-radio-pill web-theme-opt" data-theme="DARK" type="button"><span id="themeOptDarkLbl">ليلي مريح</span><span></span></button>
+          <button class="settings-radio-pill web-theme-opt" data-theme="BURGUNDY" type="button"><span id="themeOptBurgundyLbl">عنابي رومانسي</span><span></span></button>
+        </div>
+
+        <div id="profileSubLanguage" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="subLanguageHeading" style="margin:0;">🌐 اللغة والمنطقة</h3>
+          </div>
+          <button class="settings-radio-pill web-lang-opt" data-lang="AR_EG" type="button"><span>العامية المصرية</span><span></span></button>
+          <button class="settings-radio-pill web-lang-opt" data-lang="EN" type="button"><span>English</span><span></span></button>
+        </div>
+
+        <div id="profileSubDisplay" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="subDisplayHeading" style="margin:0;">🎵 العرض والصوت</h3>
+          </div>
+          <label class="settings-switch-pill"><span id="setSoundEffectsLbl">المؤثرات الصوتية للتطبيق</span><input id="setSoundEffects" type="checkbox" checked></label>
+          <label class="settings-switch-pill"><span id="setFloatingHeartsSubLbl">قلوب الشاشة الرئيسية المتحركة</span><input id="setFloatingHeartsSub" type="checkbox"></label>
+          <label class="settings-switch-pill"><span id="setStickerSuggLbl">اقتراح الملصقات الذكي</span><input id="setStickerSuggestions" type="checkbox" checked></label>
+          <button type="button" class="settings-pill-btn primary" id="saveDisplaySettingsBtn">حفظ إعدادات العرض والصوت</button>
+        </div>
+
+        <div id="profileSubSecurity" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="subSecurityHeading" style="margin:0;">🔒 الأمان والخصوصية</h3>
+          </div>
+          <div class="settings-pill-btn" style="cursor:default;"><span id="secPinStatusLbl">قفل التطبيق برمز سري</span><span id="secPinStatusVal" class="pill">—</span></div>
+          <div class="settings-pill-btn" style="cursor:default;"><span id="secBioStatusLbl">البصمة</span><span id="secBioStatusVal" class="pill">—</span></div>
+          <label class="settings-switch-pill"><span id="setLoginAlertLbl">تنبيه عند تسجيل دخول متصفح جديد</span><input id="setLoginAlert" type="checkbox"></label>
+          <button type="button" class="settings-pill-btn primary" id="saveSecuritySettingsBtn">حفظ الأمان</button>
+        </div>
+
+        <div id="profileSubAlerts" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="alertSettingsHeading" style="margin:0;">🔔 إعدادات التنبيهات والطقس</h3>
+          </div>
+          <div class="settings-switch-pill" style="cursor:default;">
+            <label for="setTempUnitSelect" id="setTempUnitLbl" style="font-weight:700;">وحدة الحرارة:</label>
+            <select id="setTempUnitSelect" class="input-field" style="max-width:170px;border-radius:999px;">
+              <option value="C">°C مئوية</option>
+              <option value="F">°F فهرنهايت</option>
+            </select>
+          </div>
+          <label class="settings-switch-pill"><span id="setNotifyChatLbl">تنبيهات رسائل الشات</span><input id="setNotifyChat" type="checkbox"></label>
+          <label class="settings-switch-pill"><span id="setNotifyCallsLbl">تنبيهات المكالمات</span><input id="setNotifyCalls" type="checkbox"></label>
+          <label class="settings-switch-pill"><span id="setNotifyCalLbl">تذكيرات التقويم والمناسبات</span><input id="setNotifyCal" type="checkbox"></label>
+          <label class="settings-switch-pill"><span id="setNotifyHeartLbl">تنبيهات نبضة القلب (بحبك موت)</span><input id="setNotifyHeart" type="checkbox"></label>
+          <label class="settings-switch-pill"><span id="setPreviewDayNotifLbl">إظهار عداد الأيام في إشعار الخلفية</span><input id="setPreviewDayNotif" type="checkbox"></label>
+          <button type="button" class="settings-pill-btn primary" id="saveAlertSettingsBtn">حفظ إعدادات التنبيهات</button>
+        </div>
+
+        <div id="profileSubBackup" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="deviceInfoHeading" style="margin:0;">📱 معلومات الجهاز والجلسة</h3>
+          </div>
+          <div class="settings-pill-btn" style="cursor:default;"><span id="deviceInfoRegistered"></span></div>
+          <div class="settings-pill-btn" style="cursor:default;"><span id="deviceInfoLastAccess"></span></div>
+          <div class="settings-pill-btn" style="cursor:default;"><span id="deviceInfoSessions"></span></div>
+          <p id="backupPhoneNote" style="font-size:13px;margin:4px 0 0;">إنشاء أو استعادة النسخ الاحتياطية المشفرة متاح مباشرة من التطبيق على الموبايل.</p>
+        </div>
+
+        <div id="profileSubWeb" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="subWebHeading" style="margin:0;">🌐 جلسات المتصفح المتصلة</h3>
+          </div>
+          <div id="webDevicesList" class="stack"></div>
+          <button id="revokeAllWebBtn" class="btn-danger-pill" type="button">إنهاء جميع جلسات المتصفح</button>
         </div>
       </div>
     </main>
@@ -2364,20 +2964,145 @@ class LocalWebPortalServer(
 </div>
 
 <div id="lightbox" class="lightbox hidden" dir="ltr">
-  <div class="lightbox-zoom-bar lightbox-hud">
-    <button id="lightboxZoomOutBtn" class="lightbox-zoom-btn" type="button" aria-label="Zoom out">−</button>
-    <button id="lightboxZoomInBtn" class="lightbox-zoom-btn" type="button" aria-label="Zoom in">+</button>
-  </div>
   <button id="lightboxClose" class="lightbox-close lightbox-hud" type="button" aria-label="Close">✕</button>
   <button id="lightboxPrevBtn" class="lightbox-nav lightbox-prev lightbox-hud hidden" type="button" aria-label="Previous">‹</button>
   <div class="lightbox-stage">
     <img id="lightboxImg" alt="">
+    <div id="lightboxVideoWrap" class="lightbox-video-wrap hidden">
+      <video id="lightboxVid" playsinline></video>
+    </div>
   </div>
   <button id="lightboxNextBtn" class="lightbox-nav lightbox-next lightbox-hud hidden" type="button" aria-label="Next">›</button>
+  <div id="lightboxVideoHud" class="lightbox-video-hud lightbox-hud hidden">
+    <input id="lightboxVidSeek" class="lightbox-seek" type="range" min="0" max="1000" value="0">
+    <div class="lightbox-video-controls">
+      <button id="lightboxVidRewindBtn" class="lightbox-hud-btn" type="button">-10s</button>
+      <button id="lightboxVidPlayBtn" class="lightbox-hud-btn primary" type="button">▶</button>
+      <button id="lightboxVidForwardBtn" class="lightbox-hud-btn" type="button">+10s</button>
+      <button id="lightboxVidMuteBtn" class="lightbox-hud-btn" type="button">🔊</button>
+      <span id="lightboxVidTime" style="font-size:12px;font-weight:700;min-width:86px;text-align:center;">0:00 / 0:00</span>
+    </div>
+  </div>
   <div class="lightbox-bottom-bar lightbox-hud">
-    <span id="lightboxOwnerBadge" class="lightbox-owner-pill hidden"></span>
-    <button id="lightboxDownloadBtn" class="lightbox-dl-btn hidden" type="button">⬇️ تحميل</button>
+    <button id="lightboxOwnerBadge" class="lightbox-owner-pill hidden" type="button"></button>
+    <button id="lightboxDownloadBtn" class="lightbox-dl-btn hidden" type="button">⬇️ حفظ الصورة</button>
     <div id="lightboxCounter" class="lightbox-counter hidden">1 / 1</div>
+  </div>
+</div>
+
+<div id="personProfileModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card" style="max-width:440px;text-align:center;">
+    <img id="personPopupAvatar" class="profile-popup-avatar hidden" alt="">
+    <h2 id="personPopupName" style="margin-bottom:4px;"></h2>
+    <div id="personPopupMeta" class="row-wrap" style="justify-content:center;margin:8px 0;"></div>
+    <div id="personPopupDetails" class="stack" style="text-align:start;margin:10px 0;"></div>
+    <div class="modal-footer-spaced" style="justify-content:center;">
+      <button id="personProfileCloseBtn" class="btn-cancel-pill" type="button" style="width:100%;">إغلاق</button>
+    </div>
+  </div>
+</div>
+
+<div id="chatComposerModal" class="web-modal-backdrop hidden">
+  <div class="web-modal-card">
+    <div class="row-wrap" style="justify-content:space-between;">
+      <h3 id="composerModalTitle" style="margin:0;">🖼️ معاينة الصور والفيديوهات قبل الإرسال</h3>
+      <button id="composerCloseBtn" class="btn-cancel-pill btn-sm" type="button">✕</button>
+    </div>
+    <div id="composerThumbGrid" class="composer-thumb-grid"></div>
+    <input id="batchCaptionInput" class="input-field" style="width:100%;margin:8px 0;" placeholder="اكتب رسالة أو تعليقاً تحت الصور...">
+    <div class="modal-footer-spaced">
+      <button id="composerAddMoreBtn" class="btn-cancel-pill btn-sm" type="button">➕ إضافة المزيد</button>
+      <button id="batchSendBtn" class="btn btn-pill" type="button">إرسال الكل</button>
+    </div>
+  </div>
+</div>
+
+<div id="webPhotoEditorModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card" style="max-width:740px;">
+    <div class="row-wrap" style="justify-content:space-between;">
+      <h3 id="photoEditorTitle" style="margin:0;">🎨 تعديل الصورة</h3>
+      <button id="editorCloseTopBtn" class="btn-cancel-pill btn-sm" type="button">✕</button>
+    </div>
+    <div class="editor-canvas-wrap">
+      <canvas id="editorCanvas"></canvas>
+    </div>
+    <input id="editorOverlayFileInput" type="file" accept="image/*" class="hidden">
+    <div class="editor-toolbar-slot">
+      <div id="editorToolbarRow" class="chip-row" style="justify-content:center;gap:8px;">
+        <button id="editorRotateBtn" class="btn-editor-pill" type="button">🔄 تدوير 90°</button>
+        <button id="editorDrawBtn" class="btn-editor-pill" type="button">✏️ رسم</button>
+        <button id="editorTextBtn" class="btn-editor-pill" type="button">🔤 نص</button>
+        <button id="editorStickerBtn" class="btn-editor-pill" type="button">💖 ملصق</button>
+        <button id="editorAddPhotoBtn" class="btn-editor-pill" type="button">🖼️ إضافة صورة</button>
+        <button id="editorUndoBtn" class="btn-editor-pill" type="button">↩️ تراجع</button>
+        <button id="editorRedoBtn" class="btn-editor-pill" type="button">↪️ إعادة</button>
+        <button id="editorResetBtn" class="btn-editor-pill" type="button">🧹 مسح</button>
+      </div>
+      <div id="editorTrashZone" class="editor-trash-zone hidden">🗑️ اسحب هنا للحذف</div>
+    </div>
+    <div id="editorHintTxt" style="font-size:12px;color:var(--muted);text-align:center;margin-bottom:8px;">اسحب للتحريك • اللمس بإصبعين أو البكرة للتكبير والتدوير</div>
+    <div class="modal-footer-spaced">
+      <button id="editorCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="editorSaveBtn" class="btn btn-pill" type="button">✓ حفظ التعديل</button>
+    </div>
+  </div>
+</div>
+
+<div id="webEditorTextModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card" style="max-width:440px;">
+    <h3 id="editorTextModalTitle">🔤 إضافة نص على الصورة</h3>
+    <input id="editorTextInput" class="input-field" style="width:100%;margin-top:8px;" placeholder="اكتب النص هنا...">
+    <div id="editorTextColorsRow" class="chip-row" style="margin-top:10px;">
+      <button type="button" class="btn-editor-pill editor-color-pick active" data-color="#FFFFFF">⬜ أبيض</button>
+      <button type="button" class="btn-editor-pill editor-color-pick" data-color="#FF5A8A">💖 وردي</button>
+      <button type="button" class="btn-editor-pill editor-color-pick" data-color="#FACC15">💛 ذهبي</button>
+      <button type="button" class="btn-editor-pill editor-color-pick" data-color="#111827">⬛ أسود</button>
+    </div>
+    <div class="modal-footer-spaced">
+      <button id="editorTextCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="editorTextConfirmBtn" class="btn btn-pill" type="button">إضافة</button>
+    </div>
+  </div>
+</div>
+
+<div id="webEditorStickerModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card" style="max-width:560px;">
+    <div class="row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+      <h3 id="editorStickerModalTitle" style="margin:0;">💖 اختر ملصقاً للصورة</h3>
+      <button id="editorStickerCloseBtn" class="btn-cancel-pill btn-sm" type="button">✕</button>
+    </div>
+    <div id="editorStickerFilterRow" class="emoji-cats"></div>
+    <div id="editorStickerGrid" class="web-sticker-grid" style="max-height:320px;"></div>
+    <div class="modal-footer-spaced">
+      <button id="editorStickerCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="batchMediaModal" class="web-modal-backdrop hidden">
+  <div class="web-modal-card" style="max-width:780px;">
+    <div class="row-wrap" style="justify-content:space-between;">
+      <h3 id="batchModalTitle" style="margin:0;">🖼️ الصور والفيديوهات</h3>
+      <div class="row-wrap">
+        <button id="batchToggleSelectBtn" class="btn-outline btn-sm" type="button">☑️ تحديد</button>
+        <button id="batchSelectAllBtn" class="btn-outline btn-sm hidden" type="button">تحديد الكل</button>
+        <button id="batchDeleteSelectedBtn" class="btn-danger-pill btn-sm hidden" type="button">🗑️ حذف المحدد</button>
+        <button id="batchCloseBtn" class="btn-cancel-pill btn-sm" type="button">✕</button>
+      </div>
+    </div>
+    <div id="batchModalCaption" style="margin-top:6px;font-weight:600;color:var(--primary-dark);"></div>
+    <div id="batchModalGrid" class="batch-modal-grid"></div>
+  </div>
+</div>
+
+<div id="webConfirmModal" class="web-modal-backdrop confirm-modal hidden">
+  <div class="web-modal-card" style="max-width:420px;">
+    <h3 id="confirmModalTitle">تأكيد الحذف</h3>
+    <p id="confirmModalBody" style="margin:8px 0 0;"></p>
+    <div class="modal-footer-spaced">
+      <button id="confirmModalCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="confirmModalConfirmBtn" class="btn-danger-pill" type="button">حذف</button>
+    </div>
   </div>
 </div>
 
@@ -2391,12 +3116,24 @@ class LocalWebPortalServer(
   let pollTimer = null;
   let stateTimer = null;
   let activeTab = 'home';
+  const navTabOrder = ['home', 'chat', 'calls', 'memories', 'notes', 'calendar', 'letters', 'notifications', 'profile'];
+  let settingsSubView = 'account';
+  const settingsOrder = ['account', 'hub', 'appearance', 'language', 'display', 'security', 'alerts', 'backup', 'web'];
   let memSubTab = 'story';
   let memGrid = true;
   let chatFavOnly = false;
   let selectMode = false;
   const selectedMsgIds = new Set();
   const selectedCallIds = new Set();
+  let notifSelectMode = false;
+  const selectedNotifIds = new Set();
+  let memSelectMode = false;
+  const selectedMemoryIds = new Set();
+  const selectedAlbumIds = new Set();
+  let notesSelectMode = false;
+  const selectedNoteIds = new Set();
+  let lettersSelectMode = false;
+  const selectedLetterIds = new Set();
   let replyToMsg = null;
   let editingChatMsgId = null;
   let lastSnapshot = null;
@@ -2405,8 +3142,11 @@ class LocalWebPortalServer(
   let lightboxGallery = [];
   let lightboxIndex = 0;
   let lightboxZoom = 1;
+  let lightboxPanX = 0;
+  let lightboxPanY = 0;
   let lightboxHudHidden = false;
   let selectedStatusEmoji = '';
+  let lastServerStatus = null;
   let activeEmojiCategoryId = '';
   let requireAppPin = false;
   const blobCache = new Map();
@@ -2414,7 +3154,36 @@ class LocalWebPortalServer(
   let isDesktopMode = window.innerWidth >= 900;
   let activeThemeVariant = 'light';
   let webStickersCache = [];
-  let activeStickerFilter = 'all';
+  let activeStickerFilter = 'static';
+  let activeEditorStickerFilter = 'static';
+  let editorSelectedTextColor = '#FFFFFF';
+  let activeConfirmHandler = null;
+
+  let activeOverlayInfo = null;
+  let webAudioCtx = null;
+  let prevMsgCount = -1;
+  let lastIncomingMsgId = null;
+  let lastSentTyping = false;
+  let typingKeepaliveTimer = null;
+  let floatingHeartsRenderedKey = '';
+  const revealedDateMsgIds = new Set();
+  let pendingBatchItems = [];
+  let editingBatchIndex = -1;
+  let batchModalMsgId = null;
+  let batchSelectMode = false;
+  const selectedBatchItemIds = new Set();
+  let editorBaseImg = null;
+  let editorRotation = 0;
+  let editorZoom = 1;
+  let editorPanX = 0;
+  let editorPanY = 0;
+  let editorDrawMode = false;
+  let editorStrokes = [];
+  let editorLayers = [];
+  let editorUndoStack = [];
+  let editorRedoStack = [];
+  let lightboxPinchStartDist = 0;
+  let lightboxPinchStartZoom = 1;
 
   const authScreen = document.getElementById('authScreen');
   const appScreen = document.getElementById('appScreen');
@@ -2431,14 +3200,91 @@ class LocalWebPortalServer(
   const layoutToggleBtn = document.getElementById('layoutToggleBtn');
   const lightbox = document.getElementById('lightbox');
   const lightboxImg = document.getElementById('lightboxImg');
+  const lightboxVideoWrap = document.getElementById('lightboxVideoWrap');
+  const lightboxVid = document.getElementById('lightboxVid');
+  const lightboxVideoHud = document.getElementById('lightboxVideoHud');
+  const lightboxVidSeek = document.getElementById('lightboxVidSeek');
+  const lightboxVidPlayBtn = document.getElementById('lightboxVidPlayBtn');
+  const lightboxVidRewindBtn = document.getElementById('lightboxVidRewindBtn');
+  const lightboxVidForwardBtn = document.getElementById('lightboxVidForwardBtn');
+  const lightboxVidMuteBtn = document.getElementById('lightboxVidMuteBtn');
+  const lightboxVidTime = document.getElementById('lightboxVidTime');
   const lightboxPrevBtn = document.getElementById('lightboxPrevBtn');
   const lightboxNextBtn = document.getElementById('lightboxNextBtn');
   const lightboxCounter = document.getElementById('lightboxCounter');
   const lightboxOwnerBadge = document.getElementById('lightboxOwnerBadge');
   const lightboxDownloadBtn = document.getElementById('lightboxDownloadBtn');
+  const personProfileModal = document.getElementById('personProfileModal');
+  const chatComposerModal = document.getElementById('chatComposerModal');
+  const webPhotoEditorModal = document.getElementById('webPhotoEditorModal');
+  const webEditorTextModal = document.getElementById('webEditorTextModal');
+  const webEditorStickerModal = document.getElementById('webEditorStickerModal');
+  const batchMediaModal = document.getElementById('batchMediaModal');
+  const webConfirmModal = document.getElementById('webConfirmModal');
   const heartToast = document.getElementById('heartToast');
   const webEmojiDrawer = document.getElementById('webEmojiDrawer');
   const quickStatusEmojiBtn = document.getElementById('quickStatusEmojiBtn');
+
+  function openConfirmModal(opts) {
+    document.getElementById('confirmModalTitle').textContent = (opts && opts.title) || (isArabic ? 'تأكيد الحذف' : 'Confirm Delete');
+    document.getElementById('confirmModalBody').textContent = (opts && opts.body) || (isArabic ? 'هل أنت متأكد أنك تريد الحذف؟' : 'Are you sure you want to delete this?');
+    document.getElementById('confirmModalCancelBtn').textContent = (opts && opts.cancelLabel) || (isArabic ? 'إلغاء' : 'Cancel');
+    document.getElementById('confirmModalConfirmBtn').textContent = (opts && opts.confirmLabel) || (isArabic ? 'حذف' : 'Delete');
+    activeConfirmHandler = (opts && opts.onConfirm) || null;
+    playWebSound('tap');
+    webConfirmModal.classList.remove('hidden');
+  }
+  document.getElementById('confirmModalCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    activeConfirmHandler = null;
+    webConfirmModal.classList.add('hidden');
+  });
+  document.getElementById('confirmModalConfirmBtn').addEventListener('click', async () => {
+    const fn = activeConfirmHandler;
+    activeConfirmHandler = null;
+    webConfirmModal.classList.add('hidden');
+    if (fn) {
+      try { await fn(); } catch (_) {}
+    }
+  });
+  webConfirmModal.addEventListener('click', (e) => {
+    if (e.target === webConfirmModal) {
+      activeConfirmHandler = null;
+      webConfirmModal.classList.add('hidden');
+    }
+  });
+
+  function playWebSound(kind) {
+    if (lastSnapshot && lastSnapshot.soundEffectsEnabled === false) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!webAudioCtx) webAudioCtx = new AC();
+      if (webAudioCtx.state === 'suspended') webAudioCtx.resume().catch(() => {});
+      const now = webAudioCtx.currentTime;
+      const tone = (freq, start, dur, vol, type = 'sine') => {
+        const osc = webAudioCtx.createOscillator();
+        const gain = webAudioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + start);
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(vol, now + start + 0.014);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+        osc.connect(gain);
+        gain.connect(webAudioCtx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      };
+      if (kind === 'tap') { tone(780, 0, 0.055, 0.07, 'triangle'); }
+      else if (kind === 'tab') { tone(540, 0, 0.07, 0.06, 'sine'); tone(680, 0.04, 0.07, 0.05, 'sine'); }
+      else if (kind === 'send') { tone(520, 0, 0.08, 0.09, 'sine'); tone(780, 0.055, 0.11, 0.08, 'sine'); }
+      else if (kind === 'receive') { tone(660, 0, 0.10, 0.09, 'sine'); tone(880, 0.08, 0.14, 0.08, 'sine'); }
+      else if (kind === 'heart') { tone(440, 0, 0.12, 0.10, 'sine'); tone(554, 0.09, 0.12, 0.10, 'sine'); tone(660, 0.18, 0.24, 0.11, 'sine'); }
+      else if (kind === 'letter') { tone(523, 0, 0.14, 0.09, 'triangle'); tone(659, 0.11, 0.14, 0.09, 'triangle'); tone(784, 0.22, 0.24, 0.10, 'sine'); }
+      else if (kind === 'save') { tone(620, 0, 0.08, 0.08, 'sine'); tone(930, 0.07, 0.16, 0.09, 'sine'); }
+      else if (kind === 'swipe') { tone(490, 0, 0.06, 0.06, 'triangle'); }
+    } catch (_) {}
+  }
 
   function showToast(msg) {
     heartToast.textContent = msg;
@@ -2482,7 +3328,7 @@ class LocalWebPortalServer(
     document.getElementById('homePhotosFullBtn').textContent = ar ? '⛶ عرض الصور كاملة' : '⛶ View Full Photos';
     document.getElementById('homeCoversEmptyNote').textContent = ar
       ? 'الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.'
-      : 'This Home screen is shared — add cover photos from the app to browse them here in full view.';
+      : 'This Home screen is shared — add cover photos from the app to browse them here.';
     document.getElementById('calHolidayHeading').textContent = ar ? '🎉 الأعياد الرسمية (حتى دولتين)' : '🎉 Official Holidays (up to 2)';
     document.getElementById('tabBtnHome').textContent = ar ? 'الرئيسية' : 'Home';
     document.getElementById('tabBtnChat').textContent = ar ? 'الشات' : 'Chat';
@@ -2491,6 +3337,7 @@ class LocalWebPortalServer(
     document.getElementById('tabBtnNotes').textContent = ar ? 'الملاحظات' : 'Notes';
     document.getElementById('tabBtnCalendar').textContent = ar ? 'التقويم' : 'Calendar';
     document.getElementById('tabBtnLetters').textContent = ar ? 'جوابات الحب' : 'Love Letters';
+    document.getElementById('tabBtnNotifications').textContent = ar ? 'الإشعارات' : 'Notifications';
     document.getElementById('tabBtnProfile').textContent = ar ? 'حسابي' : 'My Account';
     document.getElementById('sideBtnHome').firstElementChild.textContent = ar ? '🏠 الرئيسية' : '🏠 Home';
     document.getElementById('sideBtnChat').firstElementChild.textContent = ar ? '💬 الشات' : '💬 Chat';
@@ -2499,13 +3346,23 @@ class LocalWebPortalServer(
     document.getElementById('sideBtnNotes').firstElementChild.textContent = ar ? '📝 الملاحظات' : '📝 Notes';
     document.getElementById('sideBtnCalendar').firstElementChild.textContent = ar ? '📅 التقويم' : '📅 Calendar';
     document.getElementById('sideBtnLetters').firstElementChild.textContent = ar ? '💌 جوابات الحب' : '💌 Love Letters';
+    document.getElementById('sideBtnNotifications').firstElementChild.textContent = ar ? '🔔 الإشعارات' : '🔔 Notifications';
     document.getElementById('sideBtnProfile').firstElementChild.textContent = ar ? '👤 حسابي والإعدادات' : '👤 My Account';
+    document.getElementById('notifScreenHeading').textContent = ar ? '🔔 الإشعارات' : '🔔 Notifications';
+    document.getElementById('notifSelectModeBtn').textContent = notifSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
+    document.getElementById('notifSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('notifDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
+    document.getElementById('notifCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('clearNotifBtn').textContent = ar ? 'مسح الكل' : 'Clear All';
+    document.getElementById('homeFloatingHeartsBtn').textContent = ar ? '💕 قلوب الشاشة' : '💕 Screen Hearts';
+    document.getElementById('viewMyProfileBtn').textContent = ar ? '🪪 عرض بياناتي' : '🪪 My Details';
+    document.getElementById('viewPartnerProfileBtn').textContent = ar ? '💞 بيانات شريكي' : '💞 Partner Details';
+    document.getElementById('openSettingsHubBtn').textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
     document.getElementById('callsHeading').textContent = ar ? '📞 سجل المكالمات' : '📞 Call Logs';
     document.getElementById('callsSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('callsDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
     document.getElementById('callsEmptyNote').textContent = ar ? 'مفيش مكالمات مسجلة لسه' : 'No call history yet';
-    document.getElementById('homeCoverDownloadBtn').textContent = ar ? '⬇️ تحميل' : '⬇️ Save';
-    document.getElementById('lightboxDownloadBtn').textContent = ar ? '⬇️ تحميل' : '⬇️ Save';
+    document.getElementById('homeCoverDownloadBtn').textContent = ar ? '⬇️ حفظ الصورة' : '⬇️ Save Photo';
     document.getElementById('chatEditSaveBtn').textContent = ar ? 'حفظ' : 'Save';
     document.getElementById('chatEditCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('sideHeading').textContent = ar ? 'وضع الكمبيوتر' : 'Desktop Workspace';
@@ -2517,7 +3374,7 @@ class LocalWebPortalServer(
     document.getElementById('sendChatBtn').textContent = ar ? 'إرسال' : 'Send';
     document.getElementById('dockSendBtn').textContent = ar ? 'إرسال' : 'Send';
     document.getElementById('webStickerToggleBtn').textContent = ar ? '🎨 الملصقات (120+)' : '🎨 Stickers (120+)';
-    document.getElementById('chatAttachBtn').textContent = ar ? '📎 إرفاق صورة / فيديو / ملف' : '📎 Attach photo / video / file';
+    document.getElementById('chatAttachBtn').textContent = ar ? '🖼️ إرسال صور / فيديو / ملفات' : '🖼️ Send Photos / Videos / Files';
     document.getElementById('chatSelectModeBtn').textContent = ar ? '☑️ تحديد الرسائل' : '☑️ Select';
     document.getElementById('chatSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('chatCopySelectedBtn').textContent = ar ? 'نسخ' : 'Copy';
@@ -2528,7 +3385,16 @@ class LocalWebPortalServer(
     document.getElementById('memSubStoryBtn').textContent = ar ? 'القصة' : 'Story';
     document.getElementById('memSubAlbumsBtn').textContent = ar ? 'الألبومات' : 'Albums';
     document.getElementById('memViewModeBtn').textContent = memGrid ? (ar ? 'عرض قائمة' : 'List View') : (ar ? 'عرض شبكة' : 'Grid View');
+    document.getElementById('memSelectModeBtn').textContent = memSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
+    document.getElementById('memSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('memDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
+    document.getElementById('memCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('memPickFileBtn').textContent = ar ? '📸 إضافة صورة / فيديو' : '📸 Add Photo / Video';
+    document.getElementById('notesListHeading').textContent = ar ? '📝 الملاحظات' : '📝 Notes';
+    document.getElementById('notesSelectModeBtn').textContent = notesSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
+    document.getElementById('notesSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('notesDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
+    document.getElementById('notesCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('noteTitle').placeholder = ar ? 'عنوان الملاحظة' : 'Note title';
     document.getElementById('noteContent').placeholder = ar ? 'اكتب ملاحظتك هنا...' : 'Write your note...';
     document.getElementById('saveNoteBtn').textContent = editingNoteId
@@ -2538,27 +3404,82 @@ class LocalWebPortalServer(
     document.getElementById('calNotes').placeholder = ar ? 'تفاصيل إضافية...' : 'Details...';
     document.getElementById('saveCalBtn').textContent = ar ? 'إضافة للتقويم' : 'Add to Calendar';
     document.getElementById('composeLetterHeading').textContent = ar ? 'اكتب جواب حب جديد 💌' : 'Write a Love Letter 💌';
+    document.getElementById('lettersSelectModeBtn').textContent = lettersSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
+    document.getElementById('lettersSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('lettersDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
+    document.getElementById('lettersCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('sendLetterWebBtn').textContent = ar ? 'إرسال الجواب' : 'Send Love Letter';
-    document.getElementById('profileHeading').textContent = ar ? 'حسابي والإعدادات' : 'Profile & Settings';
-    const themeOpts = document.getElementById('profThemeSelect').options;
-    if (themeOpts.length >= 4) {
-      themeOpts[0].textContent = ar ? 'الثيم: تلقائي' : 'Theme: Auto';
-      themeOpts[1].textContent = ar ? 'الثيم: نهاري هادئ' : 'Theme: Light';
-      themeOpts[2].textContent = ar ? 'الثيم: ليلي مريح' : 'Theme: Dark';
-      themeOpts[3].textContent = ar ? 'الثيم: عنابي رومانسي' : 'Theme: Burgundy';
-    }
+    document.getElementById('profileHeading').textContent = ar ? 'حسابي' : 'My Account';
     document.getElementById('profPartnerNickInput').placeholder = ar ? 'اسم دلع شريكك (يظهر لك)' : 'Partner nickname (optional)';
     document.getElementById('saveProfileWebBtn').textContent = ar ? 'حفظ ومزامنة' : 'Save & Sync';
+    document.getElementById('settingsBackToAccountBtn').textContent = ar ? '← حسابي' : '← My Account';
+    document.getElementById('settingsHubHeading').textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
+    document.querySelectorAll('.settings-back-hub').forEach(b => { b.textContent = ar ? '← الإعدادات' : '← Settings'; });
+    document.getElementById('hubBtnAppearance').firstElementChild.textContent = ar ? '🎨 المظهر والثيم' : '🎨 Theme & Appearance';
+    document.getElementById('hubBtnLanguage').firstElementChild.textContent = ar ? '🌐 اللغة والمنطقة' : '🌐 Language';
+    document.getElementById('hubBtnDisplay').firstElementChild.textContent = ar ? '🎵 العرض والصوت' : '🎵 Display & Sound';
+    document.getElementById('hubBtnSecurity').firstElementChild.textContent = ar ? '🔒 الأمان والخصوصية' : '🔒 Security & Privacy';
+    document.getElementById('hubBtnAlerts').firstElementChild.textContent = ar ? '🔔 التنبيهات والطقس' : '🔔 Alerts & Weather';
+    document.getElementById('hubBtnBackup').firstElementChild.textContent = ar ? '📱 الجلسة والمعلومات' : '📱 Device & Session';
+    document.getElementById('hubBtnWeb').firstElementChild.textContent = ar ? '🌐 جلسات المتصفح المتصلة' : '🌐 Connected Browsers';
+    document.getElementById('subAppearanceHeading').textContent = ar ? '🎨 المظهر والثيم' : '🎨 Theme & Appearance';
+    document.getElementById('themeOptAutoLbl').textContent = ar ? 'تلقائي' : 'Auto';
+    document.getElementById('themeOptLightLbl').textContent = ar ? 'نهاري هادئ' : 'Calm Light';
+    document.getElementById('themeOptDarkLbl').textContent = ar ? 'ليلي مريح' : 'Soft Dark';
+    document.getElementById('themeOptBurgundyLbl').textContent = ar ? 'عنابي رومانسي' : 'Romantic Burgundy';
+    document.getElementById('subLanguageHeading').textContent = ar ? '🌐 اللغة والمنطقة' : '🌐 Language';
+    document.getElementById('subDisplayHeading').textContent = ar ? '🎵 العرض والصوت' : '🎵 Display & Sound';
+    document.getElementById('setSoundEffectsLbl').textContent = ar ? 'المؤثرات الصوتية للتطبيق' : 'App sound effects';
+    document.getElementById('setFloatingHeartsSubLbl').textContent = ar ? 'قلوب الشاشة الرئيسية المتحركة' : 'Floating Home Screen hearts';
+    document.getElementById('setStickerSuggLbl').textContent = ar ? 'اقتراح الملصقات الذكي' : 'Smart sticker suggestions';
+    document.getElementById('saveDisplaySettingsBtn').textContent = ar ? 'حفظ إعدادات العرض والصوت' : 'Save Display & Sound';
+    document.getElementById('subSecurityHeading').textContent = ar ? '🔒 الأمان والخصوصية' : '🔒 Security & Privacy';
+    document.getElementById('secPinStatusLbl').textContent = ar ? 'قفل التطبيق برمز سري' : 'App PIN Lock';
+    document.getElementById('secBioStatusLbl').textContent = ar ? 'البصمة' : 'Biometric Lock';
+    document.getElementById('setLoginAlertLbl').textContent = ar ? 'تنبيه عند تسجيل دخول متصفح جديد' : 'New browser login alert';
+    document.getElementById('saveSecuritySettingsBtn').textContent = ar ? 'حفظ الأمان' : 'Save Security';
     document.getElementById('alertSettingsHeading').textContent = ar ? '🔔 إعدادات التنبيهات والطقس' : '🔔 Alert & Weather Settings';
     document.getElementById('setTempUnitLbl').textContent = ar ? 'وحدة الحرارة:' : 'Temperature Unit:';
     document.getElementById('setNotifyChatLbl').textContent = ar ? 'تنبيهات رسائل الشات' : 'Chat message alerts';
     document.getElementById('setNotifyCallsLbl').textContent = ar ? 'تنبيهات المكالمات' : 'Call alerts';
     document.getElementById('setNotifyCalLbl').textContent = ar ? 'تذكيرات التقويم والمناسبات' : 'Calendar reminders';
     document.getElementById('setNotifyHeartLbl').textContent = ar ? 'تنبيهات نبضة القلب (بحبك موت)' : 'Heart pulse alerts';
-    document.getElementById('setLoginAlertLbl').textContent = ar ? 'تنبيه عند تسجيل دخول متصفح جديد' : 'New browser login alert';
     document.getElementById('setPreviewDayNotifLbl').textContent = ar ? 'إظهار عداد الأيام في إشعار الخلفية' : 'Show day count in notification';
     document.getElementById('saveAlertSettingsBtn').textContent = ar ? 'حفظ إعدادات التنبيهات' : 'Save Alert Settings';
     document.getElementById('deviceInfoHeading').textContent = ar ? '📱 معلومات الجهاز والجلسة' : '📱 Device & Session Info';
+    document.getElementById('backupPhoneNote').textContent = ar
+      ? 'إنشاء أو استعادة النسخ الاحتياطية المشفرة متاح مباشرة من التطبيق على الموبايل.'
+      : 'Encrypted backup & restore is managed directly inside the Baynana mobile app.';
+    document.getElementById('subWebHeading').textContent = ar ? '🌐 جلسات المتصفح المتصلة' : '🌐 Connected Browsers';
+    document.getElementById('revokeAllWebBtn').textContent = ar ? 'إنهاء جميع جلسات المتصفح' : 'Revoke All Browser Sessions';
+    document.getElementById('personProfileCloseBtn').textContent = ar ? 'إغلاق' : 'Close';
+    document.getElementById('composerModalTitle').textContent = ar ? '🖼️ معاينة الصور والفيديوهات قبل الإرسال' : '🖼️ Preview Photos & Videos';
+    document.getElementById('batchCaptionInput').placeholder = ar ? 'اكتب رسالة أو تعليقاً تحت الصور...' : 'Write a caption below media...';
+    document.getElementById('composerAddMoreBtn').textContent = ar ? '➕ إضافة المزيد' : '➕ Add More';
+    document.getElementById('batchSendBtn').textContent = ar ? 'إرسال الكل' : 'Send All';
+    document.getElementById('photoEditorTitle').textContent = ar ? '🎨 تعديل الصورة' : '🎨 Photo Editor';
+    document.getElementById('editorRotateBtn').textContent = ar ? '🔄 تدوير 90°' : '🔄 Rotate 90°';
+    document.getElementById('editorDrawBtn').textContent = ar ? '✏️ رسم' : '✏️ Draw';
+    document.getElementById('editorTextBtn').textContent = ar ? '🔤 نص' : '🔤 Text';
+    document.getElementById('editorStickerBtn').textContent = ar ? '💖 ملصق' : '💖 Sticker';
+    document.getElementById('editorAddPhotoBtn').textContent = ar ? '🖼️ إضافة صورة' : '🖼️ Add Photo';
+    document.getElementById('editorUndoBtn').textContent = ar ? '↩️ تراجع' : '↩️ Undo';
+    document.getElementById('editorRedoBtn').textContent = ar ? '↪️ إعادة' : '↪️ Redo';
+    document.getElementById('editorResetBtn').textContent = ar ? '🧹 مسح' : '🧹 Reset';
+    document.getElementById('editorTrashZone').textContent = ar ? '🗑️ اسحب هنا للحذف' : '🗑️ Drop here to remove';
+    document.getElementById('editorHintTxt').textContent = ar ? 'اسحب للتحريك • استعمل البكرة أو اللمس بإصبعين للتكبير والتدوير' : 'Drag to pan • Pinch or scroll wheel to zoom & rotate';
+    document.getElementById('editorCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('editorSaveBtn').textContent = ar ? '✓ حفظ التعديل' : '✓ Save Edit';
+    document.getElementById('editorTextModalTitle').textContent = ar ? '🔤 إضافة نص على الصورة' : '🔤 Add Text Overlay';
+    document.getElementById('editorTextInput').placeholder = ar ? 'اكتب النص هنا...' : 'Type your text...';
+    document.getElementById('editorTextCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('editorTextConfirmBtn').textContent = ar ? 'إضافة' : 'Add';
+    document.getElementById('editorStickerModalTitle').textContent = ar ? '💖 اختر ملصقاً للصورة' : '💖 Pick a Sticker';
+    document.getElementById('editorStickerCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('batchModalTitle').textContent = ar ? '🖼️ الصور والفيديوهات' : '🖼️ Photos & Videos';
+    document.getElementById('batchToggleSelectBtn').textContent = batchSelectMode ? (ar ? 'إلغاء التحديد' : 'Cancel Select') : (ar ? '☑️ تحديد' : '☑️ Select');
+    document.getElementById('batchSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('batchDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
     applyLayoutMode();
   }
   setLabels(isArabic);
@@ -2584,29 +3505,161 @@ class LocalWebPortalServer(
       document.body.appendChild(a);
       a.click();
       a.remove();
+      playWebSound('save');
       showToast(isArabic ? '✓ جاري حفظ الصورة' : '✓ Saving photo');
     } catch (_) {
       showToast(isArabic ? 'فشل تحميل الصورة' : 'Failed to save photo');
     }
   }
 
+  function openPersonProfile(isPartner) {
+    if (!lastSnapshot) return;
+    const p = isPartner ? lastSnapshot.partner : lastSnapshot.me;
+    if (!p) return;
+    playWebSound('tap');
+    const avEl = document.getElementById('personPopupAvatar');
+    if (p.avatarUrl) {
+      loadAuthMedia(avEl, p.avatarUrl, false);
+      avEl.classList.remove('hidden');
+      avEl.classList.toggle('online', isPartner && !!lastSnapshot.partnerOnline);
+      avEl.onclick = () => {
+        personProfileModal.classList.add('hidden');
+        openGalleryLightbox([{ url: p.avatarUrl, ownerLabel: p.name, ownerIsPartner: !!isPartner }], 0);
+      };
+    } else {
+      avEl.classList.add('hidden');
+    }
+    document.getElementById('personPopupName').textContent = p.name || '';
+    const metaBox = document.getElementById('personPopupMeta');
+    metaBox.textContent = '';
+    const addPill = (txt, imgUrl = '') => {
+      const sp = document.createElement('span');
+      sp.className = 'pill';
+      if (imgUrl) {
+        const im = document.createElement('img');
+        im.src = imgUrl;
+        im.style.width = '18px';
+        im.style.height = '18px';
+        im.style.objectFit = 'contain';
+        sp.appendChild(im);
+      }
+      const t = document.createElement('span');
+      t.textContent = txt;
+      sp.appendChild(t);
+      metaBox.appendChild(sp);
+    };
+    if (p.gender === 'MALE' || p.gender === 'FEMALE') {
+      addPill(p.gender === 'MALE' ? (isArabic ? '👨 ذكر' : '👨 Male') : (isArabic ? '👩 أنثى' : '👩 Female'));
+    }
+    if (p.age !== null && p.age !== undefined) {
+      addPill(isArabic ? (p.age + ' سنة') : ('Age ' + p.age));
+    }
+    if (p.birthdayText) {
+      addPill('🎂 ' + p.birthdayText);
+    }
+    if (p.zodiac) {
+      const zImg = '/zodiac/' + encodeURIComponent(activeThemeVariant) + '/' + encodeURIComponent(p.zodiac.id) + '.png';
+      addPill(isArabic ? p.zodiac.nameAr : p.zodiac.nameEn, zImg);
+    }
+    const detBox = document.getElementById('personPopupDetails');
+    detBox.textContent = '';
+    const st = [p.statusEmoji || p.mood, p.statusMessage].filter(Boolean).join(' ');
+    const wth = [p.weather, p.weatherDisplay, p.condition].filter(Boolean).join(' ');
+    for (const rowTxt of [
+      st ? ('✨ ' + st) : '',
+      p.location ? ('📍 ' + p.location) : '',
+      wth ? ('☁️ ' + wth) : ''
+    ]) {
+      if (!rowTxt) continue;
+      const dRow = document.createElement('div');
+      dRow.className = 'pill';
+      dRow.style.width = '100%';
+      dRow.textContent = rowTxt;
+      detBox.appendChild(dRow);
+    }
+    personProfileModal.classList.remove('hidden');
+  }
+  document.getElementById('personProfileCloseBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    personProfileModal.classList.add('hidden');
+  });
+  personProfileModal.addEventListener('click', (e) => {
+    if (e.target === personProfileModal) personProfileModal.classList.add('hidden');
+  });
+
+  function formatVidTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r;
+  }
+
+  function closeLightbox() {
+    try { lightboxVid.pause(); } catch (_) {}
+    lightboxVid.removeAttribute('src');
+    lightbox.classList.add('hidden');
+  }
+
   function applyLightboxZoomAndHud() {
-    lightboxImg.style.transform = 'scale(' + lightboxZoom + ')';
+    if (lightboxZoom <= 1.02) {
+      lightboxZoom = 1;
+      lightboxPanX = 0;
+      lightboxPanY = 0;
+    }
+    const tf = 'translate(' + lightboxPanX + 'px, ' + lightboxPanY + 'px) scale(' + lightboxZoom + ')';
+    lightboxImg.style.transform = tf;
     lightboxImg.style.cursor = lightboxZoom > 1.05 ? 'zoom-out' : 'zoom-in';
-    const hideAll = lightboxHudHidden || lightboxZoom > 1.05;
+    lightboxVid.style.transform = tf;
+    lightboxVid.style.cursor = lightboxZoom > 1.05 ? 'zoom-out' : 'zoom-in';
+    const curItem = lightboxGallery[lightboxIndex];
+    const isVid = !!(curItem && curItem.isVideo);
+    const hideAll = lightboxHudHidden || (!isVid && lightboxZoom > 1.05);
     lightbox.classList.toggle('hud-hidden', hideAll);
+  }
+
+  function updateVideoHudState() {
+    const cur = lightboxVid.currentTime || 0;
+    const dur = isFinite(lightboxVid.duration) ? lightboxVid.duration : 0;
+    lightboxVidPlayBtn.textContent = lightboxVid.paused ? '▶' : '⏸';
+    lightboxVidMuteBtn.textContent = lightboxVid.muted ? '🔇' : '🔊';
+    if (dur > 0) {
+      lightboxVidSeek.value = String(Math.round((cur / dur) * 1000));
+    } else {
+      lightboxVidSeek.value = '0';
+    }
+    lightboxVidTime.textContent = formatVidTime(cur) + ' / ' + formatVidTime(dur);
   }
 
   function renderLightboxSlide() {
     if (!lightboxGallery.length) return;
+    try { lightboxVid.pause(); } catch (_) {}
     const total = lightboxGallery.length;
     lightboxIndex = ((lightboxIndex % total) + total) % total;
     lightboxZoom = 1;
+    lightboxPanX = 0;
+    lightboxPanY = 0;
     const item = lightboxGallery[lightboxIndex];
-    if (item.url) {
-      loadAuthMedia(lightboxImg, item.url, false);
-    } else if (item.src) {
-      lightboxImg.src = item.src;
+    const isVid = !!item.isVideo;
+    lightboxImg.classList.toggle('hidden', isVid);
+    lightboxVideoWrap.classList.toggle('hidden', !isVid);
+    lightboxVideoHud.classList.toggle('hidden', !isVid);
+
+    if (isVid) {
+      lightboxVid.muted = false;
+      if (item.url) {
+        loadAuthMedia(lightboxVid, item.url, false);
+      } else if (item.src) {
+        lightboxVid.src = item.src;
+      }
+      lightboxVid.play().catch(() => {});
+      updateVideoHudState();
+    } else {
+      lightboxVid.removeAttribute('src');
+      if (item.url) {
+        loadAuthMedia(lightboxImg, item.url, false);
+      } else if (item.src) {
+        lightboxImg.src = item.src;
+      }
     }
     const multi = total > 1;
     lightboxPrevBtn.classList.toggle('hidden', !multi);
@@ -2616,17 +3669,25 @@ class LocalWebPortalServer(
       lightboxCounter.textContent = (lightboxIndex + 1) + ' / ' + total;
     }
     if (item.ownerLabel) {
-      lightboxOwnerBadge.textContent = item.ownerLabel;
+      lightboxOwnerBadge.textContent = '👤 ' + item.ownerLabel;
       lightboxOwnerBadge.classList.remove('hidden');
+      lightboxOwnerBadge.onclick = (e) => {
+        e.stopPropagation();
+        openPersonProfile(!!item.ownerIsPartner);
+      };
     } else {
       lightboxOwnerBadge.classList.add('hidden');
+      lightboxOwnerBadge.onclick = null;
     }
-    const dlUrl = item.url || '';
+    const dlUrl = item.url || item.src || '';
     if (dlUrl) {
       lightboxDownloadBtn.classList.remove('hidden');
+      lightboxDownloadBtn.textContent = isVid
+        ? (isArabic ? '⬇️ حفظ الفيديو' : '⬇️ Save Video')
+        : (isArabic ? '⬇️ حفظ الصورة' : '⬇️ Save Photo');
       lightboxDownloadBtn.onclick = (e) => {
         e.stopPropagation();
-        downloadAuthMedia(dlUrl, 'baynana_home_' + (item.id || lightboxIndex) + '.jpg');
+        downloadAuthMedia(dlUrl, (isVid ? 'baynana_video_' : 'baynana_photo_') + (item.id || lightboxIndex) + (isVid ? '.mp4' : '.jpg'));
       };
     } else {
       lightboxDownloadBtn.classList.add('hidden');
@@ -2640,13 +3701,15 @@ class LocalWebPortalServer(
     lightboxIndex = startIndex;
     lightboxHudHidden = false;
     lightboxZoom = 1;
+    lightboxPanX = 0;
+    lightboxPanY = 0;
     renderLightboxSlide();
     lightbox.classList.remove('hidden');
   }
 
-  function openSingleLightbox(src) {
+  function openSingleLightbox(src, ownerLabel = '', ownerIsPartner = false, isVideo = false) {
     if (!src) return;
-    openGalleryLightbox([{ src }], 0);
+    openGalleryLightbox([{ src, ownerLabel, ownerIsPartner, isVideo: !!isVideo }], 0);
   }
 
   function stepLightbox(delta) {
@@ -2655,44 +3718,153 @@ class LocalWebPortalServer(
     renderLightboxSlide();
   }
 
-  document.getElementById('lightboxClose').addEventListener('click', (e) => { e.stopPropagation(); lightbox.classList.add('hidden'); });
-  document.getElementById('lightboxZoomInBtn').addEventListener('click', (e) => {
+  document.getElementById('lightboxClose').addEventListener('click', (e) => {
     e.stopPropagation();
-    lightboxZoom = Math.min(5, +(lightboxZoom + 0.65).toFixed(2));
-    applyLightboxZoomAndHud();
+    playWebSound('tap');
+    closeLightbox();
   });
-  document.getElementById('lightboxZoomOutBtn').addEventListener('click', (e) => {
+
+  function bindLightboxZoomTarget(targetEl) {
+    let panDragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    targetEl.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' && lightboxPinchStartDist > 0) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      moved = false;
+      if (lightboxZoom > 1.05) {
+        panDragging = true;
+      }
+    });
+    targetEl.addEventListener('pointermove', (e) => {
+      if (!panDragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 4) moved = true;
+      lightboxPanX += dx;
+      lightboxPanY += dy;
+      startX = e.clientX;
+      startY = e.clientY;
+      applyLightboxZoomAndHud();
+    });
+    targetEl.addEventListener('pointerup', () => { panDragging = false; });
+    targetEl.addEventListener('pointercancel', () => { panDragging = false; });
+    targetEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (moved) { moved = false; return; }
+      if (targetEl === lightboxVid) {
+        lightboxHudHidden = !lightboxHudHidden;
+      } else if (lightboxZoom > 1.05) {
+        lightboxZoom = 1;
+        lightboxPanX = 0;
+        lightboxPanY = 0;
+      } else {
+        lightboxHudHidden = !lightboxHudHidden;
+      }
+      applyLightboxZoomAndHud();
+    });
+    targetEl.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      if (lightboxZoom > 1.05) {
+        lightboxZoom = 1;
+        lightboxPanX = 0;
+        lightboxPanY = 0;
+      } else {
+        lightboxZoom = 2.8;
+      }
+      applyLightboxZoomAndHud();
+    });
+    targetEl.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 2) {
+        panDragging = false;
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        lightboxPinchStartDist = Math.hypot(dx, dy);
+        lightboxPinchStartZoom = lightboxZoom;
+      }
+    }, { passive: true });
+    targetEl.addEventListener('touchmove', (e) => {
+      if (e.touches && e.touches.length === 2 && lightboxPinchStartDist > 0) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        lightboxZoom = Math.max(1, Math.min(8, +(lightboxPinchStartZoom * (dist / lightboxPinchStartDist)).toFixed(2)));
+        applyLightboxZoomAndHud();
+      }
+    }, { passive: false });
+    targetEl.addEventListener('touchend', (e) => {
+      if (!e.touches || e.touches.length < 2) lightboxPinchStartDist = 0;
+    }, { passive: true });
+  }
+  bindLightboxZoomTarget(lightboxImg);
+  bindLightboxZoomTarget(lightboxVid);
+
+  lightboxVid.addEventListener('loadedmetadata', updateVideoHudState);
+  lightboxVid.addEventListener('timeupdate', updateVideoHudState);
+  lightboxVid.addEventListener('play', updateVideoHudState);
+  lightboxVid.addEventListener('pause', updateVideoHudState);
+  lightboxVid.addEventListener('ended', updateVideoHudState);
+
+  lightboxVidPlayBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    lightboxZoom = Math.max(1, +(lightboxZoom - 0.65).toFixed(2));
-    applyLightboxZoomAndHud();
+    playWebSound('tap');
+    if (lightboxVid.paused) lightboxVid.play().catch(() => {});
+    else lightboxVid.pause();
+    updateVideoHudState();
   });
-  lightboxImg.addEventListener('click', (e) => {
+  lightboxVidRewindBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (lightboxZoom > 1.05) {
-      lightboxZoom = 1;
-    } else {
-      lightboxHudHidden = !lightboxHudHidden;
+    playWebSound('tap');
+    lightboxVid.currentTime = Math.max(0, (lightboxVid.currentTime || 0) - 10);
+    updateVideoHudState();
+  });
+  lightboxVidForwardBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playWebSound('tap');
+    const dur = isFinite(lightboxVid.duration) ? lightboxVid.duration : 0;
+    lightboxVid.currentTime = dur > 0 ? Math.min(dur, (lightboxVid.currentTime || 0) + 10) : (lightboxVid.currentTime || 0) + 10;
+    updateVideoHudState();
+  });
+  lightboxVidMuteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playWebSound('tap');
+    lightboxVid.muted = !lightboxVid.muted;
+    updateVideoHudState();
+  });
+  lightboxVidSeek.addEventListener('input', (e) => {
+    e.stopPropagation();
+    const dur = isFinite(lightboxVid.duration) ? lightboxVid.duration : 0;
+    if (dur > 0) {
+      lightboxVid.currentTime = (Number(lightboxVidSeek.value) / 1000) * dur;
+      updateVideoHudState();
     }
-    applyLightboxZoomAndHud();
   });
-  lightboxImg.addEventListener('dblclick', (e) => {
-    e.stopPropagation();
-    lightboxZoom = lightboxZoom > 1.05 ? 1 : 2.5;
-    applyLightboxZoomAndHud();
-  });
+  lightboxVideoHud.addEventListener('click', (e) => e.stopPropagation());
+
   lightbox.addEventListener('wheel', (e) => {
     if (lightbox.classList.contains('hidden')) return;
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.35 : -0.35;
-    lightboxZoom = Math.max(1, Math.min(5, +(lightboxZoom + delta).toFixed(2)));
+    lightboxZoom = Math.max(1, Math.min(8, +(lightboxZoom + delta).toFixed(2)));
     applyLightboxZoomAndHud();
   }, { passive: false });
   lightboxPrevBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(-1); });
   lightboxNextBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(1); });
-  lightbox.addEventListener('click', (e) => { if (e.target === lightbox || e.target.classList.contains('lightbox-stage')) lightbox.classList.add('hidden'); });
+  lightbox.addEventListener('click', (e) => { if (e.target === lightbox || e.target.classList.contains('lightbox-stage')) closeLightbox(); });
   document.addEventListener('keydown', (e) => {
+    if (!webConfirmModal.classList.contains('hidden')) {
+      if (e.key === 'Escape') { activeConfirmHandler = null; webConfirmModal.classList.add('hidden'); }
+      return;
+    }
+    if (!personProfileModal.classList.contains('hidden')) {
+      if (e.key === 'Escape') personProfileModal.classList.add('hidden');
+      return;
+    }
     if (lightbox.classList.contains('hidden')) return;
-    if (e.key === 'Escape') lightbox.classList.add('hidden');
+    if (e.key === 'Escape') closeLightbox();
     else if (e.key === 'ArrowLeft') stepLightbox(-1);
     else if (e.key === 'ArrowRight') stepLightbox(1);
   });
@@ -2856,13 +4028,21 @@ class LocalWebPortalServer(
     return res;
   }
 
-  function loadAuthMedia(el, mediaUrl, allowZoom) {
+  function loadAuthMedia(el, mediaUrl, allowZoom, ownerInfo = null, galleryList = null, galleryIdx = 0) {
     if (!mediaUrl || !sessionToken) return;
     if (allowZoom && el.tagName === 'IMG') {
-      el.onclick = () => {
-        if (el.src) {
-          lightboxImg.src = el.src;
-          lightbox.classList.remove('hidden');
+      el.onclick = (e) => {
+        e.stopPropagation();
+        if (ownerInfo && ownerInfo.onRevealDate) ownerInfo.onRevealDate();
+        if (galleryList && galleryList.length) {
+          openGalleryLightbox(galleryList, galleryIdx);
+        } else {
+          openGalleryLightbox([{
+            url: mediaUrl,
+            id: (ownerInfo && ownerInfo.id) || '',
+            ownerLabel: (ownerInfo && ownerInfo.ownerLabel) || '',
+            ownerIsPartner: !!(ownerInfo && ownerInfo.ownerIsPartner)
+          }], 0);
         }
       };
     }
@@ -2886,7 +4066,14 @@ class LocalWebPortalServer(
     requestId = null;
     for (const u of blobCache.values()) URL.revokeObjectURL(u);
     blobCache.clear();
-    lightbox.classList.add('hidden');
+    closeLightbox();
+    personProfileModal.classList.add('hidden');
+    chatComposerModal.classList.add('hidden');
+    webPhotoEditorModal.classList.add('hidden');
+    webEditorTextModal.classList.add('hidden');
+    webEditorStickerModal.classList.add('hidden');
+    batchMediaModal.classList.add('hidden');
+    webConfirmModal.classList.add('hidden');
     appScreen.classList.add('hidden');
     authScreen.classList.remove('hidden');
     if (lockedOnPhone) {
@@ -2904,11 +4091,22 @@ class LocalWebPortalServer(
     try {
       const res = await apiFetch('/api/state');
       const d = await res.json();
+      const msgs = d.messages || [];
+      if (prevMsgCount >= 0 && msgs.length > prevMsgCount) {
+        const newest = msgs[msgs.length - 1];
+        if (newest && newest.senderId === 'PARTNER' && newest.id !== lastIncomingMsgId) {
+          lastIncomingMsgId = newest.id;
+          playWebSound(newest.msgType === 'HEART_BURST' ? 'heart' : 'receive');
+        }
+      }
+      prevMsgCount = msgs.length;
       lastSnapshot = d;
       setLabels(d.isArabic);
       applyTheme(d.themeMode);
       renderHeader(d);
       renderHome(d);
+      renderNotifications(d);
+      renderProfileSummary(d);
       renderChat(d);
       renderCalls(d);
       renderMemories(d);
@@ -2917,6 +4115,10 @@ class LocalWebPortalServer(
       renderLetters(d);
       renderEmojiDrawer(d);
       if (initProfileFields) populateProfileForm(d);
+      if (!batchMediaModal.classList.contains('hidden') && batchModalMsgId) {
+        const liveMsg = msgs.find(x => x.id === batchModalMsgId);
+        if (!liveMsg || liveMsg.recalled) batchMediaModal.classList.add('hidden');
+      }
     } catch (_) {}
   }
 
@@ -2967,16 +4169,103 @@ class LocalWebPortalServer(
     }
   }
 
+  function navigateSettings(nextView) {
+    const viewMap = {
+      account: 'profileViewAccount',
+      hub: 'profileViewHub',
+      appearance: 'profileSubAppearance',
+      language: 'profileSubLanguage',
+      display: 'profileSubDisplay',
+      security: 'profileSubSecurity',
+      alerts: 'profileSubAlerts',
+      backup: 'profileSubBackup',
+      web: 'profileSubWeb'
+    };
+    const prevIdx = settingsOrder.indexOf(settingsSubView);
+    const nextIdx = settingsOrder.indexOf(nextView);
+    settingsSubView = nextView;
+    playWebSound('tab');
+    Object.keys(viewMap).forEach(k => {
+      const el = document.getElementById(viewMap[k]);
+      if (!el) return;
+      el.classList.toggle('hidden', k !== nextView);
+      if (k === nextView) {
+        el.classList.remove('anim-slide-forward', 'anim-slide-back');
+        void el.offsetWidth;
+        el.classList.add(nextIdx >= prevIdx ? 'anim-slide-forward' : 'anim-slide-back');
+      }
+    });
+  }
+
+  function updateSettingsRadioPills(d) {
+    const curTheme = (d && d.themeMode) || 'AUTO';
+    document.querySelectorAll('.web-theme-opt').forEach(btn => {
+      const match = btn.dataset.theme === curTheme;
+      btn.classList.toggle('selected', match);
+      if (btn.lastElementChild) btn.lastElementChild.textContent = match ? '✓' : '';
+    });
+    const curLang = (d && d.languageMode === 'EN') ? 'EN' : 'AR_EG';
+    document.querySelectorAll('.web-lang-opt').forEach(btn => {
+      const match = btn.dataset.lang === curLang;
+      btn.classList.toggle('selected', match);
+      if (btn.lastElementChild) btn.lastElementChild.textContent = match ? '✓' : '';
+    });
+  }
+
+  function renderTrustedWebDevices(d) {
+    const box = document.getElementById('webDevicesList');
+    if (!box) return;
+    box.textContent = '';
+    const list = (d && d.trustedWebDevices) || [];
+    if (!list.length) {
+      const empty = document.createElement('p');
+      empty.textContent = isArabic ? 'مفيش أجهزة متصلة محفوظة حالياً.' : 'No trusted browser sessions yet.';
+      box.appendChild(empty);
+      return;
+    }
+    for (const dev of list) {
+      const row = document.createElement('div');
+      row.className = 'card';
+      const title = document.createElement('h4');
+      title.textContent = (dev.browserName || 'Browser') + ' • ' + (dev.deviceName || 'Web');
+      const sub = document.createElement('p');
+      sub.textContent = (dev.clientIp || '') + ' • ' + (dev.lastSeenText || '');
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn-danger-pill btn-sm';
+      rmBtn.textContent = isArabic ? '🗑️ إزالة الجلسة' : '🗑️ Remove Session';
+      rmBtn.onclick = () => {
+        openConfirmModal({
+          title: isArabic ? 'إنهاء جلسة المتصفح' : 'Revoke Browser Session',
+          body: isArabic ? ('هل تريد إنهاء جلسة ' + (dev.browserName || 'المتصفح') + '؟') : ('Revoke session for ' + (dev.browserName || 'browser') + '?'),
+          confirmLabel: isArabic ? 'إنهاء' : 'Revoke',
+          onConfirm: async () => {
+            playWebSound('tap');
+            await apiFetch('/api/web-sessions/revoke', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: dev.id, tokenHash: dev.tokenHash || '' })
+            });
+            await refreshState();
+          }
+        });
+      };
+      row.appendChild(title);
+      row.appendChild(sub);
+      row.appendChild(rmBtn);
+      box.appendChild(row);
+    }
+  }
+
   function populateProfileForm(d) {
     document.getElementById('profNameInput').value = d.me.displayName || '';
     document.getElementById('profNickInput').value = d.me.nickname || '';
     document.getElementById('profGenderSelect').value = d.me.gender || '';
     document.getElementById('profPartnerNickInput').value = (d.partner && d.partner.customNickname) || '';
-    document.getElementById('profThemeSelect').value = d.themeMode || 'AUTO';
-    document.getElementById('profLangSelect').value = d.languageMode === 'EN' ? 'EN' : 'AR_EG';
     document.getElementById('quickStatusInput').value = d.me.statusMessage || '';
     selectedStatusEmoji = d.me.statusEmoji || '';
     quickStatusEmojiBtn.textContent = selectedStatusEmoji || '✨';
+    updateSettingsRadioPills(d);
 
     if (d.alertSettings) {
       document.getElementById('setTempUnitSelect').value = d.alertSettings.temperatureUnit || 'C';
@@ -2986,6 +4275,11 @@ class LocalWebPortalServer(
       document.getElementById('setNotifyHeart').checked = !!d.alertSettings.notifyHeartPulse;
       document.getElementById('setLoginAlert').checked = !!d.alertSettings.loginAlertEnabled;
       document.getElementById('setPreviewDayNotif').checked = !!d.alertSettings.previewDayCountInNotif;
+      document.getElementById('setSoundEffects').checked = d.alertSettings.soundEffectsEnabled !== false;
+      document.getElementById('setFloatingHeartsSub').checked = !!d.floatingHomeHeartsEnabled;
+      document.getElementById('setStickerSuggestions').checked = d.alertSettings.stickerSuggestionsEnabled !== false;
+      document.getElementById('secPinStatusVal').textContent = d.alertSettings.pinLockEnabled ? (isArabic ? 'مفعل ✓' : 'On ✓') : (isArabic ? 'معطل' : 'Off');
+      document.getElementById('secBioStatusVal').textContent = d.alertSettings.biometricLockEnabled ? (isArabic ? 'مفعل ✓' : 'On ✓') : (isArabic ? 'معطل' : 'Off');
     }
     if (d.deviceInfo) {
       document.getElementById('deviceInfoRegistered').textContent = (isArabic ? 'تاريخ التسجيل: ' : 'Registered: ') + (d.deviceInfo.registeredText || '—');
@@ -3019,17 +4313,55 @@ class LocalWebPortalServer(
     refreshCityOpts();
   }
 
+  function renderProfileSummary(d) {
+    updateSettingsRadioPills(d);
+    renderTrustedWebDevices(d);
+    if (d && d.alertSettings) {
+      document.getElementById('secPinStatusVal').textContent = d.alertSettings.pinLockEnabled ? (isArabic ? 'مفعل ✓' : 'On ✓') : (isArabic ? 'معطل' : 'Off');
+      document.getElementById('secBioStatusVal').textContent = d.alertSettings.biometricLockEnabled ? (isArabic ? 'مفعل ✓' : 'On ✓') : (isArabic ? 'معطل' : 'Off');
+    }
+    if (d && d.deviceInfo) {
+      document.getElementById('deviceInfoRegistered').textContent = (isArabic ? 'تاريخ التسجيل: ' : 'Registered: ') + (d.deviceInfo.registeredText || '—');
+      document.getElementById('deviceInfoLastAccess').textContent = (isArabic ? 'آخر دخول: ' : 'Last Access: ') + (d.deviceInfo.lastAccessText || '—');
+      document.getElementById('deviceInfoSessions').textContent = (isArabic ? 'جلسات المتصفح النشطة: ' : 'Active Browser Sessions: ') + (d.activeSessions || 0);
+    }
+    const zPrev = document.getElementById('profileZodiacPreview');
+    if (!zPrev || !d || !d.me) return;
+    zPrev.textContent = '';
+    if (d.me.zodiac) {
+      const im = document.createElement('img');
+      im.src = '/zodiac/' + encodeURIComponent(activeThemeVariant) + '/' + encodeURIComponent(d.me.zodiac.id) + '.png';
+      im.alt = isArabic ? d.me.zodiac.nameAr : d.me.zodiac.nameEn;
+      zPrev.appendChild(im);
+    }
+    const nm = document.createElement('strong');
+    nm.textContent = d.me.name + (d.me.zodiac ? (' • ' + (isArabic ? d.me.zodiac.nameAr : d.me.zodiac.nameEn)) : '');
+    zPrev.appendChild(nm);
+  }
+
   function renderHeader(d) {
     document.getElementById('coupleNames').textContent = d.me.name + ' & ' + d.partner.name;
     const st = document.getElementById('onlineStatus');
-    st.textContent = d.partnerOnline
+    const pStatusTxt = ((d.partner.statusEmoji || '') + ' ' + (d.partner.statusMessage || '')).trim();
+    st.textContent = (d.partnerOnline
       ? (isArabic ? 'شريكك متصل دلوقتي' : 'Partner online now')
-      : (isArabic ? 'شريكك غير متصل حالياً' : 'Partner offline');
-    loadAuthMedia(document.getElementById('myAvatar'), d.me.avatarUrl, true);
+      : (isArabic ? 'شريكك غير متصل حالياً' : 'Partner offline')) + (pStatusTxt ? ' • ' + pStatusTxt : '');
+    const waName = document.getElementById('waHeadName');
+    if (waName) waName.textContent = d.partner.name;
+    const waStatus = document.getElementById('waHeadStatus');
+    if (waStatus) waStatus.textContent = d.partnerOnline
+      ? (isArabic ? 'متصل الآن' : 'Online')
+      : (isArabic ? 'غير متصل' : 'Offline');
+    const waMsg = document.getElementById('waHeadMsg');
+    if (waMsg) waMsg.textContent = pStatusTxt;
+    const myAv = document.getElementById('myAvatar');
+    loadAuthMedia(myAv, d.me.avatarUrl, false);
+    myAv.onclick = () => openPersonProfile(false);
     const pAv = document.getElementById('partnerAvatar');
     pAv.classList.toggle('partner-ring-online', !!d.partnerOnline);
     pAv.classList.toggle('partner-ring-offline', !d.partnerOnline);
-    loadAuthMedia(pAv, d.partner.avatarUrl, true);
+    loadAuthMedia(pAv, d.partner.avatarUrl, false);
+    pAv.onclick = () => openPersonProfile(true);
     const unreadNotifs = (d.notifications || []).filter(n => !n.isRead).length;
     document.getElementById('notifBadge').textContent = unreadNotifs;
   }
@@ -3057,10 +4389,43 @@ class LocalWebPortalServer(
       return;
     }
     const idx = startIdx === null ? homeCoverIdx : startIdx;
-    openGalleryLightbox(covers.map(c => ({ id: c.id, url: c.url, ownerLabel: c.ownerLabel || '' })), idx);
+    openGalleryLightbox(covers.map(c => ({
+      id: c.id,
+      url: c.url,
+      ownerLabel: c.ownerLabel || '',
+      ownerIsPartner: !!c.ownerIsPartner
+    })), idx);
   }
 
-  function renderHomeCoverCarousel(covers) {
+  function renderFloatingHearts(active) {
+    const layer = document.getElementById('homeFloatingHearts');
+    if (!layer) return;
+    if (!active) {
+      layer.classList.add('hidden');
+      if (floatingHeartsRenderedKey !== 'off') {
+        layer.textContent = '';
+        floatingHeartsRenderedKey = 'off';
+      }
+      return;
+    }
+    layer.classList.remove('hidden');
+    if (floatingHeartsRenderedKey === 'on') return;
+    floatingHeartsRenderedKey = 'on';
+    layer.textContent = '';
+    const glyphs = ['💗', '💖', '💕', '❤️'];
+    for (let i = 0; i < 12; i++) {
+      const span = document.createElement('span');
+      span.className = 'fheart';
+      span.textContent = glyphs[i % glyphs.length];
+      span.style.left = ((i * 8 + 4) % 92) + '%';
+      span.style.fontSize = (18 + (i % 4) * 5) + 'px';
+      span.style.animationDuration = (7.2 + (i % 5) * 1.1) + 's';
+      span.style.animationDelay = ((i * 0.7) % 6) + 's';
+      layer.appendChild(span);
+    }
+  }
+
+  function renderHomeCoverCarousel(covers, floatingEnabled) {
     const stage = document.getElementById('homeCoverStage');
     const mainImg = document.getElementById('homeCoverMainImg');
     const prevBtn = document.getElementById('homeCoverPrevBtn');
@@ -3068,21 +4433,29 @@ class LocalWebPortalServer(
     const counterEl = document.getElementById('homeCoverCounter');
     const ownerBadge = document.getElementById('homeCoverOwnerBadge');
     const dlBtn = document.getElementById('homeCoverDownloadBtn');
+    const delBtn = document.getElementById('homeCoverDeleteBtn');
     const coversStrip = document.getElementById('homeCoversStrip');
-    const emptyNote = document.getElementById('homeCoversEmptyNote');
+    const emptyHero = document.getElementById('homeEmptyHero');
     const fullBtn = document.getElementById('homePhotosFullBtn');
+    const heartsBtn = document.getElementById('homeFloatingHeartsBtn');
     coversStrip.textContent = '';
 
     if (!covers || !covers.length) {
       stage.classList.add('hidden');
       fullBtn.classList.add('hidden');
+      heartsBtn.classList.add('hidden');
       ownerBadge.classList.add('hidden');
       dlBtn.classList.add('hidden');
-      emptyNote.classList.remove('hidden');
+      delBtn.classList.add('hidden');
+      emptyHero.classList.remove('hidden');
+      renderFloatingHearts(false);
       return;
     }
-    emptyNote.classList.add('hidden');
+    emptyHero.classList.add('hidden');
     fullBtn.classList.remove('hidden');
+    heartsBtn.classList.remove('hidden');
+    heartsBtn.className = floatingEnabled ? 'btn btn-sm' : 'btn-outline btn-sm';
+    renderFloatingHearts(!!floatingEnabled);
     stage.classList.remove('hidden');
     if (homeCoverIdx >= covers.length) homeCoverIdx = 0;
     if (homeCoverIdx < 0) homeCoverIdx = covers.length - 1;
@@ -3095,15 +4468,37 @@ class LocalWebPortalServer(
     nextBtn.classList.toggle('hidden', !hasMulti);
     counterEl.textContent = (homeCoverIdx + 1) + ' / ' + covers.length;
     if (active.ownerLabel) {
-      ownerBadge.textContent = active.ownerLabel;
+      ownerBadge.textContent = '👤 ' + active.ownerLabel;
       ownerBadge.classList.remove('hidden');
+      ownerBadge.onclick = (e) => {
+        e.stopPropagation();
+        openPersonProfile(!!active.ownerIsPartner);
+      };
     } else {
       ownerBadge.classList.add('hidden');
+      ownerBadge.onclick = null;
     }
     dlBtn.classList.remove('hidden');
     dlBtn.onclick = (e) => {
       e.stopPropagation();
       downloadAuthMedia(active.url, 'baynana_cover_' + active.id + '.jpg');
+    };
+    delBtn.classList.remove('hidden');
+    delBtn.onclick = (e) => {
+      e.stopPropagation();
+      openConfirmModal({
+        title: isArabic ? 'حذف صورة الشاشة الرئيسية' : 'Delete Home Photo',
+        body: isArabic ? 'هل تريد حذف هذه الصورة من الشاشة الرئيسية؟' : 'Remove this photo from the shared Home screen?',
+        onConfirm: async () => {
+          playWebSound('tap');
+          await apiFetch('/api/home/cover/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: active.id })
+          });
+          await refreshState();
+        }
+      });
     };
 
     covers.forEach((cov, idx) => {
@@ -3112,14 +4507,31 @@ class LocalWebPortalServer(
       loadAuthMedia(thumb, cov.url, false);
       thumb.onclick = () => {
         homeCoverIdx = idx;
-        renderHomeCoverCarousel(covers);
+        renderHomeCoverCarousel(covers, floatingEnabled);
       };
       coversStrip.appendChild(thumb);
     });
   }
 
+  function syncQuickStatusFromServer(d) {
+    const qi = document.getElementById('quickStatusInput');
+    const serverMsg = (d.me && d.me.statusMessage) || '';
+    const serverEmo = (d.me && d.me.statusEmoji) || '';
+    if (lastServerStatus && (lastServerStatus.m !== serverMsg || lastServerStatus.e !== serverEmo) && document.activeElement !== qi) {
+      qi.value = serverMsg;
+      selectedStatusEmoji = serverEmo;
+      quickStatusEmojiBtn.textContent = serverEmo || '✨';
+    }
+    lastServerStatus = { m: serverMsg, e: serverEmo };
+    document.getElementById('quickStatusCount').textContent = qi.value.length + '/140';
+    document.getElementById('quickStatusClearBtn').textContent = isArabic ? 'مسح الحالة' : 'Clear status';
+    const hasAny = !!(serverMsg || serverEmo);
+    document.getElementById('quickStatusClearBtn').disabled = !hasAny;
+  }
+
   function renderHome(d) {
-    renderHomeCoverCarousel(d.homeCovers || []);
+    syncQuickStatusFromServer(d);
+    renderHomeCoverCarousel(d.homeCovers || [], !!d.floatingHomeHeartsEnabled);
 
     const box = document.getElementById('homeCardsGrid');
     box.textContent = '';
@@ -3173,28 +4585,32 @@ class LocalWebPortalServer(
       }
       return p;
     };
-    const buildPersonCard = (person) => {
-      const statusLine = [person.statusEmoji || person.mood, person.statusMessage].filter(Boolean).join(' ');
+    const buildPersonCard = (person, isPartner) => {
+      const hasStatus = !!(person.statusMessage || person.statusEmoji);
+      const statusLine = hasStatus ? '' : [person.mood].filter(Boolean).join(' ');
       const weatherLine = [person.weather, person.weatherDisplay, person.condition].filter(Boolean).join(' ');
       const extras = [];
       const metaNode = makePersonMetaRow(person);
       if (metaNode) extras.push(metaNode);
+      if (hasStatus) {
+        const sp = document.createElement('div');
+        sp.className = 'status-pill';
+        sp.textContent = ((person.statusEmoji || '💬') + ' ' + (person.statusMessage || '')).trim();
+        extras.push(sp);
+      }
       for (const ln of [statusLine, weatherLine, person.location]) {
         if (!ln) continue;
         const p = document.createElement('p');
         p.textContent = ln;
         extras.push(p);
       }
-      return makeInfoCard(person.name, [], extras);
+      const card = makeInfoCard(person.name, [], extras);
+      card.style.cursor = 'pointer';
+      card.onclick = () => openPersonProfile(isPartner);
+      return card;
     };
-    box.appendChild(buildPersonCard(d.me));
-    box.appendChild(buildPersonCard(d.partner));
-
-    const nBox = document.getElementById('homeNotifList');
-    nBox.textContent = '';
-    for (const nt of (d.notifications || []).slice(0, 12)) {
-      nBox.appendChild(makeInfoCard((nt.isRead ? '' : '🔴 ') + nt.title, [nt.body, nt.timeText]));
-    }
+    box.appendChild(buildPersonCard(d.me, false));
+    box.appendChild(buildPersonCard(d.partner, true));
 
     renderMessagesInto(document.getElementById('dockChatPreview'), d.messages.slice(-20), false);
     const dockEv = document.getElementById('dockEventsList');
@@ -3204,6 +4620,81 @@ class LocalWebPortalServer(
     }
     for (const n of d.notes.slice(0, 3)) {
       dockEv.appendChild(makeInfoCard('📝 ' + (n.title || '—'), [n.content]));
+    }
+  }
+
+  function renderNotifications(d) {
+    const bar = document.getElementById('notifSelectionBar');
+    bar.classList.toggle('hidden', !notifSelectMode);
+    document.getElementById('notifSelectedCount').textContent = isArabic
+      ? (selectedNotifIds.size + ' محدد')
+      : (selectedNotifIds.size + ' selected');
+    const spCard = document.getElementById('notifSpecialDayCard');
+    if (d.specialDay && d.alertSettings && d.alertSettings.previewDayCountInNotif) {
+      const s = d.specialDay;
+      const label = s.isToday && s.isCountdown
+        ? (isArabic ? 'النهاردة! 🎉' : 'Today! 🎉')
+        : (s.isCountdown
+          ? (isArabic ? ('فاضل ' + s.days + ' يوم') : ('In ' + s.days + ' days'))
+          : (s.lessThanDay
+            ? (isArabic ? 'مع بعض بقالنا أقل من يوم' : 'Together for less than a day')
+            : (isArabic ? ('مع بعض بقالنا ' + s.days + ' يوم') : ('Together for ' + s.days + ' days'))));
+      spCard.textContent = '💞 ' + s.title + ' — ' + label;
+      spCard.style.fontWeight = '700';
+      spCard.classList.remove('hidden');
+    } else {
+      spCard.classList.add('hidden');
+    }
+    const nBox = document.getElementById('homeNotifList');
+    nBox.textContent = '';
+    const notifs = d.notifications || [];
+    if (!notifs.length) {
+      const p = document.createElement('p');
+      p.textContent = isArabic ? 'مفيش إشعارات جديدة حالياً' : 'No notifications yet';
+      nBox.appendChild(p);
+      return;
+    }
+    for (const nt of notifs) {
+      const extras = [];
+      if (!notifSelectMode) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-outline btn-sm';
+        delBtn.textContent = '🗑️';
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
+          openConfirmModal({
+            title: isArabic ? 'حذف الإشعار' : 'Delete Notification',
+            body: isArabic ? 'هل تريد حذف هذا الإشعار؟' : 'Delete this notification?',
+            onConfirm: async () => {
+              await apiFetch('/api/notifications/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: nt.id })
+              });
+              await refreshState();
+            }
+          });
+        };
+        extras.push(delBtn);
+      }
+      const card = makeInfoCard((nt.isRead ? '' : '🔴 ') + nt.title, [nt.body, nt.timeText], extras);
+      card.classList.add('sel-card');
+      const isSel = notifSelectMode && selectedNotifIds.has(nt.id);
+      if (isSel) card.classList.add('selected');
+      if (notifSelectMode) {
+        const b = document.createElement('div');
+        b.className = 'sel-badge';
+        b.textContent = isSel ? '✓' : '';
+        card.appendChild(b);
+        card.style.cursor = 'pointer';
+        card.onclick = () => {
+          if (selectedNotifIds.has(nt.id)) selectedNotifIds.delete(nt.id);
+          else selectedNotifIds.add(nt.id);
+          renderNotifications(d);
+        };
+      }
+      nBox.appendChild(card);
     }
   }
 
@@ -3232,9 +4723,101 @@ class LocalWebPortalServer(
     showToast(isArabic ? '✓ تم النسخ' : '✓ Copied');
   }
 
+  function openBatchMediaModal(m) {
+    if (!m || !m.mediaItems || !m.mediaItems.length) return;
+    batchModalMsgId = m.id;
+    batchSelectMode = false;
+    selectedBatchItemIds.clear();
+    renderBatchMediaModalContent(m);
+    batchMediaModal.classList.remove('hidden');
+  }
+
+  function renderBatchMediaModalContent(m) {
+    const grid = document.getElementById('batchModalGrid');
+    const capEl = document.getElementById('batchModalCaption');
+    const selAllBtn = document.getElementById('batchSelectAllBtn');
+    const delBtn = document.getElementById('batchDeleteSelectedBtn');
+    const togBtn = document.getElementById('batchToggleSelectBtn');
+    capEl.textContent = m.text || '';
+    selAllBtn.classList.toggle('hidden', !batchSelectMode);
+    delBtn.classList.toggle('hidden', !batchSelectMode || selectedBatchItemIds.size === 0);
+    togBtn.textContent = batchSelectMode ? (isArabic ? 'إلغاء التحديد' : 'Cancel Select') : (isArabic ? '☑️ تحديد' : '☑️ Select');
+
+    const ownerName = m.senderId === 'ME' ? (lastSnapshot && lastSnapshot.me ? lastSnapshot.me.name : 'Me') : (lastSnapshot && lastSnapshot.partner ? lastSnapshot.partner.name : 'Partner');
+    const ownerIsPartner = m.senderId !== 'ME';
+    const fullGallery = m.mediaItems.map(it => ({
+      id: it.id,
+      url: it.mediaUrl,
+      isVideo: !!it.isVideo,
+      ownerLabel: ownerName,
+      ownerIsPartner: ownerIsPartner
+    }));
+
+    grid.textContent = '';
+    m.mediaItems.forEach((it, idx) => {
+      const tile = document.createElement('div');
+      const isSel = selectedBatchItemIds.has(it.id);
+      tile.className = 'batch-modal-item' + (isSel ? ' selected' : '');
+
+      let holdTimer = null;
+      let triggeredHold = false;
+      tile.addEventListener('pointerdown', () => {
+        triggeredHold = false;
+        holdTimer = setTimeout(() => {
+          triggeredHold = true;
+          batchSelectMode = true;
+          selectedBatchItemIds.add(it.id);
+          playWebSound('tap');
+          renderBatchMediaModalContent(m);
+        }, 520);
+      });
+      tile.addEventListener('pointerup', () => clearTimeout(holdTimer));
+      tile.addEventListener('pointerleave', () => clearTimeout(holdTimer));
+      tile.addEventListener('pointercancel', () => clearTimeout(holdTimer));
+
+      if (it.isVideo) {
+        const vid = document.createElement('video');
+        vid.muted = true;
+        vid.playsInline = true;
+        loadAuthMedia(vid, it.mediaUrl, false);
+        tile.appendChild(vid);
+        const playBadge = document.createElement('div');
+        playBadge.className = 'video-play-badge';
+        playBadge.textContent = '▶';
+        tile.appendChild(playBadge);
+      } else {
+        const img = document.createElement('img');
+        loadAuthMedia(img, it.mediaUrl, false);
+        tile.appendChild(img);
+      }
+
+      if (batchSelectMode) {
+        const badge = document.createElement('div');
+        badge.className = 'batch-select-badge';
+        badge.textContent = isSel ? '✓' : '';
+        badge.style.background = isSel ? 'var(--primary)' : 'rgba(0,0,0,0.45)';
+        tile.appendChild(badge);
+      }
+
+      tile.onclick = () => {
+        if (triggeredHold) return;
+        if (batchSelectMode) {
+          if (selectedBatchItemIds.has(it.id)) selectedBatchItemIds.delete(it.id);
+          else selectedBatchItemIds.add(it.id);
+          renderBatchMediaModalContent(m);
+        } else {
+          openGalleryLightbox(fullGallery, idx);
+        }
+      };
+      grid.appendChild(tile);
+    });
+  }
+
   function renderMessagesInto(box, messages, fullControls) {
     const wasBottom = Math.abs(box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
     box.textContent = '';
+    const meName = (lastSnapshot && lastSnapshot.me && lastSnapshot.me.name) || 'Me';
+    const partnerName = (lastSnapshot && lastSnapshot.partner && lastSnapshot.partner.name) || 'Partner';
     let prevMsg = null;
     for (const m of messages) {
       const showPill = !prevMsg ||
@@ -3248,9 +4831,47 @@ class LocalWebPortalServer(
       }
       prevMsg = m;
 
+      const ownerName = m.senderId === 'ME' ? meName : partnerName;
+      const ownerIsPartner = m.senderId !== 'ME';
       const div = document.createElement('div');
       const isSelected = selectMode && selectedMsgIds.has(m.id);
       div.className = 'bubble ' + (m.senderId === 'ME' ? 'me' : 'partner') + (isSelected ? ' selected' : '');
+
+      const revealDate = () => {
+        if (revealedDateMsgIds.has(m.id)) revealedDateMsgIds.delete(m.id);
+        else revealedDateMsgIds.add(m.id);
+        if (lastSnapshot) renderChat(lastSnapshot);
+      };
+
+      if (fullControls && !selectMode && !m.recalled) {
+        let sx = 0;
+        let swiping = false;
+        div.addEventListener('pointerdown', (e) => {
+          sx = e.clientX;
+          swiping = true;
+        });
+        div.addEventListener('pointermove', (e) => {
+          if (!swiping) return;
+          const dx = Math.max(-56, Math.min(56, e.clientX - sx));
+          if (Math.abs(dx) > 10) div.style.transform = 'translateX(' + dx + 'px)';
+        });
+        const endSwipe = (e) => {
+          if (!swiping) return;
+          swiping = false;
+          const dx = e.clientX - sx;
+          div.style.transform = '';
+          if (Math.abs(dx) > 46) {
+            replyToMsg = m;
+            playWebSound('swipe');
+            document.getElementById('chatReplyText').textContent = (isArabic ? 'رد على: ' : 'Replying: ') + (m.text || m.msgType).slice(0, 35);
+            document.getElementById('chatReplyBanner').classList.remove('hidden');
+            document.getElementById('chatInput').focus();
+          }
+        };
+        div.addEventListener('pointerup', endSwipe);
+        div.addEventListener('pointercancel', () => { swiping = false; div.style.transform = ''; });
+      }
+
       if (fullControls && selectMode) {
         div.style.cursor = 'pointer';
         div.onclick = () => {
@@ -3299,27 +4920,43 @@ class LocalWebPortalServer(
           cp.textContent = icon + label;
           div.appendChild(cp);
         } else if (m.msgType === 'MEDIA_BATCH' && m.mediaItems && m.mediaItems.length) {
-          const batchWrap = document.createElement('div');
-          batchWrap.style.display = 'flex';
-          batchWrap.style.flexDirection = 'column';
-          batchWrap.style.gap = '6px';
-          const photoUrls = m.mediaItems.filter(it => !it.isVideo).map(it => ({ url: it.mediaUrl }));
-          m.mediaItems.forEach((it) => {
+          const grid = document.createElement('div');
+          grid.className = 'batch-preview-grid';
+          if (m.mediaItems.length === 1) grid.style.gridTemplateColumns = 'minmax(160px, 240px)';
+          const maxShow = Math.min(4, m.mediaItems.length);
+          for (let i = 0; i < maxShow; i++) {
+            const it = m.mediaItems[i];
+            const tile = document.createElement('div');
+            tile.className = 'batch-preview-tile';
             if (it.isVideo) {
               const vid = document.createElement('video');
-              vid.className = 'chat-video';
-              vid.controls = true;
               loadAuthMedia(vid, it.mediaUrl, false);
-              batchWrap.appendChild(vid);
+              tile.appendChild(vid);
+              const vtag = document.createElement('span');
+              vtag.className = 'batch-vid-tag';
+              vtag.textContent = '▶';
+              tile.appendChild(vtag);
             } else {
               const img = document.createElement('img');
-              img.className = 'chat-img';
-              const galIdx = photoUrls.findIndex(p => p.url === it.mediaUrl);
-              loadAuthMedia(img, it.mediaUrl, !selectMode, photoUrls, Math.max(0, galIdx));
-              batchWrap.appendChild(img);
+              loadAuthMedia(img, it.mediaUrl, false);
+              tile.appendChild(img);
             }
-          });
-          div.appendChild(batchWrap);
+            if (i === 3 && m.mediaItems.length > 4) {
+              const ov = document.createElement('div');
+              ov.className = 'batch-more-overlay';
+              ov.textContent = '+' + (m.mediaItems.length - 4);
+              tile.appendChild(ov);
+            }
+            grid.appendChild(tile);
+          }
+          grid.onclick = (e) => {
+            if (selectMode) return;
+            e.stopPropagation();
+            revealedDateMsgIds.add(m.id);
+            openBatchMediaModal(m);
+            if (lastSnapshot) renderChat(lastSnapshot);
+          };
+          div.appendChild(grid);
           if (m.text) {
             const cap = document.createElement('div');
             cap.style.marginTop = '6px';
@@ -3329,7 +4966,15 @@ class LocalWebPortalServer(
         } else if ((m.msgType === 'IMAGE' || m.msgType === 'GIF_SELFIE') && m.mediaUrl) {
           const img = document.createElement('img');
           img.className = 'chat-img';
-          loadAuthMedia(img, m.mediaUrl, !selectMode);
+          loadAuthMedia(img, m.mediaUrl, !selectMode, {
+            id: m.id,
+            ownerLabel: ownerName,
+            ownerIsPartner: ownerIsPartner,
+            onRevealDate: () => {
+              revealedDateMsgIds.add(m.id);
+              if (lastSnapshot) renderChat(lastSnapshot);
+            }
+          });
           div.appendChild(img);
           if (m.text && m.msgType !== 'GIF_SELFIE') {
             const cap = document.createElement('div');
@@ -3338,11 +4983,30 @@ class LocalWebPortalServer(
             div.appendChild(cap);
           }
         } else if (m.msgType === 'VIDEO' && m.mediaUrl) {
+          const vWrap = document.createElement('div');
+          vWrap.className = 'video-thumb-wrap chat-video-thumb';
           const vid = document.createElement('video');
-          vid.className = 'chat-video';
-          vid.controls = true;
+          vid.muted = true;
+          vid.playsInline = true;
           loadAuthMedia(vid, m.mediaUrl, false);
-          div.appendChild(vid);
+          vWrap.appendChild(vid);
+          const pBadge = document.createElement('div');
+          pBadge.className = 'video-play-badge';
+          pBadge.textContent = '▶';
+          vWrap.appendChild(pBadge);
+          vWrap.onclick = (e) => {
+            if (selectMode) return;
+            e.stopPropagation();
+            revealedDateMsgIds.add(m.id);
+            openGalleryLightbox([{
+              id: m.id,
+              url: m.mediaUrl,
+              isVideo: true,
+              ownerLabel: ownerName,
+              ownerIsPartner: ownerIsPartner
+            }], 0);
+          };
+          div.appendChild(vWrap);
           if (m.text) {
             const cap = document.createElement('div');
             cap.style.marginTop = '6px';
@@ -3369,6 +5033,8 @@ class LocalWebPortalServer(
         } else if (m.text) {
           const p = document.createElement('div');
           p.textContent = m.text;
+          p.style.cursor = 'pointer';
+          p.onclick = () => { if (!selectMode) revealDate(); };
           div.appendChild(p);
         } else if (m.msgType !== 'TEXT') {
           const tag = document.createElement('div');
@@ -3376,11 +5042,28 @@ class LocalWebPortalServer(
           div.appendChild(tag);
         }
       }
+      if (revealedDateMsgIds.has(m.id) && m.dateGroupText) {
+        const dtPill = document.createElement('div');
+        dtPill.className = 'msg-revealed-dt';
+        dtPill.textContent = m.dateGroupText;
+        div.appendChild(dtPill);
+      }
       const meta = document.createElement('div');
       meta.className = 'bubble-meta';
+      const tmWrap = document.createElement('span');
+      tmWrap.style.display = 'inline-flex';
+      tmWrap.style.alignItems = 'center';
       const tm = document.createElement('span');
       tm.textContent = m.timeText + (m.isEdited ? (isArabic ? ' • معدلة' : ' • edited') : '');
-      meta.appendChild(tm);
+      tmWrap.appendChild(tm);
+      if (m.senderId === 'ME' && !m.recalled) {
+        const heartsSpan = document.createElement('span');
+        const st = (m.status || 'SENT').toUpperCase();
+        heartsSpan.className = 'seen-hearts ' + (st === 'READ' ? 'read' : 'sent');
+        heartsSpan.textContent = st === 'SENT' ? '♥' : '♥♥';
+        tmWrap.appendChild(heartsSpan);
+      }
+      meta.appendChild(tmWrap);
       if (m.isFavorite) {
         const star = document.createElement('span');
         star.textContent = '⭐';
@@ -3398,6 +5081,7 @@ class LocalWebPortalServer(
         rBtn.textContent = isArabic ? '↩ رد' : '↩ Reply';
         rBtn.onclick = () => {
           replyToMsg = m;
+          playWebSound('swipe');
           document.getElementById('chatReplyText').textContent = (isArabic ? 'رد على: ' : 'Replying: ') + (m.text || m.msgType).slice(0, 35);
           document.getElementById('chatReplyBanner').classList.remove('hidden');
         };
@@ -3458,13 +5142,19 @@ class LocalWebPortalServer(
         delBtn.type = 'button';
         delBtn.className = 'btn-outline btn-sm';
         delBtn.textContent = isArabic ? 'مسح' : 'Delete';
-        delBtn.onclick = async () => {
-          await apiFetch('/api/chat/action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'delete', id: m.id })
+        delBtn.onclick = () => {
+          openConfirmModal({
+            title: isArabic ? 'مسح الرسالة' : 'Delete Message',
+            body: isArabic ? 'هل تريد مسح هذه الرسالة من جهازك؟' : 'Delete this message from your view?',
+            onConfirm: async () => {
+              await apiFetch('/api/chat/action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'delete', id: m.id })
+              });
+              await refreshState();
+            }
           });
-          await refreshState();
         };
         acts.appendChild(delBtn);
 
@@ -3473,19 +5163,35 @@ class LocalWebPortalServer(
           recBtn.type = 'button';
           recBtn.className = 'btn-outline btn-sm';
           recBtn.textContent = isArabic ? 'مسح من عند الطرفين' : 'Recall for both';
-          recBtn.onclick = async () => {
-            await apiFetch('/api/chat/action', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'recall', id: m.id })
+          recBtn.onclick = () => {
+            openConfirmModal({
+              title: isArabic ? 'مسح من عند الطرفين' : 'Recall Message',
+              body: isArabic ? 'هل تريد مسح هذه الرسالة من عندك ومن عند شريكك؟' : 'Recall this message for both you and your partner?',
+              onConfirm: async () => {
+                await apiFetch('/api/chat/action', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'recall', id: m.id })
+                });
+                await refreshState();
+              }
             });
-            await refreshState();
           };
           acts.appendChild(recBtn);
         }
         div.appendChild(acts);
       }
       box.appendChild(div);
+    }
+    if (fullControls && lastSnapshot && lastSnapshot.partnerTyping) {
+      const tp = document.createElement('div');
+      tp.className = 'typing-bubble';
+      const h1 = document.createElement('span'); h1.className = 'typing-heart'; h1.textContent = '💗';
+      const h2 = document.createElement('span'); h2.className = 'typing-heart'; h2.style.animationDelay = '0.2s'; h2.textContent = '💖';
+      const h3 = document.createElement('span'); h3.className = 'typing-heart'; h3.style.animationDelay = '0.4s'; h3.textContent = '💕';
+      const lb = document.createElement('span'); lb.textContent = isArabic ? 'جاري الكتابة...' : 'Typing...';
+      tp.appendChild(h1); tp.appendChild(h2); tp.appendChild(h3); tp.appendChild(lb);
+      box.appendChild(tp);
     }
     if (wasBottom) box.scrollTop = box.scrollHeight;
   }
@@ -3535,14 +5241,20 @@ class LocalWebPortalServer(
       delBtn.type = 'button';
       delBtn.className = 'btn-outline btn-sm';
       delBtn.textContent = isArabic ? 'حذف' : 'Delete';
-      delBtn.onclick = async () => {
-        selectedCallIds.delete(c.id);
-        await apiFetch('/api/call-logs/delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: c.id })
+      delBtn.onclick = () => {
+        openConfirmModal({
+          title: isArabic ? 'حذف من سجل المكالمات' : 'Delete Call Log',
+          body: isArabic ? 'هل تريد حذف هذا السجل؟' : 'Delete this call entry?',
+          onConfirm: async () => {
+            selectedCallIds.delete(c.id);
+            await apiFetch('/api/call-logs/delete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: c.id })
+            });
+            await refreshState();
+          }
         });
-        await refreshState();
       };
       acts.appendChild(chk);
       acts.appendChild(delBtn);
@@ -3551,6 +5263,12 @@ class LocalWebPortalServer(
   }
 
   function renderMemories(d) {
+    const bar = document.getElementById('memSelectionBar');
+    bar.classList.toggle('hidden', !memSelectMode);
+    const activeSelCount = memSubTab === 'albums' ? selectedAlbumIds.size : selectedMemoryIds.size;
+    document.getElementById('memSelectedCount').textContent = isArabic
+      ? (activeSelCount + ' محدد')
+      : (activeSelCount + ' selected');
     const box = document.getElementById('memContentArea');
     box.textContent = '';
     const createBar = document.getElementById('memAlbumCreateBar');
@@ -3569,51 +5287,91 @@ class LocalWebPortalServer(
         container.appendChild(makeInfoCard(sf.title, [String(sf.count)]));
       }
       for (const al of (d.albums || [])) {
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn-outline btn-sm';
-        delBtn.textContent = isArabic ? 'حذف الألبوم' : 'Delete Album';
-        delBtn.onclick = async () => {
-          await apiFetch('/api/album/delete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: al.id })
-          });
-          await refreshState();
-        };
         const card = document.createElement('div');
-        card.className = 'card mem-card';
+        const isSel = memSelectMode && selectedAlbumIds.has(al.id);
+        card.className = 'card mem-card sel-card' + (isSel ? ' selected' : '');
         if (al.coverUrl) {
           const img = document.createElement('img');
-          loadAuthMedia(img, al.coverUrl, true);
+          loadAuthMedia(img, al.coverUrl, !memSelectMode);
           card.appendChild(img);
         }
         const t = document.createElement('h4');
         t.style.marginTop = '8px';
         t.textContent = al.name + ' (' + al.count + ')';
         card.appendChild(t);
-        card.appendChild(delBtn);
+        if (memSelectMode) {
+          const b = document.createElement('div');
+          b.className = 'sel-badge';
+          b.textContent = isSel ? '✓' : '';
+          card.appendChild(b);
+          card.style.cursor = 'pointer';
+          card.onclick = () => {
+            if (selectedAlbumIds.has(al.id)) selectedAlbumIds.delete(al.id);
+            else selectedAlbumIds.add(al.id);
+            renderMemories(d);
+          };
+        } else {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-outline btn-sm';
+          delBtn.textContent = isArabic ? 'حذف الألبوم' : 'Delete Album';
+          delBtn.onclick = () => {
+            openConfirmModal({
+              title: isArabic ? 'حذف الألبوم' : 'Delete Album',
+              body: isArabic ? ('هل تريد حذف ألبوم "' + al.name + '"؟') : ('Delete album "' + al.name + '"?'),
+              onConfirm: async () => {
+                await apiFetch('/api/album/delete', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ id: al.id })
+                });
+                await refreshState();
+              }
+            });
+          };
+          card.appendChild(delBtn);
+        }
         container.appendChild(card);
       }
       box.appendChild(container);
       return;
     }
 
-    for (const mem of (d.memories || [])) {
+    const mems = d.memories || [];
+    const mediaGallery = mems.filter(m => m.mediaUrl).map(m => ({
+      id: m.id,
+      url: m.mediaUrl,
+      isVideo: !!m.isVideo
+    }));
+    for (const mem of mems) {
       const card = document.createElement('div');
-      card.className = 'card mem-card';
+      const isSel = memSelectMode && selectedMemoryIds.has(mem.id);
+      card.className = 'card mem-card sel-card' + (isSel ? ' selected' : '');
       if (!mem.isVideo && mem.mediaUrl) {
         const img = document.createElement('img');
-        loadAuthMedia(img, mem.mediaUrl, true);
+        const gIdx = mediaGallery.findIndex(g => g.id === mem.id);
+        loadAuthMedia(img, mem.mediaUrl, !memSelectMode, null, mediaGallery, Math.max(0, gIdx));
         card.appendChild(img);
       } else if (mem.isVideo && mem.mediaUrl) {
+        const vWrap = document.createElement('div');
+        vWrap.className = 'video-thumb-wrap';
+        vWrap.style.height = '155px';
         const vid = document.createElement('video');
-        vid.controls = true;
-        vid.style.width = '100%';
-        vid.style.height = '155px';
-        vid.style.borderRadius = '14px';
+        vid.muted = true;
+        vid.playsInline = true;
         loadAuthMedia(vid, mem.mediaUrl, false);
-        card.appendChild(vid);
+        vWrap.appendChild(vid);
+        const pBadge = document.createElement('div');
+        pBadge.className = 'video-play-badge';
+        pBadge.textContent = '▶';
+        vWrap.appendChild(pBadge);
+        vWrap.onclick = (e) => {
+          if (memSelectMode) return;
+          e.stopPropagation();
+          const gIdx = mediaGallery.findIndex(g => g.id === mem.id);
+          openGalleryLightbox(mediaGallery, Math.max(0, gIdx));
+        };
+        card.appendChild(vWrap);
       }
       const cap = document.createElement('div');
       cap.style.fontWeight = '700';
@@ -3623,90 +5381,141 @@ class LocalWebPortalServer(
       dt.style.fontSize = '12px';
       dt.style.color = 'var(--muted)';
       dt.textContent = mem.albumName + ' • ' + mem.dateText;
-      const acts = document.createElement('div');
-      acts.className = 'row-wrap';
-      acts.style.marginTop = '8px';
-      const favBtn = document.createElement('button');
-      favBtn.type = 'button';
-      favBtn.className = 'btn-outline btn-sm';
-      favBtn.textContent = mem.isFavorite ? '❤️' : '🤍';
-      favBtn.onclick = async () => {
-        await apiFetch('/api/memory/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'favorite', id: mem.id })
-        });
-        await refreshState();
-      };
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'btn-outline btn-sm';
-      delBtn.textContent = '🗑️';
-      delBtn.onclick = async () => {
-        await apiFetch('/api/memory/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'delete', id: mem.id })
-        });
-        await refreshState();
-      };
-      acts.appendChild(favBtn);
-      acts.appendChild(delBtn);
       card.appendChild(cap);
       card.appendChild(dt);
-      card.appendChild(acts);
+
+      if (memSelectMode) {
+        const b = document.createElement('div');
+        b.className = 'sel-badge';
+        b.textContent = isSel ? '✓' : '';
+        card.appendChild(b);
+        card.style.cursor = 'pointer';
+        card.onclick = () => {
+          if (selectedMemoryIds.has(mem.id)) selectedMemoryIds.delete(mem.id);
+          else selectedMemoryIds.add(mem.id);
+          renderMemories(d);
+        };
+      } else {
+        const acts = document.createElement('div');
+        acts.className = 'row-wrap';
+        acts.style.marginTop = '8px';
+        const favBtn = document.createElement('button');
+        favBtn.type = 'button';
+        favBtn.className = 'btn-outline btn-sm';
+        favBtn.textContent = mem.isFavorite ? '❤️' : '🤍';
+        favBtn.onclick = async () => {
+          await apiFetch('/api/memory/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'favorite', id: mem.id })
+          });
+          await refreshState();
+        };
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-outline btn-sm';
+        delBtn.textContent = '🗑️';
+        delBtn.onclick = () => {
+          openConfirmModal({
+            title: isArabic ? 'حذف الذكرى' : 'Delete Memory',
+            body: isArabic ? 'هل تريد حذف هذه الذكرى نهائياً؟' : 'Delete this memory?',
+            onConfirm: async () => {
+              await apiFetch('/api/memory/action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'delete', id: mem.id })
+              });
+              await refreshState();
+            }
+          });
+        };
+        acts.appendChild(favBtn);
+        acts.appendChild(delBtn);
+        card.appendChild(acts);
+      }
       container.appendChild(card);
     }
     box.appendChild(container);
   }
 
   function renderNotes(d) {
+    const bar = document.getElementById('notesSelectionBar');
+    bar.classList.toggle('hidden', !notesSelectMode);
+    document.getElementById('notesSelectedCount').textContent = isArabic
+      ? (selectedNoteIds.size + ' محدد')
+      : (selectedNoteIds.size + ' selected');
     const list = document.getElementById('notesList');
     list.textContent = '';
     for (const n of (d.notes || [])) {
-      const acts = document.createElement('div');
-      acts.className = 'row-wrap';
-      const eBtn = document.createElement('button');
-      eBtn.type = 'button';
-      eBtn.className = 'btn-outline btn-sm';
-      eBtn.textContent = isArabic ? '✏️ تعديل' : '✏️ Edit';
-      eBtn.onclick = () => {
-        editingNoteId = n.id;
-        document.getElementById('noteTitle').value = n.title || '';
-        document.getElementById('noteContent').value = n.content || '';
-        document.getElementById('noteModeSelect').value = n.mode === 'ALONE' ? 'ALONE' : 'TOGETHER';
-        document.getElementById('noteDraftCheck').checked = !!n.isDraft;
-        setLabels(isArabic);
-      };
-      const fBtn = document.createElement('button');
-      fBtn.type = 'button';
-      fBtn.className = 'btn-outline btn-sm';
-      fBtn.textContent = n.isFavorite ? '❤️' : '🤍';
-      fBtn.onclick = async () => {
-        await apiFetch('/api/note/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'favorite', id: n.id })
-        });
-        await refreshState();
-      };
-      const dBtn = document.createElement('button');
-      dBtn.type = 'button';
-      dBtn.className = 'btn-outline btn-sm';
-      dBtn.textContent = isArabic ? 'حذف' : 'Delete';
-      dBtn.onclick = async () => {
-        await apiFetch('/api/note/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'delete', id: n.id })
-        });
-        await refreshState();
-      };
-      acts.appendChild(eBtn);
-      acts.appendChild(fBtn);
-      acts.appendChild(dBtn);
+      const extras = [];
+      if (!notesSelectMode) {
+        const acts = document.createElement('div');
+        acts.className = 'row-wrap';
+        const eBtn = document.createElement('button');
+        eBtn.type = 'button';
+        eBtn.className = 'btn-outline btn-sm';
+        eBtn.textContent = isArabic ? '✏️ تعديل' : '✏️ Edit';
+        eBtn.onclick = () => {
+          editingNoteId = n.id;
+          document.getElementById('noteTitle').value = n.title || '';
+          document.getElementById('noteContent').value = n.content || '';
+          document.getElementById('noteModeSelect').value = n.mode === 'ALONE' ? 'ALONE' : 'TOGETHER';
+          document.getElementById('noteDraftCheck').checked = !!n.isDraft;
+          setLabels(isArabic);
+        };
+        const fBtn = document.createElement('button');
+        fBtn.type = 'button';
+        fBtn.className = 'btn-outline btn-sm';
+        fBtn.textContent = n.isFavorite ? '❤️' : '🤍';
+        fBtn.onclick = async () => {
+          await apiFetch('/api/note/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'favorite', id: n.id })
+          });
+          await refreshState();
+        };
+        const dBtn = document.createElement('button');
+        dBtn.type = 'button';
+        dBtn.className = 'btn-outline btn-sm';
+        dBtn.textContent = isArabic ? 'حذف' : 'Delete';
+        dBtn.onclick = () => {
+          openConfirmModal({
+            title: isArabic ? 'حذف الملاحظة' : 'Delete Note',
+            body: isArabic ? 'هل تريد حذف هذه الملاحظة؟' : 'Delete this note?',
+            onConfirm: async () => {
+              await apiFetch('/api/note/action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'delete', id: n.id })
+              });
+              await refreshState();
+            }
+          });
+        };
+        acts.appendChild(eBtn);
+        acts.appendChild(fBtn);
+        acts.appendChild(dBtn);
+        extras.push(acts);
+      }
       const badge = n.isDraft ? ('[' + (isArabic ? 'مسودة' : 'Draft') + '] ') : '';
-      list.appendChild(makeInfoCard(badge + (n.isFavorite ? '❤️ ' : '') + (n.title || '—'), [n.content, n.dateText], [acts]));
+      const card = makeInfoCard(badge + (n.isFavorite ? '❤️ ' : '') + (n.title || '—'), [n.content, n.dateText], extras);
+      card.classList.add('sel-card');
+      const isSel = notesSelectMode && selectedNoteIds.has(n.id);
+      if (isSel) card.classList.add('selected');
+      if (notesSelectMode) {
+        const b = document.createElement('div');
+        b.className = 'sel-badge';
+        b.textContent = isSel ? '✓' : '';
+        card.appendChild(b);
+        card.style.cursor = 'pointer';
+        card.onclick = () => {
+          if (selectedNoteIds.has(n.id)) selectedNoteIds.delete(n.id);
+          else selectedNoteIds.add(n.id);
+          renderNotes(d);
+        };
+      }
+      list.appendChild(card);
     }
   }
 
@@ -3766,13 +5575,19 @@ class LocalWebPortalServer(
       delBtn.type = 'button';
       delBtn.className = 'btn-outline btn-sm';
       delBtn.textContent = isArabic ? 'حذف' : 'Delete';
-      delBtn.onclick = async () => {
-        await apiFetch('/api/calendar/delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: c.id })
+      delBtn.onclick = () => {
+        openConfirmModal({
+          title: isArabic ? 'حذف من التقويم' : 'Delete Calendar Item',
+          body: isArabic ? ('هل تريد حذف "' + c.title + '"؟') : ('Delete "' + c.title + '"?'),
+          onConfirm: async () => {
+            await apiFetch('/api/calendar/delete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: c.id })
+            });
+            await refreshState();
+          }
         });
-        await refreshState();
       };
       acts.appendChild(delBtn);
       list.appendChild(
@@ -3786,6 +5601,11 @@ class LocalWebPortalServer(
   }
 
   function renderLetters(d) {
+    const bar = document.getElementById('lettersSelectionBar');
+    bar.classList.toggle('hidden', !lettersSelectMode);
+    document.getElementById('lettersSelectedCount').textContent = isArabic
+      ? (selectedLetterIds.size + ' محدد')
+      : (selectedLetterIds.size + ' selected');
     const list = document.getElementById('lettersList');
     list.textContent = '';
     for (const l of (d.letters || [])) {
@@ -3793,33 +5613,88 @@ class LocalWebPortalServer(
         ? ((isArabic ? '🔒 جواب متأجل — هيتفتح يوم: ' : '🔒 Scheduled — unlocks: ') + l.unlockText)
         : l.body;
       const extras = [];
-      if (!l.locked && !l.isOpened && l.senderId === 'PARTNER') {
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'btn btn-sm';
-        openBtn.textContent = isArabic ? 'فتح الجواب 💌' : 'Open Letter 💌';
-        openBtn.onclick = async () => {
-          await apiFetch('/api/letter/open', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: l.id })
+      if (!lettersSelectMode) {
+        const acts = document.createElement('div');
+        acts.className = 'row-wrap';
+        if (!l.locked && !l.isOpened && l.senderId === 'PARTNER') {
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'btn btn-sm';
+          openBtn.textContent = isArabic ? 'فتح الجواب 💌' : 'Open Letter 💌';
+          openBtn.onclick = async () => {
+            await apiFetch('/api/letter/open', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: l.id })
+            });
+            await refreshState();
+          };
+          acts.appendChild(openBtn);
+        }
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-outline btn-sm';
+        delBtn.textContent = isArabic ? 'حذف' : 'Delete';
+        delBtn.onclick = () => {
+          openConfirmModal({
+            title: isArabic ? 'حذف جواب الحب' : 'Delete Love Letter',
+            body: isArabic ? 'هل تريد حذف هذا الجواب؟' : 'Delete this love letter?',
+            onConfirm: async () => {
+              await apiFetch('/api/letter/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: l.id })
+              });
+              await refreshState();
+            }
           });
-          await refreshState();
         };
-        extras.push(openBtn);
+        acts.appendChild(delBtn);
+        extras.push(acts);
       }
-      list.appendChild(makeInfoCard('💌 ' + l.title, [l.senderName, bodyLine], extras));
+      const card = makeInfoCard('💌 ' + l.title, [l.senderName, bodyLine], extras);
+      card.classList.add('sel-card');
+      const isSel = lettersSelectMode && selectedLetterIds.has(l.id);
+      if (isSel) card.classList.add('selected');
+      if (lettersSelectMode) {
+        const b = document.createElement('div');
+        b.className = 'sel-badge';
+        b.textContent = isSel ? '✓' : '';
+        card.appendChild(b);
+        card.style.cursor = 'pointer';
+        card.onclick = () => {
+          if (selectedLetterIds.has(l.id)) selectedLetterIds.delete(l.id);
+          else selectedLetterIds.add(l.id);
+          renderLetters(d);
+        };
+      }
+      list.appendChild(card);
     }
   }
 
   function selectTab(nextTab) {
+    const prevIdx = navTabOrder.indexOf(activeTab);
+    const nextIdx = navTabOrder.indexOf(nextTab);
     activeTab = nextTab;
+    playWebSound('tab');
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
     document.querySelectorAll('.side-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
-    ['home','chat','calls','memories','notes','calendar','letters','profile'].forEach(t => {
+    navTabOrder.forEach(t => {
       const el = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
-      if (el) el.classList.toggle('hidden', t !== activeTab);
+      if (!el) return;
+      el.classList.toggle('hidden', t !== activeTab);
+      if (t === activeTab) {
+        el.classList.remove('anim-slide-forward', 'anim-slide-back');
+        void el.offsetWidth;
+        el.classList.add(nextIdx >= prevIdx ? 'anim-slide-forward' : 'anim-slide-back');
+      }
     });
+    if (nextTab === 'profile') {
+      navigateSettings('account');
+    }
+    if (nextTab === 'notifications' && sessionToken) {
+      apiFetch('/api/notifications/read', { method: 'POST' }).catch(() => {});
+    }
   }
 
   document.querySelectorAll('.tab-btn, .side-btn').forEach(btn => {
@@ -3832,27 +5707,92 @@ class LocalWebPortalServer(
   retryReqBtn.addEventListener('click', requestAccess);
 
   document.getElementById('pulseBtn').addEventListener('click', async () => {
+    playWebSound('heart');
     await apiFetch('/api/heart-pulse', { method: 'POST' });
     showToast(isArabic ? '💖 اتبعتت بحبك موت لشريكك!' : '💖 Sent Love You Lots to your partner!');
   });
 
-  document.getElementById('notifTopBtn').addEventListener('click', async () => {
-    selectTab('home');
-    document.getElementById('homeNotifCard').classList.toggle('hidden');
-    await apiFetch('/api/notifications/read', { method: 'POST' });
-    await refreshState();
-  });
-  document.getElementById('clearNotifBtn').addEventListener('click', async () => {
-    await apiFetch('/api/notifications/clear', { method: 'POST' });
+  document.getElementById('homeFloatingHeartsBtn').addEventListener('click', async () => {
+    const next = !(lastSnapshot && lastSnapshot.floatingHomeHeartsEnabled);
+    playWebSound(next ? 'heart' : 'tap');
+    await apiFetch('/api/home/floating-hearts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: next })
+    });
     await refreshState();
   });
 
+  document.getElementById('viewMyProfileBtn').addEventListener('click', () => openPersonProfile(false));
+  document.getElementById('viewPartnerProfileBtn').addEventListener('click', () => openPersonProfile(true));
+
+  document.getElementById('notifTopBtn').addEventListener('click', async () => {
+    selectTab('notifications');
+    await apiFetch('/api/notifications/read', { method: 'POST' });
+    await refreshState();
+  });
+  document.getElementById('clearNotifBtn').addEventListener('click', () => {
+    openConfirmModal({
+      title: isArabic ? 'مسح جميع الإشعارات' : 'Clear All Notifications',
+      body: isArabic ? 'هل تريد مسح جميع الإشعارات؟' : 'Clear all notifications?',
+      confirmLabel: isArabic ? 'مسح الكل' : 'Clear All',
+      onConfirm: async () => {
+        playWebSound('tap');
+        selectedNotifIds.clear();
+        notifSelectMode = false;
+        await apiFetch('/api/notifications/clear', { method: 'POST' });
+        await refreshState();
+      }
+    });
+  });
+  document.getElementById('notifSelectModeBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    notifSelectMode = !notifSelectMode;
+    selectedNotifIds.clear();
+    setLabels(isArabic);
+    if (lastSnapshot) renderNotifications(lastSnapshot);
+  });
+  document.getElementById('notifCancelSelectBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    notifSelectMode = false;
+    selectedNotifIds.clear();
+    setLabels(isArabic);
+    if (lastSnapshot) renderNotifications(lastSnapshot);
+  });
+  document.getElementById('notifSelectAllBtn').addEventListener('click', () => {
+    if (!lastSnapshot || !lastSnapshot.notifications) return;
+    playWebSound('tap');
+    for (const nt of lastSnapshot.notifications) selectedNotifIds.add(nt.id);
+    renderNotifications(lastSnapshot);
+  });
+  document.getElementById('notifDeleteSelectedBtn').addEventListener('click', () => {
+    const ids = Array.from(selectedNotifIds);
+    if (!ids.length) return;
+    openConfirmModal({
+      title: isArabic ? 'حذف الإشعارات المحددة' : 'Delete Selected Notifications',
+      body: isArabic ? ('هل تريد حذف ' + ids.length + ' إشعارات؟') : ('Delete ' + ids.length + ' selected notifications?'),
+      onConfirm: async () => {
+        await apiFetch('/api/notifications/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids })
+        });
+        selectedNotifIds.clear();
+        notifSelectMode = false;
+        setLabels(isArabic);
+        await refreshState();
+      }
+    });
+  });
+
   quickStatusEmojiBtn.addEventListener('click', () => {
+    playWebSound('tap');
     webEmojiDrawer.classList.toggle('hidden');
   });
 
   document.querySelectorAll('.mood-pick').forEach(btn => {
     btn.addEventListener('click', async () => {
+      playWebSound('tap');
       await apiFetch('/api/profile/update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3864,6 +5804,7 @@ class LocalWebPortalServer(
 
   document.getElementById('quickStatusForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    playWebSound('tap');
     const val = document.getElementById('quickStatusInput').value.trim();
     await apiFetch('/api/profile/update', {
       method: 'POST',
@@ -3874,24 +5815,53 @@ class LocalWebPortalServer(
     await refreshState();
   });
 
+  document.getElementById('quickStatusInput').addEventListener('input', () => {
+    document.getElementById('quickStatusCount').textContent = document.getElementById('quickStatusInput').value.length + '/140';
+  });
+
+  document.getElementById('quickStatusClearBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    openConfirmModal({
+      title: isArabic ? 'مسح الحالة' : 'Clear status',
+      body: isArabic ? 'هتتمسح حالتك وهتختفي من عند شريكك. تكمل؟' : 'Your status will be removed for you and your partner. Continue?',
+      confirmLabel: isArabic ? 'مسح' : 'Clear',
+      onConfirm: async () => {
+        await apiFetch('/api/profile/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ statusMessage: '', statusEmoji: '' })
+        });
+        document.getElementById('quickStatusInput').value = '';
+        selectedStatusEmoji = '';
+        quickStatusEmojiBtn.textContent = '✨';
+        showToast(isArabic ? '✓ اتمسحت الحالة' : '✓ Status cleared');
+        await refreshState();
+      }
+    });
+  });
+
   document.getElementById('chatSelectModeBtn').addEventListener('click', () => {
+    playWebSound('tap');
     selectMode = !selectMode;
     selectedMsgIds.clear();
     if (lastSnapshot) renderChat(lastSnapshot);
   });
   document.getElementById('chatCancelSelectBtn').addEventListener('click', () => {
+    playWebSound('tap');
     selectMode = false;
     selectedMsgIds.clear();
     if (lastSnapshot) renderChat(lastSnapshot);
   });
   document.getElementById('chatSelectAllBtn').addEventListener('click', () => {
     if (!lastSnapshot) return;
+    playWebSound('tap');
     const filtered = getFilteredChatMessages(lastSnapshot);
     for (const m of filtered) selectedMsgIds.add(m.id);
     if (lastSnapshot) renderChat(lastSnapshot);
   });
   document.getElementById('chatCopySelectedBtn').addEventListener('click', () => {
     if (!lastSnapshot) return;
+    playWebSound('tap');
     const list = (lastSnapshot.messages || []).filter(m => selectedMsgIds.has(m.id));
     copyTexts(list);
     selectMode = false;
@@ -3904,6 +5874,7 @@ class LocalWebPortalServer(
     const target = (lastSnapshot.messages || []).find(m => m.id === id);
     if (target) {
       replyToMsg = target;
+      playWebSound('swipe');
       document.getElementById('chatReplyText').textContent = (isArabic ? 'رد على: ' : 'Replying: ') + (target.text || target.msgType).slice(0, 35);
       document.getElementById('chatReplyBanner').classList.remove('hidden');
     }
@@ -3911,41 +5882,88 @@ class LocalWebPortalServer(
     selectedMsgIds.clear();
     renderChat(lastSnapshot);
   });
-  document.getElementById('chatDeleteMeSelectedBtn').addEventListener('click', async () => {
+  document.getElementById('chatDeleteMeSelectedBtn').addEventListener('click', () => {
     const ids = Array.from(selectedMsgIds);
     if (!ids.length) return;
-    await apiFetch('/api/chat/action', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', ids })
+    openConfirmModal({
+      title: isArabic ? 'مسح الرسائل المحددة' : 'Delete Selected Messages',
+      body: isArabic ? ('هل تريد مسح ' + ids.length + ' رسائل من جهازك؟') : ('Delete ' + ids.length + ' messages for you?'),
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/chat/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete', ids })
+        });
+        selectMode = false;
+        selectedMsgIds.clear();
+        await refreshState();
+      }
     });
-    selectMode = false;
-    selectedMsgIds.clear();
-    await refreshState();
   });
-  document.getElementById('chatRecallBothSelectedBtn').addEventListener('click', async () => {
+  document.getElementById('chatRecallBothSelectedBtn').addEventListener('click', () => {
     if (!lastSnapshot) return;
     const ids = (lastSnapshot.messages || [])
       .filter(m => selectedMsgIds.has(m.id) && m.senderId === 'ME' && !m.recalled)
       .map(m => m.id);
     if (!ids.length) return;
-    await apiFetch('/api/chat/action', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'recall', ids })
+    openConfirmModal({
+      title: isArabic ? 'مسح من عند الطرفين' : 'Recall Selected',
+      body: isArabic ? ('هل تريد مسح ' + ids.length + ' رسائل من عندك ومن عند شريكك؟') : ('Recall ' + ids.length + ' messages for both?'),
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/chat/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'recall', ids })
+        });
+        selectMode = false;
+        selectedMsgIds.clear();
+        await refreshState();
+      }
     });
-    selectMode = false;
-    selectedMsgIds.clear();
-    await refreshState();
+  });
+
+  function emitTypingState(isNonEmpty) {
+    if (!sessionToken) return;
+    if (isNonEmpty !== lastSentTyping) {
+      lastSentTyping = isNonEmpty;
+      apiFetch('/api/chat/typing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ typing: isNonEmpty })
+      }).catch(() => {});
+    }
+    clearInterval(typingKeepaliveTimer);
+    if (isNonEmpty) {
+      typingKeepaliveTimer = setInterval(() => {
+        if (!sessionToken || !lastSentTyping) return;
+        apiFetch('/api/chat/typing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ typing: true })
+        }).catch(() => {});
+      }, 3800);
+    }
+  }
+
+  ['chatInput', 'dockChatInput'].forEach((id) => {
+    const inp = document.getElementById(id);
+    inp.addEventListener('input', () => emitTypingState(inp.value.trim().length > 0));
+    inp.addEventListener('blur', () => {
+      if (inp.value.trim().length === 0) emitTypingState(false);
+    });
   });
 
   async function submitChatInput(inputEl) {
     const txt = inputEl.value.trim();
     if (!txt) return;
     inputEl.value = '';
+    emitTypingState(false);
     const rId = replyToMsg ? replyToMsg.id : null;
     replyToMsg = null;
     document.getElementById('chatReplyBanner').classList.add('hidden');
+    playWebSound('send');
     await apiFetch('/api/chat/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3972,6 +5990,7 @@ class LocalWebPortalServer(
   document.getElementById('chatEditSaveBtn').addEventListener('click', async () => {
     const newText = document.getElementById('chatEditInput').value.trim();
     if (!editingChatMsgId || !newText) return;
+    playWebSound('tap');
     await apiFetch('/api/chat/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3983,24 +6002,33 @@ class LocalWebPortalServer(
   });
   document.getElementById('callsSelectAllBtn').addEventListener('click', () => {
     if (!lastSnapshot || !lastSnapshot.callLogs) return;
+    playWebSound('tap');
     for (const c of lastSnapshot.callLogs) selectedCallIds.add(c.id);
     renderCalls(lastSnapshot);
   });
-  document.getElementById('callsDeleteSelectedBtn').addEventListener('click', async () => {
+  document.getElementById('callsDeleteSelectedBtn').addEventListener('click', () => {
     const ids = Array.from(selectedCallIds);
     if (!ids.length) return;
-    await apiFetch('/api/call-logs/delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids })
+    openConfirmModal({
+      title: isArabic ? 'حذف سجل المكالمات' : 'Delete Call Logs',
+      body: isArabic ? ('هل تريد حذف ' + ids.length + ' سجلات؟') : ('Delete ' + ids.length + ' selected call entries?'),
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/call-logs/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids })
+        });
+        selectedCallIds.clear();
+        await refreshState();
+      }
     });
-    selectedCallIds.clear();
-    await refreshState();
   });
   document.getElementById('chatSearchInput').addEventListener('input', () => {
     if (lastSnapshot) renderChat(lastSnapshot);
   });
   document.getElementById('chatFavOnlyBtn').addEventListener('click', () => {
+    playWebSound('tap');
     chatFavOnly = !chatFavOnly;
     document.getElementById('chatFavOnlyBtn').classList.toggle('btn', chatFavOnly);
     if (lastSnapshot) renderChat(lastSnapshot);
@@ -4015,15 +6043,24 @@ class LocalWebPortalServer(
     } catch (_) {}
   }
 
+  function filterStickersByTab(list, tab) {
+    return (list || []).filter(s => {
+      if (tab === 'static') return !!s.isAsset && !s.isAnimated;
+      if (tab === 'animated') return !!s.isAsset && !!s.isAnimated;
+      if (tab === 'legacy') return !s.isAsset;
+      return true;
+    });
+  }
+
   function renderWebStickerDrawer() {
     const filterRow = document.getElementById('webStickerFilterRow');
     const grid = document.getElementById('webStickerGrid');
     if (!filterRow || !grid) return;
     const filters = [
-      { id: 'all', ar: 'الكل', en: 'All' },
-      { id: 'baynana_animated', ar: '✨ متحركة', en: '✨ Animated' },
-      { id: 'baynana_static', ar: '🐾 ثابتة', en: '🐾 Static' },
-      { id: 'legacy', ar: '💖 كلاسيك', en: '💖 Classic' }
+      { id: 'static', ar: '🐾 ثابتة', en: '🐾 Static' },
+      { id: 'animated', ar: '✨ متحركة', en: '✨ Animated' },
+      { id: 'legacy', ar: '💖 كلاسيك', en: '💖 Classic' },
+      { id: 'all', ar: 'الكل', en: 'All' }
     ];
     filterRow.textContent = '';
     for (const f of filters) {
@@ -4032,16 +6069,13 @@ class LocalWebPortalServer(
       b.className = (activeStickerFilter === f.id ? 'btn btn-sm' : 'btn-outline btn-sm');
       b.textContent = isArabic ? f.ar : f.en;
       b.onclick = () => {
+        playWebSound('tap');
         activeStickerFilter = f.id;
         renderWebStickerDrawer();
       };
       filterRow.appendChild(b);
     }
-    const list = webStickersCache.filter(s => {
-      if (activeStickerFilter === 'all') return true;
-      if (activeStickerFilter === 'legacy') return !s.isAsset;
-      return s.packId === activeStickerFilter;
-    });
+    const list = filterStickersByTab(webStickersCache, activeStickerFilter);
     grid.textContent = '';
     for (const s of list) {
       const tile = document.createElement('button');
@@ -4063,6 +6097,7 @@ class LocalWebPortalServer(
       lbl.textContent = isArabic ? s.labelAr : s.labelEn;
       tile.appendChild(lbl);
       tile.onclick = async () => {
+        playWebSound('send');
         await apiFetch('/api/chat/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -4080,6 +6115,7 @@ class LocalWebPortalServer(
   }
 
   document.getElementById('webStickerToggleBtn').addEventListener('click', async () => {
+    playWebSound('tap');
     const drawer = document.getElementById('webStickerDrawer');
     drawer.classList.toggle('hidden');
     if (!drawer.classList.contains('hidden')) {
@@ -4093,6 +6129,7 @@ class LocalWebPortalServer(
 
   document.querySelectorAll('.sticker-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
+      playWebSound('send');
       await apiFetch('/api/chat/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4104,73 +6141,734 @@ class LocalWebPortalServer(
 
   function readFileAsBase64(file) {
     return new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result || ''));
-      r.onerror = () => reject(new Error('read error'));
-      r.readAsDataURL(file);
+      try {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(new Error('Failed to read file'));
+        r.readAsDataURL(file);
+      } catch (err) {
+        reject(err);
+      }
     });
   }
 
-  document.getElementById('chatAttachBtn').addEventListener('click', () => document.getElementById('chatFileInput').click());
-  document.getElementById('chatFileInput').addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    if (file.size > 9 * 1024 * 1024) {
-      showToast(isArabic ? 'الملف كبير جداً (أقصى حجم 9MB)' : 'File too large (max 9MB)');
-      return;
-    }
-    const b64 = await readFileAsBase64(file);
-    await apiFetch('/api/chat/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileName: file.name, mimeType: file.type, base64: b64 })
+  function renderComposerThumbs() {
+    const grid = document.getElementById('composerThumbGrid');
+    grid.textContent = '';
+    pendingBatchItems.forEach((item, idx) => {
+      const card = document.createElement('div');
+      card.className = 'composer-thumb-card';
+      if (item.isVideo) {
+        const vid = document.createElement('video');
+        vid.src = item.dataUrl;
+        vid.muted = true;
+        card.appendChild(vid);
+      } else {
+        const img = document.createElement('img');
+        img.src = item.dataUrl;
+        card.appendChild(img);
+      }
+      const row = document.createElement('div');
+      row.className = 'row-wrap';
+      row.style.justifyContent = 'space-between';
+      if (!item.isVideo) {
+        const ed = document.createElement('button');
+        ed.type = 'button';
+        ed.className = 'btn-outline btn-sm';
+        ed.textContent = isArabic ? '✏️ تعديل' : '✏️ Edit';
+        ed.onclick = () => openPhotoEditorForIndex(idx);
+        row.appendChild(ed);
+      }
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn-outline btn-sm';
+      rm.textContent = '🗑️';
+      rm.onclick = () => {
+        pendingBatchItems.splice(idx, 1);
+        if (!pendingBatchItems.length) {
+          chatComposerModal.classList.add('hidden');
+        } else {
+          renderComposerThumbs();
+        }
+      };
+      row.appendChild(rm);
+      card.appendChild(row);
+      grid.appendChild(card);
     });
+  }
+
+  function setEditorTrashState(showTrash, hoverTrash) {
+    const toolbarRow = document.getElementById('editorToolbarRow');
+    const trashZone = document.getElementById('editorTrashZone');
+    if (toolbarRow) toolbarRow.classList.toggle('hidden', !!showTrash);
+    if (trashZone) {
+      trashZone.classList.toggle('hidden', !showTrash);
+      trashZone.classList.toggle('active', !!hoverTrash);
+    }
+  }
+
+  function updateEditorUndoRedoBtns() {
+    const u = document.getElementById('editorUndoBtn');
+    const r = document.getElementById('editorRedoBtn');
+    if (u) u.style.opacity = editorUndoStack.length ? '1' : '0.5';
+    if (r) r.style.opacity = editorRedoStack.length ? '1' : '0.5';
+  }
+
+  function openPhotoEditorForIndex(idx) {
+    const item = pendingBatchItems[idx];
+    if (!item || item.isVideo) return;
+    editingBatchIndex = idx;
+    const im = new Image();
+    im.onload = () => {
+      editorBaseImg = im;
+      editorRotation = 0;
+      editorZoom = 1;
+      editorPanX = 0;
+      editorPanY = 0;
+      editorDrawMode = false;
+      editorStrokes = [];
+      editorLayers = [];
+      editorUndoStack = [];
+      editorRedoStack = [];
+      document.getElementById('editorDrawBtn').className = 'btn-editor-pill';
+      setEditorTrashState(false, false);
+      updateEditorUndoRedoBtns();
+      drawEditorCanvas();
+      webPhotoEditorModal.classList.remove('hidden');
+    };
+    im.onerror = () => showToast(isArabic ? 'فشل فتح الصورة للتعديل' : 'Failed to load photo for editing');
+    im.src = item.dataUrl;
+  }
+
+  function drawEditorCanvas() {
+    const canvas = document.getElementById('editorCanvas');
+    if (!canvas || !editorBaseImg) return;
+    const maxSide = 920;
+    const ratio = Math.min(maxSide / editorBaseImg.width, maxSide / editorBaseImg.height, 1);
+    const w = Math.round(editorBaseImg.width * ratio);
+    const h = Math.round(editorBaseImg.height * ratio);
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(w / 2 + editorPanX, h / 2 + editorPanY);
+    ctx.rotate((editorRotation * Math.PI) / 180);
+    ctx.scale(editorZoom, editorZoom);
+    ctx.drawImage(editorBaseImg, -w / 2, -h / 2, w, h);
+    ctx.restore();
+
+    for (const s of editorStrokes) {
+      if (!s.pts || s.pts.length < 2) continue;
+      ctx.save();
+      ctx.strokeStyle = s.color || '#FF5A8A';
+      ctx.lineWidth = s.width || 6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(s.pts[0].x * w, s.pts[0].y * h);
+      for (let i = 1; i < s.pts.length; i++) {
+        ctx.lineTo(s.pts[i].x * w, s.pts[i].y * h);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const lay of editorLayers) {
+      ctx.save();
+      ctx.translate(lay.x * w, lay.y * h);
+      ctx.rotate(((lay.rot || 0) * Math.PI) / 180);
+      ctx.scale(lay.scale || 1, lay.scale || 1);
+      if (lay.kind === 'photo' && lay.img) {
+        const lw = Math.min(w * 0.42, lay.img.width || w * 0.35);
+        const lh = lw * ((lay.img.height || lw) / (lay.img.width || lw));
+        ctx.drawImage(lay.img, -lw / 2, -lh / 2, lw, lh);
+      } else if (lay.kind === 'text') {
+        ctx.font = 'bold 34px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+        ctx.strokeText(lay.text, 0, 0);
+        ctx.fillStyle = lay.color || '#FFFFFF';
+        ctx.fillText(lay.text, 0, 0);
+      }
+      ctx.restore();
+    }
+  }
+
+  (() => {
+    const canvas = document.getElementById('editorCanvas');
+    let dragMode = null;
+    let draggingLayerIdx = -1;
+    let hoveringTrash = false;
+    let activeStroke = null;
+    let lastX = 0;
+    let lastY = 0;
+    let pinchDist = 0;
+    let pinchAngle = 0;
+    let pinchStartZoom = 1;
+    let pinchStartRot = 0;
+    let pinchLayerIdx = -1;
+
+    function isOverTrashZone(clientX, clientY) {
+      const tz = document.getElementById('editorTrashZone');
+      if (!tz || tz.classList.contains('hidden')) return false;
+      const r = tz.getBoundingClientRect();
+      return clientX >= r.left - 18 && clientX <= r.right + 18 && clientY >= r.top - 18 && clientY <= r.bottom + 18;
+    }
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const topLay = editorLayers.length ? editorLayers[editorLayers.length - 1] : null;
+      if (topLay && e.shiftKey) {
+        topLay.scale = Math.max(0.25, Math.min(4.5, (topLay.scale || 1) + (e.deltaY < 0 ? 0.12 : -0.12)));
+      } else {
+        editorZoom = Math.max(0.45, Math.min(5.5, editorZoom + (e.deltaY < 0 ? 0.15 : -0.15)));
+      }
+      drawEditorCanvas();
+    }, { passive: false });
+
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        const rect = canvas.getBoundingClientRect();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const mx = ((e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left) / rect.width;
+        const my = ((e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top) / rect.height;
+        pinchDist = Math.hypot(dx, dy);
+        pinchAngle = Math.atan2(dy, dx) * 180 / Math.PI;
+        if (draggingLayerIdx >= 0 && editorLayers[draggingLayerIdx]) {
+          pinchLayerIdx = draggingLayerIdx;
+        } else {
+          const revIdx = [...editorLayers].reverse().findIndex(l => Math.hypot(l.x - mx, l.y - my) < 0.24);
+          pinchLayerIdx = revIdx >= 0 ? (editorLayers.length - 1 - revIdx) : -1;
+        }
+        if (pinchLayerIdx >= 0 && editorLayers[pinchLayerIdx]) {
+          pinchStartZoom = editorLayers[pinchLayerIdx].scale || 1;
+          pinchStartRot = editorLayers[pinchLayerIdx].rot || 0;
+        } else {
+          pinchStartZoom = editorZoom;
+          pinchStartRot = editorRotation;
+        }
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2 && pinchDist > 0) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+        if (pinchLayerIdx >= 0 && editorLayers[pinchLayerIdx]) {
+          editorLayers[pinchLayerIdx].scale = Math.max(0.25, Math.min(4.5, pinchStartZoom * (dist / pinchDist)));
+          editorLayers[pinchLayerIdx].rot = pinchStartRot + (ang - pinchAngle);
+        } else {
+          editorZoom = Math.max(0.4, Math.min(6, pinchStartZoom * (dist / pinchDist)));
+          editorRotation = pinchStartRot + (ang - pinchAngle);
+        }
+        drawEditorCanvas();
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (editorDrawMode) {
+        dragMode = 'draw';
+        draggingLayerIdx = -1;
+        activeStroke = { color: '#FF5A8A', width: 6, pts: [{ x: nx, y: ny }] };
+        editorStrokes.push(activeStroke);
+        editorUndoStack.push({ kind: 'stroke', item: activeStroke });
+        editorRedoStack = [];
+        updateEditorUndoRedoBtns();
+        drawEditorCanvas();
+        return;
+      }
+      const hitIdx = [...editorLayers].reverse().findIndex(l => Math.hypot(l.x - nx, l.y - ny) < 0.16);
+      if (hitIdx >= 0) {
+        draggingLayerIdx = editorLayers.length - 1 - hitIdx;
+        dragMode = 'layer';
+        hoveringTrash = false;
+        setEditorTrashState(true, false);
+      } else {
+        draggingLayerIdx = -1;
+        dragMode = 'pan';
+      }
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragMode) return;
+      const rect = canvas.getBoundingClientRect();
+      if (dragMode === 'draw' && activeStroke) {
+        activeStroke.pts.push({
+          x: (e.clientX - rect.left) / rect.width,
+          y: (e.clientY - rect.top) / rect.height
+        });
+        drawEditorCanvas();
+      } else if (dragMode === 'layer' && draggingLayerIdx >= 0) {
+        const lay = editorLayers[draggingLayerIdx];
+        if (lay) {
+          lay.x += (e.clientX - lastX) / Math.max(1, rect.width);
+          lay.y += (e.clientY - lastY) / Math.max(1, rect.height);
+          lastX = e.clientX;
+          lastY = e.clientY;
+          hoveringTrash = isOverTrashZone(e.clientX, e.clientY);
+          setEditorTrashState(true, hoveringTrash);
+          drawEditorCanvas();
+        }
+      } else if (dragMode === 'pan') {
+        editorPanX += (e.clientX - lastX);
+        editorPanY += (e.clientY - lastY);
+        lastX = e.clientX;
+        lastY = e.clientY;
+        drawEditorCanvas();
+      }
+    });
+
+    const endDrag = () => {
+      if (dragMode === 'layer' && draggingLayerIdx >= 0) {
+        if (hoveringTrash && editorLayers[draggingLayerIdx]) {
+          const removed = editorLayers.splice(draggingLayerIdx, 1)[0];
+          editorUndoStack.push({ kind: 'deleteLayer', item: removed, index: draggingLayerIdx });
+          editorRedoStack = [];
+          updateEditorUndoRedoBtns();
+          playWebSound('tap');
+          drawEditorCanvas();
+        }
+        setEditorTrashState(false, false);
+      }
+      dragMode = null;
+      draggingLayerIdx = -1;
+      hoveringTrash = false;
+      activeStroke = null;
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+  })();
+
+  function renderEditorStickerModal() {
+    const filterRow = document.getElementById('editorStickerFilterRow');
+    const grid = document.getElementById('editorStickerGrid');
+    if (!filterRow || !grid) return;
+    const filters = [
+      { id: 'static', ar: '🐾 ثابتة', en: '🐾 Static' },
+      { id: 'animated', ar: '✨ متحركة', en: '✨ Animated' },
+      { id: 'legacy', ar: '💖 كلاسيك', en: '💖 Classic' },
+      { id: 'all', ar: 'الكل', en: 'All' }
+    ];
+    filterRow.textContent = '';
+    for (const f of filters) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = (activeEditorStickerFilter === f.id ? 'btn btn-sm' : 'btn-outline btn-sm');
+      b.textContent = isArabic ? f.ar : f.en;
+      b.onclick = () => {
+        playWebSound('tap');
+        activeEditorStickerFilter = f.id;
+        renderEditorStickerModal();
+      };
+      filterRow.appendChild(b);
+    }
+    const list = filterStickersByTab(webStickersCache, activeEditorStickerFilter);
+    grid.textContent = '';
+    for (const s of list) {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'web-sticker-tile';
+      const url = s.isAsset ? (isArabic ? (s.urlAr || s.urlEn) : (s.urlEn || s.urlAr)) : '';
+      if (url) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = isArabic ? s.labelAr : s.labelEn;
+        img.loading = 'lazy';
+        tile.appendChild(img);
+      } else {
+        const em = document.createElement('div');
+        em.style.fontSize = '30px';
+        em.textContent = s.emoji || '💖';
+        tile.appendChild(em);
+      }
+      const lbl = document.createElement('span');
+      lbl.textContent = isArabic ? s.labelAr : s.labelEn;
+      tile.appendChild(lbl);
+      tile.onclick = () => {
+        playWebSound('tap');
+        webEditorStickerModal.classList.add('hidden');
+        if (url) {
+          const im = new Image();
+          im.onload = () => {
+            const lay = { kind: 'photo', img: im, x: 0.5, y: 0.5, scale: 0.85, rot: 0 };
+            editorLayers.push(lay);
+            editorUndoStack.push({ kind: 'layer', item: lay });
+            editorRedoStack = [];
+            updateEditorUndoRedoBtns();
+            drawEditorCanvas();
+          };
+          im.onerror = () => {
+            const lay = { kind: 'text', text: s.emoji || '💖', x: 0.5, y: 0.5, scale: 1.5, rot: 0, color: '#FFFFFF' };
+            editorLayers.push(lay);
+            editorUndoStack.push({ kind: 'layer', item: lay });
+            editorRedoStack = [];
+            updateEditorUndoRedoBtns();
+            drawEditorCanvas();
+          };
+          im.src = url;
+        } else {
+          const lay = { kind: 'text', text: s.emoji || '💖', x: 0.5, y: 0.5, scale: 1.5, rot: 0, color: '#FFFFFF' };
+          editorLayers.push(lay);
+          editorUndoStack.push({ kind: 'layer', item: lay });
+          editorRedoStack = [];
+          updateEditorUndoRedoBtns();
+          drawEditorCanvas();
+        }
+      };
+      grid.appendChild(tile);
+    }
+  }
+
+  document.getElementById('editorRotateBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    editorRotation = (editorRotation + 90) % 360;
+    drawEditorCanvas();
+  });
+  document.getElementById('editorDrawBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    editorDrawMode = !editorDrawMode;
+    document.getElementById('editorDrawBtn').className = editorDrawMode ? 'btn-editor-pill active' : 'btn-editor-pill';
+  });
+  document.getElementById('editorTextBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    document.getElementById('editorTextInput').value = '';
+    webEditorTextModal.classList.remove('hidden');
+    document.getElementById('editorTextInput').focus();
+  });
+  document.querySelectorAll('.editor-color-pick').forEach(btn => {
+    btn.addEventListener('click', () => {
+      playWebSound('tap');
+      editorSelectedTextColor = btn.dataset.color || '#FFFFFF';
+      document.querySelectorAll('.editor-color-pick').forEach(x => x.classList.toggle('active', x === btn));
+    });
+  });
+  document.getElementById('editorTextCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    webEditorTextModal.classList.add('hidden');
+  });
+  document.getElementById('editorTextConfirmBtn').addEventListener('click', () => {
+    const txt = document.getElementById('editorTextInput').value.trim();
+    if (!txt) return;
+    playWebSound('save');
+    const lay = { kind: 'text', text: txt, x: 0.5, y: 0.5, scale: 1, rot: 0, color: editorSelectedTextColor };
+    editorLayers.push(lay);
+    editorUndoStack.push({ kind: 'layer', item: lay });
+    editorRedoStack = [];
+    updateEditorUndoRedoBtns();
+    drawEditorCanvas();
+    webEditorTextModal.classList.add('hidden');
+  });
+  document.getElementById('editorStickerBtn').addEventListener('click', async () => {
+    playWebSound('tap');
+    if (!webStickersCache.length) await loadWebStickers();
+    renderEditorStickerModal();
+    webEditorStickerModal.classList.remove('hidden');
+  });
+  document.getElementById('editorStickerCloseBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    webEditorStickerModal.classList.add('hidden');
+  });
+  document.getElementById('editorStickerCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    webEditorStickerModal.classList.add('hidden');
+  });
+  document.getElementById('editorAddPhotoBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    document.getElementById('editorOverlayFileInput').click();
+  });
+  document.getElementById('editorOverlayFileInput').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      const b64 = await readFileAsBase64(f);
+      const im = new Image();
+      im.onload = () => {
+        const lay = { kind: 'photo', img: im, x: 0.5, y: 0.5, scale: 1, rot: 0 };
+        editorLayers.push(lay);
+        editorUndoStack.push({ kind: 'layer', item: lay });
+        editorRedoStack = [];
+        updateEditorUndoRedoBtns();
+        drawEditorCanvas();
+      };
+      im.src = b64;
+    } catch (_) {
+      showToast(isArabic ? 'فشل قراءة الصورة الإضافية' : 'Failed to read overlay image');
+    }
     e.target.value = '';
-    await refreshState();
+  });
+  document.getElementById('editorUndoBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    const act = editorUndoStack.pop();
+    if (!act) return;
+    if (act.kind === 'stroke') {
+      const idx = editorStrokes.lastIndexOf(act.item);
+      if (idx >= 0) editorStrokes.splice(idx, 1);
+      else editorStrokes.pop();
+      editorRedoStack.push(act);
+    } else if (act.kind === 'layer') {
+      const idx = editorLayers.lastIndexOf(act.item);
+      if (idx >= 0) editorLayers.splice(idx, 1);
+      else editorLayers.pop();
+      editorRedoStack.push(act);
+    } else if (act.kind === 'deleteLayer') {
+      const pos = Math.min(act.index || editorLayers.length, editorLayers.length);
+      editorLayers.splice(pos, 0, act.item);
+      editorRedoStack.push(act);
+    }
+    updateEditorUndoRedoBtns();
+    drawEditorCanvas();
+  });
+  document.getElementById('editorRedoBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    const act = editorRedoStack.pop();
+    if (!act) return;
+    if (act.kind === 'stroke') {
+      editorStrokes.push(act.item);
+      editorUndoStack.push(act);
+    } else if (act.kind === 'layer') {
+      editorLayers.push(act.item);
+      editorUndoStack.push(act);
+    } else if (act.kind === 'deleteLayer') {
+      const idx = editorLayers.indexOf(act.item);
+      if (idx >= 0) editorLayers.splice(idx, 1);
+      editorUndoStack.push(act);
+    }
+    updateEditorUndoRedoBtns();
+    drawEditorCanvas();
+  });
+  document.getElementById('editorResetBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    editorRotation = 0; editorZoom = 1; editorPanX = 0; editorPanY = 0;
+    editorStrokes = []; editorLayers = []; editorUndoStack = []; editorRedoStack = [];
+    setEditorTrashState(false, false);
+    updateEditorUndoRedoBtns();
+    drawEditorCanvas();
+  });
+  document.getElementById('editorCloseTopBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    webPhotoEditorModal.classList.add('hidden');
+  });
+  document.getElementById('editorCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    webPhotoEditorModal.classList.add('hidden');
+  });
+  document.getElementById('editorSaveBtn').addEventListener('click', () => {
+    const canvas = document.getElementById('editorCanvas');
+    if (editingBatchIndex >= 0 && pendingBatchItems[editingBatchIndex]) {
+      pendingBatchItems[editingBatchIndex].dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      playWebSound('save');
+      renderComposerThumbs();
+    }
+    webPhotoEditorModal.classList.add('hidden');
+  });
+
+  document.getElementById('composerCloseBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    pendingBatchItems = [];
+    chatComposerModal.classList.add('hidden');
+  });
+  document.getElementById('composerAddMoreBtn').addEventListener('click', () => document.getElementById('chatFileInput').click());
+  document.getElementById('batchSendBtn').addEventListener('click', async () => {
+    if (!pendingBatchItems.length) return;
+    const sendBtn = document.getElementById('batchSendBtn');
+    sendBtn.disabled = true;
+    try {
+      const cap = document.getElementById('batchCaptionInput').value.trim();
+      const rId = replyToMsg ? replyToMsg.id : null;
+      replyToMsg = null;
+      document.getElementById('chatReplyBanner').classList.add('hidden');
+      playWebSound('send');
+      await apiFetch('/api/chat/upload-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: pendingBatchItems.map(it => ({
+            fileName: it.fileName,
+            mimeType: it.mimeType,
+            base64: it.dataUrl
+          })),
+          caption: cap,
+          replyToId: rId
+        })
+      });
+      pendingBatchItems = [];
+      document.getElementById('batchCaptionInput').value = '';
+      chatComposerModal.classList.add('hidden');
+      await refreshState();
+    } catch (_) {
+      showToast(isArabic ? 'فشل إرسال الملفات، حاول بحجم أصغر' : 'Failed to upload batch');
+    } finally {
+      sendBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('batchCloseBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    batchMediaModal.classList.add('hidden');
+    batchModalMsgId = null;
+  });
+  document.getElementById('batchToggleSelectBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    batchSelectMode = !batchSelectMode;
+    selectedBatchItemIds.clear();
+    const m = (lastSnapshot && lastSnapshot.messages || []).find(x => x.id === batchModalMsgId);
+    if (m) renderBatchMediaModalContent(m);
+  });
+  document.getElementById('batchSelectAllBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    const m = (lastSnapshot && lastSnapshot.messages || []).find(x => x.id === batchModalMsgId);
+    if (!m || !m.mediaItems) return;
+    for (const it of m.mediaItems) selectedBatchItemIds.add(it.id);
+    renderBatchMediaModalContent(m);
+  });
+  document.getElementById('batchDeleteSelectedBtn').addEventListener('click', () => {
+    if (!batchModalMsgId || !selectedBatchItemIds.size) return;
+    openConfirmModal({
+      title: isArabic ? 'حذف الصور المحددة' : 'Delete Selected Media',
+      body: isArabic
+        ? ('هل تريد حذف ' + selectedBatchItemIds.size + ' عنصر محدد؟')
+        : ('Delete ' + selectedBatchItemIds.size + ' selected item(s)?'),
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/chat/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'delete_batch_items',
+            id: batchModalMsgId,
+            itemIds: Array.from(selectedBatchItemIds)
+          })
+        });
+        selectedBatchItemIds.clear();
+        batchSelectMode = false;
+        await refreshState();
+        const updated = (lastSnapshot && lastSnapshot.messages || []).find(x => x.id === batchModalMsgId);
+        if (!updated || !updated.mediaItems || !updated.mediaItems.length) {
+          batchMediaModal.classList.add('hidden');
+          batchModalMsgId = null;
+        } else {
+          renderBatchMediaModalContent(updated);
+        }
+      }
+    });
+  });
+
+  document.getElementById('chatAttachBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    document.getElementById('chatFileInput').click();
+  });
+  document.getElementById('chatFileInput').addEventListener('change', async (e) => {
+    const files = Array.from((e.target && e.target.files) || []);
+    if (!files.length) return;
+    try {
+      const first = files[0];
+      const isSingleDoc = files.length === 1 && !(first.type || '').startsWith('image/') && !(first.type || '').startsWith('video/');
+      if (isSingleDoc) {
+        if (first.size > 9 * 1024 * 1024) {
+          showToast(isArabic ? 'الملف كبير جداً (أقصى حجم 9MB)' : 'File too large (max 9MB)');
+          e.target.value = '';
+          return;
+        }
+        const b64 = await readFileAsBase64(first);
+        playWebSound('send');
+        await apiFetch('/api/chat/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileName: first.name, mimeType: first.type, base64: b64 })
+        });
+        e.target.value = '';
+        await refreshState();
+        return;
+      }
+
+      for (const f of files) {
+        if (f.size > 9 * 1024 * 1024) {
+          showToast(isArabic ? ('تخطي ملف كبير: ' + f.name) : ('Skipped >9MB: ' + f.name));
+          continue;
+        }
+        const dataUrl = await readFileAsBase64(f);
+        const isVid = (f.type || '').startsWith('video/') || /\.(mp4|webm|mov)$/i.test(f.name);
+        pendingBatchItems.push({ fileName: f.name, mimeType: f.type, dataUrl, isVideo: isVid });
+      }
+      e.target.value = '';
+      if (pendingBatchItems.length) {
+        renderComposerThumbs();
+        chatComposerModal.classList.remove('hidden');
+      }
+    } catch (_) {
+      showToast(isArabic ? 'فشل قراءة الملف، جرب تاني' : 'Failed to read file');
+      e.target.value = '';
+    }
   });
 
   document.getElementById('memSubStoryBtn').addEventListener('click', () => {
+    playWebSound('tap');
     memSubTab = 'story';
     document.getElementById('memSubStoryBtn').className = 'btn btn-sm';
     document.getElementById('memSubAlbumsBtn').className = 'btn-outline btn-sm';
     if (lastSnapshot) renderMemories(lastSnapshot);
   });
   document.getElementById('memSubAlbumsBtn').addEventListener('click', () => {
+    playWebSound('tap');
     memSubTab = 'albums';
     document.getElementById('memSubAlbumsBtn').className = 'btn btn-sm';
     document.getElementById('memSubStoryBtn').className = 'btn-outline btn-sm';
     if (lastSnapshot) renderMemories(lastSnapshot);
   });
   document.getElementById('memViewModeBtn').addEventListener('click', () => {
+    playWebSound('tap');
     memGrid = !memGrid;
     setLabels(isArabic);
     if (lastSnapshot) renderMemories(lastSnapshot);
   });
-  document.getElementById('memPickFileBtn').addEventListener('click', () => document.getElementById('memFileInput').click());
+  document.getElementById('memPickFileBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    document.getElementById('memFileInput').click();
+  });
   document.getElementById('memFileInput').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
     if (file.size > 9 * 1024 * 1024) {
       showToast(isArabic ? 'الحجم كبير جداً (أقصى 9MB)' : 'Too large (max 9MB)');
+      e.target.value = '';
       return;
     }
-    const b64 = await readFileAsBase64(file);
-    const caption = document.getElementById('memCaptionInput').value.trim();
-    const albumName = document.getElementById('memAlbumInput').value.trim();
-    await apiFetch('/api/memory/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileName: file.name, mimeType: file.type, albumName, caption, base64: b64 })
-    });
-    document.getElementById('memCaptionInput').value = '';
-    e.target.value = '';
-    showToast(isArabic ? '✓ اترفعت الذكرى بنجاح' : '✓ Memory uploaded');
-    await refreshState();
+    try {
+      const b64 = await readFileAsBase64(file);
+      const caption = document.getElementById('memCaptionInput').value.trim();
+      const albumName = document.getElementById('memAlbumInput').value.trim();
+      await apiFetch('/api/memory/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName: file.name, mimeType: file.type, albumName, caption, base64: b64 })
+      });
+      document.getElementById('memCaptionInput').value = '';
+      e.target.value = '';
+      playWebSound('save');
+      showToast(isArabic ? '✓ اترفعت الذكرى بنجاح' : '✓ Memory uploaded');
+      await refreshState();
+    } catch (_) {
+      showToast(isArabic ? 'فشل قراءة الملف' : 'Failed to read file');
+      e.target.value = '';
+    }
   });
   document.getElementById('albumCreateForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const inp = document.getElementById('newAlbumNameInput');
     if (!inp.value.trim()) return;
+    playWebSound('tap');
     await apiFetch('/api/album/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4188,14 +6886,16 @@ class LocalWebPortalServer(
   document.getElementById('homeCoverPrevBtn').addEventListener('click', () => {
     const covers = (lastSnapshot && lastSnapshot.homeCovers) || [];
     if (!covers.length) return;
+    playWebSound('tap');
     homeCoverIdx = (homeCoverIdx - 1 + covers.length) % covers.length;
-    renderHomeCoverCarousel(covers);
+    renderHomeCoverCarousel(covers, !!(lastSnapshot && lastSnapshot.floatingHomeHeartsEnabled));
   });
   document.getElementById('homeCoverNextBtn').addEventListener('click', () => {
     const covers = (lastSnapshot && lastSnapshot.homeCovers) || [];
     if (!covers.length) return;
+    playWebSound('tap');
     homeCoverIdx = (homeCoverIdx + 1) % covers.length;
-    renderHomeCoverCarousel(covers);
+    renderHomeCoverCarousel(covers, !!(lastSnapshot && lastSnapshot.floatingHomeHeartsEnabled));
   });
 
   document.getElementById('noteForm').addEventListener('submit', async (e) => {
@@ -4205,6 +6905,7 @@ class LocalWebPortalServer(
     const md = document.getElementById('noteModeSelect').value;
     const dr = document.getElementById('noteDraftCheck').checked;
     if (!t.value.trim() && !c.value.trim()) return;
+    playWebSound('save');
     await apiFetch('/api/note/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4227,6 +6928,7 @@ class LocalWebPortalServer(
     const homePin = document.getElementById('calShowHomeCheck').checked;
     const rep = document.getElementById('calRepeatCheck').checked;
     if (!t.value.trim()) return;
+    playWebSound('save');
     await apiFetch('/api/calendar/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4253,6 +6955,7 @@ class LocalWebPortalServer(
     const st = document.getElementById('letterStationerySelect').value;
     const dl = parseInt(document.getElementById('letterDelaySelect').value || '0', 10);
     if (!t.value.trim() || !b.value.trim()) return;
+    playWebSound('letter');
     await apiFetch('/api/letter/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4264,8 +6967,149 @@ class LocalWebPortalServer(
     await refreshState();
   });
 
+  document.getElementById('memSelectModeBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    memSelectMode = !memSelectMode;
+    selectedMemoryIds.clear();
+    selectedAlbumIds.clear();
+    if (lastSnapshot) renderMemories(lastSnapshot);
+  });
+  document.getElementById('memCancelSelectBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    memSelectMode = false;
+    selectedMemoryIds.clear();
+    selectedAlbumIds.clear();
+    if (lastSnapshot) renderMemories(lastSnapshot);
+  });
+  document.getElementById('memSelectAllBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    if (memSubTab === 'albums') {
+      const list = (lastSnapshot && lastSnapshot.albums) || [];
+      if (selectedAlbumIds.size === list.length) selectedAlbumIds.clear();
+      else { selectedAlbumIds.clear(); for (const a of list) selectedAlbumIds.add(a.id); }
+    } else {
+      const list = (lastSnapshot && lastSnapshot.memories) || [];
+      if (selectedMemoryIds.size === list.length) selectedMemoryIds.clear();
+      else { selectedMemoryIds.clear(); for (const m of list) selectedMemoryIds.add(m.id); }
+    }
+    if (lastSnapshot) renderMemories(lastSnapshot);
+  });
+  document.getElementById('memDeleteSelectedBtn').addEventListener('click', () => {
+    const ids = memSubTab === 'albums' ? Array.from(selectedAlbumIds) : Array.from(selectedMemoryIds);
+    if (!ids.length) return;
+    openConfirmModal({
+      title: memSubTab === 'albums'
+        ? (isArabic ? 'حذف الألبومات المحددة' : 'Delete Selected Albums')
+        : (isArabic ? 'حذف الذكريات المحددة' : 'Delete Selected Memories'),
+      body: isArabic
+        ? ('هل تريد حذف ' + ids.length + ' عنصر محدد؟')
+        : ('Delete ' + ids.length + ' selected item(s)?'),
+      onConfirm: async () => {
+        playWebSound('tap');
+        if (memSubTab === 'albums') {
+          await apiFetch('/api/album/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids })
+          });
+          selectedAlbumIds.clear();
+        } else {
+          await apiFetch('/api/memory/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'delete', ids })
+          });
+          selectedMemoryIds.clear();
+        }
+        memSelectMode = false;
+        await refreshState();
+      }
+    });
+  });
+
+  document.getElementById('notesSelectModeBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    notesSelectMode = !notesSelectMode;
+    selectedNoteIds.clear();
+    if (lastSnapshot) renderNotes(lastSnapshot);
+  });
+  document.getElementById('notesCancelSelectBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    notesSelectMode = false;
+    selectedNoteIds.clear();
+    if (lastSnapshot) renderNotes(lastSnapshot);
+  });
+  document.getElementById('notesSelectAllBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    const list = (lastSnapshot && lastSnapshot.notes) || [];
+    if (selectedNoteIds.size === list.length) selectedNoteIds.clear();
+    else { selectedNoteIds.clear(); for (const n of list) selectedNoteIds.add(n.id); }
+    if (lastSnapshot) renderNotes(lastSnapshot);
+  });
+  document.getElementById('notesDeleteSelectedBtn').addEventListener('click', () => {
+    if (!selectedNoteIds.size) return;
+    openConfirmModal({
+      title: isArabic ? 'حذف الملاحظات المحددة' : 'Delete Selected Notes',
+      body: isArabic
+        ? ('هل تريد حذف ' + selectedNoteIds.size + ' ملاحظة محددة؟')
+        : ('Delete ' + selectedNoteIds.size + ' selected note(s)?'),
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/note/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete', ids: Array.from(selectedNoteIds) })
+        });
+        selectedNoteIds.clear();
+        notesSelectMode = false;
+        await refreshState();
+      }
+    });
+  });
+
+  document.getElementById('lettersSelectModeBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    lettersSelectMode = !lettersSelectMode;
+    selectedLetterIds.clear();
+    if (lastSnapshot) renderLetters(lastSnapshot);
+  });
+  document.getElementById('lettersCancelSelectBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    lettersSelectMode = false;
+    selectedLetterIds.clear();
+    if (lastSnapshot) renderLetters(lastSnapshot);
+  });
+  document.getElementById('lettersSelectAllBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    const list = (lastSnapshot && lastSnapshot.letters) || [];
+    if (selectedLetterIds.size === list.length) selectedLetterIds.clear();
+    else { selectedLetterIds.clear(); for (const l of list) selectedLetterIds.add(l.id); }
+    if (lastSnapshot) renderLetters(lastSnapshot);
+  });
+  document.getElementById('lettersDeleteSelectedBtn').addEventListener('click', () => {
+    if (!selectedLetterIds.size) return;
+    openConfirmModal({
+      title: isArabic ? 'حذف جوابات الحب' : 'Delete Love Letters',
+      body: isArabic
+        ? ('هل تريد حذف ' + selectedLetterIds.size + ' جواب محدد؟')
+        : ('Delete ' + selectedLetterIds.size + ' selected letter(s)?'),
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/letter/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: Array.from(selectedLetterIds) })
+        });
+        selectedLetterIds.clear();
+        lettersSelectMode = false;
+        await refreshState();
+      }
+    });
+  });
+
   document.getElementById('profileForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    playWebSound('save');
     await apiFetch('/api/profile/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4275,13 +7119,87 @@ class LocalWebPortalServer(
         gender: document.getElementById('profGenderSelect').value,
         partnerCustomNickname: document.getElementById('profPartnerNickInput').value.trim(),
         governorate: document.getElementById('profGovSelect').value,
-        city: document.getElementById('profCitySelect').value,
-        themeMode: document.getElementById('profThemeSelect').value,
-        languageMode: document.getElementById('profLangSelect').value
+        city: document.getElementById('profCitySelect').value
       })
     });
     showToast(isArabic ? '✓ اتحفظت بياناتك واتزامنت' : '✓ Profile saved & synced');
     await refreshState(true);
+  });
+
+  document.getElementById('openSettingsHubBtn').addEventListener('click', () => navigateSettings('hub'));
+  document.getElementById('settingsBackToAccountBtn').addEventListener('click', () => navigateSettings('account'));
+  document.querySelectorAll('.settings-pill-btn[data-sub]').forEach(btn => {
+    btn.addEventListener('click', () => navigateSettings(btn.dataset.sub));
+  });
+  document.querySelectorAll('.settings-back-hub').forEach(btn => {
+    btn.addEventListener('click', () => navigateSettings('hub'));
+  });
+  document.querySelectorAll('.web-theme-opt').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      playWebSound('tap');
+      await apiFetch('/api/profile/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ themeMode: btn.dataset.theme })
+      });
+      await refreshState(true);
+    });
+  });
+  document.querySelectorAll('.web-lang-opt').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      playWebSound('tap');
+      await apiFetch('/api/profile/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ languageMode: btn.dataset.lang })
+      });
+      await refreshState(true);
+    });
+  });
+  document.getElementById('saveDisplaySettingsBtn').addEventListener('click', async () => {
+    const soundOn = document.getElementById('setSoundEffects').checked;
+    const heartsOn = document.getElementById('setFloatingHeartsSub').checked;
+    const stickOn = document.getElementById('setStickerSuggestions').checked;
+    await apiFetch('/api/settings/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ soundEffectsEnabled: soundOn, stickerSuggestionsEnabled: stickOn })
+    });
+    await apiFetch('/api/home/floating-hearts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: heartsOn })
+    });
+    if (lastSnapshot) lastSnapshot.soundEffectsEnabled = soundOn;
+    playWebSound('save');
+    showToast(isArabic ? '✓ اتحفظت إعدادات العرض والصوت' : '✓ Display & Sound saved');
+    await refreshState(true);
+  });
+  document.getElementById('saveSecuritySettingsBtn').addEventListener('click', async () => {
+    await apiFetch('/api/settings/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loginAlertEnabled: document.getElementById('setLoginAlert').checked })
+    });
+    playWebSound('save');
+    showToast(isArabic ? '✓ اتحفظت إعدادات الأمان' : '✓ Security saved');
+    await refreshState(true);
+  });
+  document.getElementById('revokeAllWebBtn').addEventListener('click', () => {
+    openConfirmModal({
+      title: isArabic ? 'إنهاء جميع جلسات المتصفح' : 'Revoke All Sessions',
+      body: isArabic ? 'سيتم تسجيل خروج جميع المتصفحات المتصلة الآن، متابعة؟' : 'All connected browser sessions will be signed out. Continue?',
+      confirmLabel: isArabic ? 'إنهاء الكل' : 'Revoke All',
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/web-sessions/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ all: true })
+        });
+        logoutLocal();
+      }
+    });
   });
 
   document.getElementById('saveAlertSettingsBtn').addEventListener('click', async () => {
@@ -4294,16 +7212,30 @@ class LocalWebPortalServer(
         notifyCalls: document.getElementById('setNotifyCalls').checked,
         notifyCalendar: document.getElementById('setNotifyCal').checked,
         notifyHeartPulse: document.getElementById('setNotifyHeart').checked,
-        loginAlertEnabled: document.getElementById('setLoginAlert').checked,
         previewDayCountInNotif: document.getElementById('setPreviewDayNotif').checked
       })
     });
+    playWebSound('save');
     showToast(isArabic ? '✓ اتحفظت إعدادات التنبيهات' : '✓ Alert settings saved');
     await refreshState(true);
   });
 
   startupResumeOrRequest();
 })();
+
+  // WhatsApp-style chat header: the name/status are filled in renderHeader(); here we only mirror the partner avatar.
+  (function () {
+    function syncChatHeaderAvatar() {
+      var av = document.getElementById('partnerAvatar');
+      var ha = document.getElementById('waHeadAvatar');
+      if (!ha || !av) return;
+      if (av.getAttribute('src') && !av.classList.contains('hidden')) {
+        if (ha.getAttribute('src') !== av.getAttribute('src')) ha.setAttribute('src', av.getAttribute('src'));
+      }
+    }
+    setInterval(syncChatHeaderAvatar, 1500);
+    syncChatHeaderAvatar();
+  })();
 </script>
 </body>
 </html>"""
@@ -4315,8 +7247,8 @@ class LocalWebPortalServer(
         private const val MAX_WORKERS = 10
         private const val SOCKET_TIMEOUT_MS = 12_000
         private const val MAX_HEADER_BYTES = 16 * 1024
-        private const val MAX_BODY_BYTES = 14 * 1024 * 1024
-        private const val MAX_MEDIA_SERVE_BYTES = 24 * 1024 * 1024L
+        private const val MAX_BODY_BYTES = 36 * 1024 * 1024
+        private const val MAX_MEDIA_SERVE_BYTES = 32 * 1024 * 1024L
         private const val MAX_PENDING_REQUESTS = 8
         private const val MAX_CODE_ATTEMPTS = 5
         private const val PENDING_TTL_MS = 3 * 60_000L

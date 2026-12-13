@@ -125,6 +125,7 @@ data class AppSettings(
     val loginAlertEnabled: Boolean = true,
     val firstRegisteredAt: Long = 0L,
     val lastAccessAt: Long = 0L,
+    val soundEffectsEnabled: Boolean = true,
     val enabledStickerPacks: Set<String> = DEFAULT_ENABLED_STICKER_PACKS
 )
 
@@ -254,6 +255,7 @@ class AppPreferencesStore(private val context: Context) {
             loginAlertEnabled = prefs[KEY_LOGIN_ALERT] ?: true,
             firstRegisteredAt = prefs[KEY_FIRST_REGISTERED_AT] ?: 0L,
             lastAccessAt = prefs[KEY_LAST_ACCESS_AT] ?: 0L,
+            soundEffectsEnabled = prefs[KEY_SOUND_EFFECTS_ENABLED] ?: true,
             enabledStickerPacks = parsedPacks
         )
     }
@@ -633,6 +635,12 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setSoundEffectsEnabled(enabled: Boolean) {
+        context.dataStore.edit {
+            it[KEY_SOUND_EFFECTS_ENABLED] = enabled
+        }
+    }
+
     suspend fun addOrUpdateTrustedWebDevice(device: TrustedWebDevice) {
         context.dataStore.edit { prefs ->
             val current = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES]).toMutableList()
@@ -827,5 +835,6 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_LAST_ACCESS_AT = longPreferencesKey("last_access_at")
         private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
         private val KEY_STICKER_PACKS_V2_MIGRATED = booleanPreferencesKey("sticker_packs_v2_migrated")
+        private val KEY_SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
     }
 }

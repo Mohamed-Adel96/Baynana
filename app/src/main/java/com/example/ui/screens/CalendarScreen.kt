@@ -79,6 +79,7 @@ import com.example.core.time.EpochDayUtils
 import com.example.core.time.HolidayCatalog
 import com.example.core.time.HolidayEntry
 import com.example.data.db.CalendarItemEntity
+import com.example.ui.components.CircularCancelButton
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import java.text.SimpleDateFormat
@@ -531,6 +532,8 @@ fun CalendarScreen(
             confirmButton = {
                 Button(
                     enabled = title.isNotBlank(),
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         onSaveItem(
                             ex?.id, kind, title, notes, epochDay,
@@ -541,7 +544,10 @@ fun CalendarScreen(
                 ) { Text(strings.saveBtn) }
             },
             dismissButton = {
-                TextButton(onClick = { showEditor = false }) { Text(strings.cancelBtn) }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { showEditor = false }
+                )
             }
         )
 
@@ -550,13 +556,20 @@ fun CalendarScreen(
             DatePickerDialog(
                 onDismissRequest = { showDatePicker = false },
                 confirmButton = {
-                    TextButton(onClick = {
-                        state.selectedDateMillis?.let { epochDay = EpochDayUtils.datePickerMillisToEpochDay(it) }
-                        showDatePicker = false
-                    }) { Text(strings.saveBtn) }
+                    Button(
+                        shape = CircleShape,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        onClick = {
+                            state.selectedDateMillis?.let { epochDay = EpochDayUtils.datePickerMillisToEpochDay(it) }
+                            showDatePicker = false
+                        }
+                    ) { Text(strings.saveBtn) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDatePicker = false }) { Text(strings.cancelBtn) }
+                    CircularCancelButton(
+                        text = strings.cancelBtn,
+                        onClick = { showDatePicker = false }
+                    )
                 }
             ) { DatePicker(state = state) }
         }
@@ -572,13 +585,20 @@ fun CalendarScreen(
                 title = { Text(strings.eventTimeLabel) },
                 text = { TimePicker(state = timeState) },
                 confirmButton = {
-                    TextButton(onClick = {
-                        timeMinutes = timeState.hour * 60 + timeState.minute
-                        showTimePicker = false
-                    }) { Text(strings.saveBtn) }
+                    Button(
+                        shape = CircleShape,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        onClick = {
+                            timeMinutes = timeState.hour * 60 + timeState.minute
+                            showTimePicker = false
+                        }
+                    ) { Text(strings.saveBtn) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showTimePicker = false }) { Text(strings.cancelBtn) }
+                    CircularCancelButton(
+                        text = strings.cancelBtn,
+                        onClick = { showTimePicker = false }
+                    )
                 }
             )
         }
@@ -624,19 +644,23 @@ fun CalendarScreen(
             text = { Text(strings.deleteCalendarItemConfirmBody) },
             confirmButton = {
                 Button(
+                    shape = CircleShape,
                     onClick = {
                         onDeleteItem(targetId)
                         pendingDeleteItemId = null
                     },
-                    modifier = Modifier.testTag("calendar_confirm_delete_btn")
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("calendar_confirm_delete_btn")
                 ) {
                     Text(strings.deleteBtn)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteItemId = null }) {
-                    Text(strings.cancelBtn)
-                }
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteItemId = null }
+                )
             }
         )
     }

@@ -94,6 +94,9 @@ interface LoveLetterDao {
 
     @Query("DELETE FROM love_letters WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM love_letters WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 }
 
 @Dao
@@ -124,6 +127,9 @@ interface MemoryPhotoDao {
 
     @Query("DELETE FROM memory_photos WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM memory_photos WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 }
 
 @Dao
@@ -142,6 +148,9 @@ interface AlbumDao {
 
     @Query("DELETE FROM custom_albums WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM custom_albums WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 }
 
 @Dao
@@ -160,6 +169,9 @@ interface SharedNoteDao {
 
     @Query("DELETE FROM shared_notes WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM shared_notes WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 }
 
 @Dao
@@ -190,6 +202,12 @@ interface NotificationDao {
 
     @Query("UPDATE activity_notifications SET isRead = 1")
     suspend fun markAllRead()
+
+    @Query("DELETE FROM activity_notifications WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM activity_notifications WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Query("DELETE FROM activity_notifications")
     suspend fun clearAll()

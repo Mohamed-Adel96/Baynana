@@ -293,6 +293,8 @@ interface AppStrings {
     val statusEmojiLabel: String
     val wrongPinLockedPrefix: String
     val emptyHomeCoverPrompt: String
+    val soundEffectsLabel: String
+    val soundEffectsDesc: String
     val homeSpecialDayPickerTitle: String
     val homeSpecialDayPickerSubtitle: String
     val pinSpecialDayForHomeBtn: String
@@ -352,6 +354,27 @@ interface AppStrings {
     val longPressToSelectHint: String
     val deleteSelectedBtn: String
     val deleteBatchConfirmBody: String
+    val settingsTitle: String
+    val selectBtn: String
+    val selectAllBtn: String
+    val clearSelectionBtn: String
+    val staticStickersTab: String
+    val animatedStickersTab: String
+    val dragToDeleteHint: String
+    val deleteMemoryConfirmBody: String
+    val deleteNoteConfirmBody: String
+    val deleteAlbumConfirmBody: String
+    val deleteLetterConfirmBody: String
+    val deleteSelectedMemoriesConfirmBody: String
+    val deleteSelectedAlbumsConfirmBody: String
+    val deleteSelectedNotesConfirmBody: String
+    val deleteSelectedLettersConfirmBody: String
+    val deleteNotificationsConfirmBody: String
+    val clearAllNotificationsConfirmBody: String
+    val deleteCoverConfirmBody: String
+    val resetCoverConfirmBody: String
+    val deleteSocialLinkConfirmBody: String
+    val deleteMessageConfirmBody: String
     val saveBtn: String
     val cancelBtn: String
     val closeBtn: String
@@ -656,6 +679,8 @@ object EgyptianArabicStrings : AppStrings {
     override val notifyHeartLabel = "تنبيهات نبضة القلب والشريك"
     override val enableLoginAlertLabel = "تنبيه دخول المتصفح"
     override val enableLoginAlertDesc = "يبعتلك إشعار فوراً لو في متصفح أو جهاز جديد فتح حسابك"
+    override val soundEffectsLabel = "المؤثرات الصوتية"
+    override val soundEffectsDesc = "تشغيل أصوات تفاعلية لطيفة للأزرار والرسائل والإشعارات"
     override val registeredDateLabel = "تاريخ التسجيل"
     override val lastAccessDateLabel = "آخر دخول"
     override val callLogBtn = "سجل المكالمات"
@@ -697,6 +722,27 @@ object EgyptianArabicStrings : AppStrings {
     override val longPressToSelectHint = "اضغط مطولاً للتحديد، أو اضغط للعرض بالحجم الكامل"
     override val deleteSelectedBtn = "حذف المحدد"
     override val deleteBatchConfirmBody = "متأكد إنك عايز تحذف العناصر المحددة؟"
+    override val settingsTitle = "الإعدادات"
+    override val selectBtn = "تحديد"
+    override val selectAllBtn = "تحديد الكل"
+    override val clearSelectionBtn = "إلغاء التحديد"
+    override val staticStickersTab = "ثابتة"
+    override val animatedStickersTab = "متحركة"
+    override val dragToDeleteHint = "اسحب هنا للحذف"
+    override val deleteMemoryConfirmBody = "متأكد إنك عايز تحذف الذكرى دي؟"
+    override val deleteNoteConfirmBody = "متأكد إنك عايز تحذف الملاحظة دي؟"
+    override val deleteAlbumConfirmBody = "متأكد إنك عايز تحذف الألبوم ده؟ الصور هتفضل في الصور العامة."
+    override val deleteLetterConfirmBody = "متأكد إنك عايز تحذف جواب الحب ده؟"
+    override val deleteSelectedMemoriesConfirmBody = "متأكد إنك عايز تحذف الذكريات المحددة؟"
+    override val deleteSelectedAlbumsConfirmBody = "متأكد إنك عايز تحذف الألبومات المحددة؟ الصور هتفضل في الصور العامة."
+    override val deleteSelectedNotesConfirmBody = "متأكد إنك عايز تحذف الملاحظات المحددة؟"
+    override val deleteSelectedLettersConfirmBody = "متأكد إنك عايز تحذف جوابات الحب المحددة؟"
+    override val deleteNotificationsConfirmBody = "متأكد إنك عايز تحذف الإشعارات المحددة؟"
+    override val clearAllNotificationsConfirmBody = "متأكد إنك عايز تمسح كل الإشعارات؟"
+    override val deleteCoverConfirmBody = "متأكد إنك عايز تحذف الصورة دي من الشاشة الرئيسية؟"
+    override val resetCoverConfirmBody = "متأكد إنك عايز ترجع الخلفية الأصلية وتمسح صور الشاشة الرئيسية؟"
+    override val deleteSocialLinkConfirmBody = "متأكد إنك عايز تحذف رابط التواصل ده؟"
+    override val deleteMessageConfirmBody = "متأكد إنك عايز تحذف الرسالة دي؟"
     override val saveBtn = "حفظ"
     override val cancelBtn = "إلغاء"
     override val closeBtn = "إغلاق"
@@ -1001,6 +1047,8 @@ object EnglishStrings : AppStrings {
     override val notifyHeartLabel = "Heart Pulse & Partner Activity"
     override val enableLoginAlertLabel = "Enable Login Alert"
     override val enableLoginAlertDesc = "Notify me immediately whenever a new browser logs into Baynana"
+    override val soundEffectsLabel = "Sound Effects"
+    override val soundEffectsDesc = "Play subtle interactive tones for buttons, messages, and alerts"
     override val registeredDateLabel = "Registered"
     override val lastAccessDateLabel = "Last Access"
     override val callLogBtn = "Call Log"
@@ -1042,6 +1090,27 @@ object EnglishStrings : AppStrings {
     override val longPressToSelectHint = "Long-press to select, or tap to open full size"
     override val deleteSelectedBtn = "Delete Selected"
     override val deleteBatchConfirmBody = "Delete the selected items?"
+    override val settingsTitle = "Settings"
+    override val selectBtn = "Select"
+    override val selectAllBtn = "Select All"
+    override val clearSelectionBtn = "Clear Selection"
+    override val staticStickersTab = "Static"
+    override val animatedStickersTab = "Animated"
+    override val dragToDeleteHint = "Drop here to delete"
+    override val deleteMemoryConfirmBody = "Are you sure you want to delete this memory?"
+    override val deleteNoteConfirmBody = "Are you sure you want to delete this note?"
+    override val deleteAlbumConfirmBody = "Delete this album? Its photos will stay in Photos."
+    override val deleteLetterConfirmBody = "Are you sure you want to delete this love letter?"
+    override val deleteSelectedMemoriesConfirmBody = "Are you sure you want to delete the selected memories?"
+    override val deleteSelectedAlbumsConfirmBody = "Delete the selected albums? Their photos will stay in Photos."
+    override val deleteSelectedNotesConfirmBody = "Are you sure you want to delete the selected notes?"
+    override val deleteSelectedLettersConfirmBody = "Are you sure you want to delete the selected love letters?"
+    override val deleteNotificationsConfirmBody = "Are you sure you want to delete the selected notifications?"
+    override val clearAllNotificationsConfirmBody = "Are you sure you want to clear all notifications?"
+    override val deleteCoverConfirmBody = "Remove this photo from the Home Screen?"
+    override val resetCoverConfirmBody = "Reset the Home Screen to the default background?"
+    override val deleteSocialLinkConfirmBody = "Remove this social link?"
+    override val deleteMessageConfirmBody = "Are you sure you want to delete this message?"
     override val saveBtn = "Save"
     override val cancelBtn = "Cancel"
     override val closeBtn = "Close"

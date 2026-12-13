@@ -362,6 +362,12 @@ class P2pSessionManager(
                         wifiTransport.startDiscovery()
                     } else {
                         wifiTransport.updateAdvertisedName(label)
+                        if (!_state.value.isConnected) {
+                            wifiTransport.startDiscovery()
+                        }
+                    }
+                    if (!_state.value.isConnected) {
+                        wifiTransport.sendDiscoveryBeaconBurst()
                     }
                     _state.value = _state.value.copy(
                         localIp = wifiTransport.getLocalIpv4Address(),
@@ -421,9 +427,28 @@ class P2pSessionManager(
         }
         if (autoReconnectJob == null || autoReconnectJob?.isActive != true) {
             autoReconnectJob = scope.launch(Dispatchers.IO) {
+                var offlineLoopCount = 0
+                var unverifiedTicks = 0
                 while (isActive) {
                     delay(4_000)
                     if (_state.value.isConnected) {
+                        offlineLoopCount = 0
+                        if (!_state.value.isVerifiedSession &&
+                            _state.value.sasPrompt == null &&
+                            crypto.getSavedPartnerPublicKey() != null
+                        ) {
+                            unverifiedTicks++
+                            if (unverifiedTicks == 1) {
+                                sendHelloHandshake()
+                            } else if (unverifiedTicks >= 3) {
+                                unverifiedTicks = 0
+                                wifiTransport.closeActiveSocket()
+                                attemptAutoReconnectToPairedPartner(forceImmediate = true)
+                                continue
+                            }
+                        } else {
+                            unverifiedTicks = 0
+                        }
                         val lastSeen = lastRemotePacketAtMs
                         if (lastSeen > 0L && System.currentTimeMillis() - lastSeen > 35_000L) {
                             wifiTransport.closeActiveSocket()
@@ -447,17 +472,24 @@ class P2pSessionManager(
                     } else if (_state.value.sasPrompt == null &&
                         crypto.getSavedPartnerPublicKey() != null
                     ) {
+                        unverifiedTicks = 0
+                        offlineLoopCount++
                         if (!wifiTransport.isServerRunning()) {
                             val s = prefs.settingsFlow.first()
                             wifiTransport.startServerAndAdvertise(s.myDisplayName.ifBlank { Build.MODEL })
                             wifiTransport.startDiscovery()
+                        } else if (offlineLoopCount % 5 == 0) {
+                            wifiTransport.startDiscovery()
                         }
+                        wifiTransport.sendDiscoveryBeaconBurst()
                         _state.value = _state.value.copy(
                             localIp = wifiTransport.getLocalIpv4Address(),
                             zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
                             localPort = wifiTransport.getListeningPort()
                         )
                         attemptAutoReconnectToPairedPartner(forceImmediate = false)
+                    } else {
+                        unverifiedTicks = 0
                     }
                 }
             }
@@ -468,15 +500,15 @@ class P2pSessionManager(
         if (_state.value.isConnected || _state.value.sasPrompt != null) return
         val savedPartnerKey = crypto.getSavedPartnerPublicKey() ?: return
         val now = System.currentTimeMillis()
-        val cooldown = if (forceImmediate) 2_500L else 6_000L
+        val cooldown = if (forceImmediate) 1_200L else 4_500L
         if (now - lastAutoAttemptMs < cooldown) return
         lastAutoAttemptMs = now
 
         val s = prefs.settingsFlow.first()
         val myPub = crypto.getPublicKeyBase64()
-        // Deterministic stagger when already paired so one side doesn't collide with the other's dial
-        if (!forceImmediate && myPub > savedPartnerKey) {
-            delay(1_200)
+        // Deterministic stagger when already paired (even on forceImmediate) so one side connects while the other accepts cleanly.
+        if (myPub > savedPartnerKey) {
+            delay(if (forceImmediate) 1_600L else 2_200L)
             if (_state.value.isConnected || wifiTransport.hasActiveSocket()) return
         }
 
@@ -517,6 +549,7 @@ class P2pSessionManager(
                     wifiTransport.updateAdvertisedName(label)
                 }
                 wifiTransport.startDiscovery()
+                wifiTransport.sendDiscoveryBeaconBurst()
                 _state.value = _state.value.copy(
                     localIp = wifiTransport.getLocalIpv4Address(),
                     zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
@@ -1487,6 +1520,10 @@ class P2pSessionManager(
                     db.notificationDao().insert(letterNotif)
                     _backgroundAlerts.tryEmit(letterNotif)
                 }
+                ACTION_LOVE_LETTER_DELETE -> {
+                    val d = deleteAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    db.loveLetterDao().deleteById(d.id)
+                }
                 ACTION_MEMORY -> {
                     val m = memoryAdapter.fromJson(inner.jsonBody) ?: return@launch
                     val fileName = m.mediaName?.takeIf { it.isNotBlank() }
@@ -2164,6 +2201,7 @@ class P2pSessionManager(
         const val ACTION_ACK = "ACK"
         const val ACTION_RECALL = "RECALL"
         const val ACTION_LOVE_LETTER = "LOVE_LETTER"
+        const val ACTION_LOVE_LETTER_DELETE = "LOVE_LETTER_DELETE"
         const val ACTION_MEMORY = "MEMORY"
         const val ACTION_MEMORY_UPDATE = "MEMORY_UPDATE"
         const val ACTION_MEMORY_DELETE = "MEMORY_DELETE"

@@ -14,11 +14,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 data class DiscoveredWifiPeer(
     val serviceName: String,
@@ -82,6 +88,9 @@ class WifiP2pTransport(
     @Volatile private var outputStream: DataOutputStream? = null
     private var serverJob: Job? = null
     private var readerJob: Job? = null
+    private var beaconListenerJob: Job? = null
+    private var beaconSenderJob: Job? = null
+    @Volatile private var beaconSocket: DatagramSocket? = null
 
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
@@ -222,6 +231,8 @@ class WifiP2pTransport(
                 serverSocket = ss
                 localPort = ss.localPort
                 registerNsdService(deviceLabel, localPort)
+                startBeaconJobs()
+                sendDiscoveryBeaconBurst()
                 onServerListening(getLocalIpv4Address(), localPort)
                 while (isActive && !ss.isClosed) {
                     val client = runCatching { ss.accept() }.getOrNull() ?: break
@@ -229,6 +240,111 @@ class WifiP2pTransport(
                 }
             }.onFailure { err ->
                 onConnectionError(err.localizedMessage ?: "Server socket error")
+            }
+        }
+    }
+
+    private fun startBeaconJobs() {
+        beaconListenerJob?.cancel()
+        beaconSenderJob?.cancel()
+        runCatching { beaconSocket?.close() }
+        beaconListenerJob = scope.launch(Dispatchers.IO) {
+            val sock = runCatching {
+                DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    soTimeout = 1_500
+                    bind(InetSocketAddress(BEACON_PORT))
+                }
+            }.getOrNull() ?: return@launch
+            beaconSocket = sock
+            val buf = ByteArray(1024)
+            while (isActive && !sock.isClosed) {
+                try {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    sock.receive(pkt)
+                    val senderIp = pkt.address?.hostAddress ?: continue
+                    val myIp = getLocalIpv4Address()
+                    val myZt = getZeroTierIpv4Address()
+                    if (senderIp == "127.0.0.1" || senderIp == myIp || senderIp == myZt) continue
+                    val raw = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
+                    val obj = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                    if (obj.optInt("baynana_beacon", 0) != 1) continue
+                    val peerPort = obj.optInt("port", PREFERRED_P2P_PORT)
+                    if (peerPort !in 1..65535) continue
+                    val peerName = obj.optString("dn", "").trim().ifBlank { "Baynana" }
+                    val isReply = obj.optBoolean("reply", false)
+                    val peer = DiscoveredWifiPeer(
+                        serviceName = "Beacon-$senderIp-$peerPort",
+                        host = senderIp,
+                        port = peerPort,
+                        displayName = peerName
+                    )
+                    val existing = _discoveredPeers.value
+                    _discoveredPeers.value = existing.filterNot { it.host == senderIp } + peer
+                    if (!isReply && localPort > 0) {
+                        sendBeaconPacketToAddress(pkt.address, isReply = true)
+                    }
+                } catch (_: SocketTimeoutException) {
+                    // Normal periodic timeout while waiting for UDP beacons
+                } catch (_: Throwable) {
+                    if (sock.isClosed) break
+                }
+            }
+        }
+        beaconSenderJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (!hasActiveSocket() && localPort > 0) {
+                    sendDiscoveryBeaconBurst()
+                }
+                delay(2_500L)
+            }
+        }
+    }
+
+    fun sendDiscoveryBeaconBurst() {
+        val port = localPort
+        if (port <= 0) return
+        scope.launch(Dispatchers.IO) {
+            val targets = LinkedHashSet<InetAddress>()
+            runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
+            runCatching {
+                val nifs = NetworkInterface.getNetworkInterfaces()
+                while (nifs != null && nifs.hasMoreElements()) {
+                    val nif = nifs.nextElement()
+                    if (!nif.isUp || nif.isLoopback) continue
+                    for (ia in nif.interfaceAddresses) {
+                        val bc = ia.broadcast
+                        if (bc is Inet4Address) targets.add(bc)
+                    }
+                }
+            }
+            for (addr in targets) {
+                sendBeaconPacketToAddress(addr, isReply = false)
+            }
+        }
+    }
+
+    private fun sendBeaconPacketToAddress(addr: InetAddress, isReply: Boolean) {
+        val port = localPort
+        if (port <= 0) return
+        runCatching {
+            val name = (lastAdvertisedLabel ?: android.os.Build.MODEL ?: "Baynana").take(32)
+            val payload = JSONObject().apply {
+                put("baynana_beacon", 1)
+                put("port", port)
+                put("dn", name)
+                put("reply", isReply)
+            }.toString().toByteArray(Charsets.UTF_8)
+            val pkt = DatagramPacket(payload, payload.size, addr, BEACON_PORT)
+            val sock = beaconSocket
+            if (sock != null && !sock.isClosed) {
+                sock.send(pkt)
+            } else {
+                DatagramSocket().use { tmp ->
+                    tmp.broadcast = true
+                    tmp.send(pkt)
+                }
             }
         }
     }
@@ -530,6 +646,12 @@ class WifiP2pTransport(
     fun stopServerAndAdvertise() {
         closeActiveSocketInternal(notifyDisconnected = true)
         stopDiscovery()
+        beaconSenderJob?.cancel()
+        beaconSenderJob = null
+        beaconListenerJob?.cancel()
+        beaconListenerJob = null
+        runCatching { beaconSocket?.close() }
+        beaconSocket = null
         releaseMulticastLock()
         registrationListener?.let { listener ->
             runCatching { nsdManager?.unregisterService(listener) }
@@ -543,6 +665,7 @@ class WifiP2pTransport(
 
     companion object {
         const val PREFERRED_P2P_PORT = 45882
+        private const val BEACON_PORT = 45883
         private const val SERVICE_TYPE = "_baynana._tcp."
         private const val SERVICE_TYPE_NO_DOT = "_baynana._tcp"
         private const val MAX_PACKET_BYTES = 64 * 1024 * 1024

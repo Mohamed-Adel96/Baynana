@@ -3,16 +3,20 @@ package com.example.ui.components
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.Surface as AndroidSurface
+import android.view.TextureView
 import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,9 +24,12 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -30,28 +37,42 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,15 +88,21 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.ui.theme.HeartGlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -93,6 +120,7 @@ fun ZoomableImageDialog(
     contentDescription: String,
     closeText: String,
     ownerName: String? = null,
+    onOwnerClick: (() -> Unit)? = null,
     saveText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ الصورة" else "Save Photo",
     confirmSaveTitle: String = saveText,
     confirmSaveBody: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تحب تحفظ الصورة دي في المعرض؟" else "Do you want to save this photo to your gallery?",
@@ -104,6 +132,7 @@ fun ZoomableImageDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val playSound = LocalSoundEffects.current
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var isSaving by remember { mutableStateOf(false) }
@@ -118,6 +147,9 @@ fun ZoomableImageDialog(
                     saveImageModelToGallery(context, imageModel)
                 }
                 isSaving = false
+                if (ok) {
+                    playSound(AppSoundEffect.PHOTO_SAVED)
+                }
                 Toast.makeText(
                     context,
                     if (ok) savedSuccessText else saveFailedText,
@@ -192,15 +224,25 @@ fun ZoomableImageDialog(
             ) {
                 HeartViewerOverlayControls(
                     ownerName = ownerName,
+                    onOwnerClick = onOwnerClick?.let { cb ->
+                        {
+                            playSound(AppSoundEffect.TAP)
+                            cb()
+                        }
+                    },
                     closeText = closeText,
                     saveText = saveText,
                     isSaving = isSaving,
                     onSavePhoto = {
                         if (!isSaving) {
+                            playSound(AppSoundEffect.TAP)
                             showSaveConfirmDialog = true
                         }
                     },
-                    onDismiss = onDismiss
+                    onDismiss = {
+                        playSound(AppSoundEffect.TAP)
+                        onDismiss()
+                    }
                 )
             }
         }
@@ -216,26 +258,435 @@ fun ZoomableImageDialog(
                     onClick = {
                         showSaveConfirmDialog = false
                         executeSavePhoto()
-                    }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 ) { Text(confirmSaveYesText) }
             },
             dismissButton = {
-                TextButton(onClick = { showSaveConfirmDialog = false }) {
-                    Text(confirmSaveCancelText)
-                }
+                CircularCancelButton(
+                    text = confirmSaveCancelText,
+                    onClick = { showSaveConfirmDialog = false }
+                )
             }
         )
     }
 }
 
 @Composable
-private fun HeartViewerOverlayControls(
+fun VideoPlayerDialog(
+    videoModel: Any,
+    ownerName: String? = null,
+    onOwnerClick: (() -> Unit)? = null,
+    closeText: String = "Close",
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val playSound = LocalSoundEffects.current
+    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var attachedSurface by remember { mutableStateOf<AndroidSurface?>(null) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var isPrepared by remember { mutableStateOf(false) }
+    var isMuted by remember { mutableStateOf(false) }
+    var currentMs by remember { mutableIntStateOf(0) }
+    var durationMs by remember { mutableIntStateOf(1) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
+    var showHud by remember { mutableStateOf(true) }
+
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    fun releasePlayer() {
+        runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+        runCatching { attachedSurface?.release() }
+        attachedSurface = null
+    }
+
+    DisposableEffect(videoModel) {
+        onDispose { releasePlayer() }
+    }
+
+    LaunchedEffect(mediaPlayer, isPlaying, isPrepared, isSeeking) {
+        while (isActive && isPrepared && !isSeeking) {
+            runCatching {
+                val mp = mediaPlayer ?: return@runCatching
+                currentMs = mp.currentPosition.coerceIn(0, durationMs.coerceAtLeast(1))
+                isPlaying = mp.isPlaying
+            }
+            delay(250L)
+        }
+    }
+
+    fun formatDurationMs(ms: Int): String {
+        val totalSec = (ms / 1000).coerceAtLeast(0)
+        val mins = totalSec / 60
+        val secs = totalSec % 60
+        return String.format(Locale.US, "%d:%02d", mins, secs)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clipToBounds()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { showHud = !showHud },
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.6f
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 8f)
+                        scale = nextScale
+                        offset = if (nextScale > 1.02f) {
+                            val maxPanX = size.width * (nextScale - 1f) * 0.55f
+                            val maxPanY = size.height * (nextScale - 1f) * 0.55f
+                            Offset(
+                                x = (offset.x + pan.x).coerceIn(-maxPanX, maxPanX),
+                                y = (offset.y + pan.y).coerceIn(-maxPanY, maxPanY)
+                            )
+                        } else {
+                            Offset.Zero
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(videoAspectRatio.coerceIn(0.4f, 2.5f))
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surfaceTexture: android.graphics.SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    releasePlayer()
+                                    val surf = AndroidSurface(surfaceTexture)
+                                    attachedSurface = surf
+                                    val mp = MediaPlayer().apply {
+                                        isLooping = true
+                                        setSurface(surf)
+                                        setOnVideoSizeChangedListener { _, vw, vh ->
+                                            if (vw > 0 && vh > 0) {
+                                                videoAspectRatio = vw.toFloat() / vh.toFloat()
+                                            }
+                                        }
+                                        setOnPreparedListener { player ->
+                                            isPrepared = true
+                                            durationMs = player.duration.coerceAtLeast(1)
+                                            player.setVolume(
+                                                if (isMuted) 0f else 1f,
+                                                if (isMuted) 0f else 1f
+                                            )
+                                            player.start()
+                                            isPlaying = true
+                                        }
+                                    }
+                                    val sourceSet = runCatching {
+                                        when (videoModel) {
+                                            is File -> mp.setDataSource(videoModel.absolutePath)
+                                            is Uri -> mp.setDataSource(ctx, videoModel)
+                                            is String -> {
+                                                val f = File(videoModel)
+                                                if (f.exists()) mp.setDataSource(f.absolutePath)
+                                                else mp.setDataSource(ctx, videoModel.toUri())
+                                            }
+                                            else -> error("Unsupported video model")
+                                        }
+                                        mp.prepareAsync()
+                                    }.isSuccess
+                                    if (sourceSet) {
+                                        mediaPlayer = mp
+                                    } else {
+                                        runCatching { mp.release() }
+                                    }
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(
+                                    surface: android.graphics.SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {}
+
+                                override fun onSurfaceTextureDestroyed(
+                                    surface: android.graphics.SurfaceTexture
+                                ): Boolean {
+                                    releasePlayer()
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(
+                                    surface: android.graphics.SurfaceTexture
+                                ) {}
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (!isPrepared) {
+                CircularProgressIndicator(color = Color.White)
+            }
+
+            AnimatedVisibility(
+                visible = showHud,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Enforce physical Top-Right (TopEnd under Ltr) for the circular Close button
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.60f),
+                                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .minimumInteractiveComponentSize()
+                                    .size(46.dp)
+                                    .clickable(role = Role.Button) {
+                                        playSound(AppSoundEffect.TAP)
+                                        onDismiss()
+                                    }
+                                    .semantics { this.contentDescription = closeText }
+                                    .testTag("video_player_close_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = closeText,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom Playback Controls + Owner pill
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 20.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = formatDurationMs(currentMs),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Slider(
+                                    value = currentMs.toFloat(),
+                                    onValueChange = { next ->
+                                        isSeeking = true
+                                        currentMs = next.toInt()
+                                    },
+                                    onValueChangeFinished = {
+                                        runCatching { mediaPlayer?.seekTo(currentMs) }
+                                        isSeeking = false
+                                    },
+                                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.30f)
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = formatDurationMs(durationMs),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            val target = (currentMs - 10_000).coerceAtLeast(0)
+                                            currentMs = target
+                                            runCatching { mediaPlayer?.seekTo(target) }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Replay10,
+                                            contentDescription = "Replay 10s",
+                                            tint = Color.White
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clickable(enabled = isPrepared) {
+                                                playSound(AppSoundEffect.TAP)
+                                                val mp = mediaPlayer ?: return@clickable
+                                                if (mp.isPlaying) {
+                                                    mp.pause()
+                                                    isPlaying = false
+                                                } else {
+                                                    mp.start()
+                                                    isPlaying = true
+                                                }
+                                            }
+                                            .testTag("video_player_play_pause_btn")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                                tint = Color.White
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val target = (currentMs + 10_000).coerceAtMost(durationMs)
+                                            currentMs = target
+                                            runCatching { mediaPlayer?.seekTo(target) }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Forward10,
+                                            contentDescription = "Forward 10s",
+                                            tint = Color.White
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val nextMuted = !isMuted
+                                            isMuted = nextMuted
+                                            val vol = if (nextMuted) 0f else 1f
+                                            runCatching { mediaPlayer?.setVolume(vol, vol) }
+                                        },
+                                        modifier = Modifier.testTag("video_player_mute_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = "Mute",
+                                            tint = Color.White
+                                        )
+                                    }
+                                }
+
+                                if (!ownerName.isNullOrBlank()) {
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .then(
+                                                if (onOwnerClick != null) {
+                                                    Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clickable(role = Role.Button) {
+                                                            playSound(AppSoundEffect.TAP)
+                                                            onOwnerClick()
+                                                        }
+                                                } else Modifier
+                                            )
+                                            .testTag("video_player_owner_badge")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = ownerName,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HeartViewerOverlayControls(
     ownerName: String?,
+    onOwnerClick: (() -> Unit)?,
     closeText: String,
     saveText: String,
     isSaving: Boolean,
     onSavePhoto: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    closeTestTag: String = "viewer_close_heart_button",
+    ownerTestTag: String = "viewer_owner_badge",
+    saveTestTag: String = "viewer_save_photo_button"
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
 
@@ -258,7 +709,7 @@ private fun HeartViewerOverlayControls(
                         .size(46.dp)
                         .clickable(role = Role.Button, onClick = onDismiss)
                         .semantics { this.contentDescription = closeText }
-                        .testTag("viewer_close_heart_button")
+                        .testTag(closeTestTag)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -283,19 +734,40 @@ private fun HeartViewerOverlayControls(
         ) {
             if (!ownerName.isNullOrBlank()) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.60f),
+                    color = Color.Black.copy(alpha = 0.62f),
                     shape = CircleShape,
-                    border = androidx.compose.foundation.BorderStroke(1.2.dp, Color.White.copy(alpha = 0.72f)),
+                    border = androidx.compose.foundation.BorderStroke(1.2.dp, Color.White.copy(alpha = 0.78f)),
                     shadowElevation = 4.dp,
-                    modifier = Modifier.testTag("viewer_owner_badge")
+                    modifier = Modifier
+                        .then(
+                            if (onOwnerClick != null) {
+                                Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(role = Role.Button, onClick = onOwnerClick)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .testTag(ownerTestTag)
                 ) {
-                    Text(
-                        text = ownerName,
-                        color = Color.White,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = ownerName,
+                            color = Color.White,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             }
 
@@ -306,7 +778,7 @@ private fun HeartViewerOverlayControls(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clickable(enabled = !isSaving, role = Role.Button, onClick = onSavePhoto)
-                    .testTag("viewer_save_photo_button")
+                    .testTag(saveTestTag)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
