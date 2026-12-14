@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,6 +84,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -94,11 +96,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
 import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.LocalSoundEffects
+import com.example.ui.screens.HeartCurtainTransitionOverlay
 import com.example.ui.theme.HeartGlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -138,6 +142,14 @@ fun ZoomableImageDialog(
     var isSaving by remember { mutableStateOf(false) }
     var showSaveConfirmDialog by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
+    var curtainDirection by remember { mutableStateOf<String?>("ENTER") }
+    var isContentRevealed by remember { mutableStateOf(false) }
+
+    val triggerCloseCurtain: () -> Unit = {
+        if (curtainDirection != "EXIT") {
+            curtainDirection = "EXIT"
+        }
+    }
 
     val executeSavePhoto: () -> Unit = {
         if (!isSaving) {
@@ -160,44 +172,59 @@ fun ZoomableImageDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = triggerCloseCurtain,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.setDimAmount(0f)
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 8f)
-                        scale = nextScale
-                        offset = if (nextScale > 1f) {
-                            Offset(offset.x + pan.x, offset.y + pan.y)
-                        } else {
-                            Offset.Zero
-                        }
+                .background(if (isContentRevealed) Color.Black else Color.Transparent)
+                .then(
+                    if (isContentRevealed) {
+                        Modifier
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = (scale * zoom).coerceIn(1f, 8f)
+                                    scale = nextScale
+                                    offset = if (nextScale > 1f) {
+                                        Offset(offset.x + pan.x, offset.y + pan.y)
+                                    } else {
+                                        Offset.Zero
+                                    }
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = {
+                                        showControls = !showControls
+                                    },
+                                    onDoubleTap = {
+                                        if (scale > 1.5f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            scale = 4f
+                                        }
+                                    },
+                                    onLongPress = {
+                                        if (!isSaving) {
+                                            showSaveConfirmDialog = true
+                                        }
+                                    }
+                                )
+                            }
+                    } else {
+                        Modifier
                     }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = {
-                            showControls = !showControls
-                        },
-                        onDoubleTap = {
-                            if (scale > 1.5f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 4f
-                            }
-                        },
-                        onLongPress = {
-                            if (!isSaving) {
-                                showSaveConfirmDialog = true
-                            }
-                        }
-                    )
-                }
+                )
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -209,6 +236,7 @@ fun ZoomableImageDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer(
+                        alpha = if (isContentRevealed) 1f else 0f,
                         scaleX = scale,
                         scaleY = scale,
                         translationX = offset.x,
@@ -217,7 +245,7 @@ fun ZoomableImageDialog(
             )
 
             AnimatedVisibility(
-                visible = showControls && scale <= 1.05f,
+                visible = isContentRevealed && showControls && scale <= 1.05f,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier.fillMaxSize()
@@ -241,10 +269,25 @@ fun ZoomableImageDialog(
                     },
                     onDismiss = {
                         playSound(AppSoundEffect.TAP)
-                        onDismiss()
+                        triggerCloseCurtain()
                     }
                 )
             }
+
+            HeartCurtainTransitionOverlay(
+                direction = curtainDirection,
+                onHalfway = {
+                    isContentRevealed = curtainDirection == "ENTER"
+                },
+                onFinished = {
+                    val finishedDir = curtainDirection
+                    curtainDirection = null
+                    if (finishedDir == "EXIT") {
+                        onDismiss()
+                    }
+                },
+                testTag = "photo_viewer_heart_curtain_overlay"
+            )
         }
     }
 
@@ -254,14 +297,13 @@ fun ZoomableImageDialog(
             title = { Text(confirmSaveTitle) },
             text = { Text(confirmSaveBody) },
             confirmButton = {
-                Button(
+                CircularConfirmButton(
+                    text = confirmSaveYesText,
                     onClick = {
                         showSaveConfirmDialog = false
                         executeSavePhoto()
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                ) { Text(confirmSaveYesText) }
+                    }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -296,6 +338,18 @@ fun VideoPlayerDialog(
 
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var curtainDirection by remember { mutableStateOf<String?>("ENTER") }
+    var isContentRevealed by remember { mutableStateOf(false) }
+
+    val triggerCloseCurtain: () -> Unit = {
+        if (curtainDirection != "EXIT") {
+            runCatching {
+                if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause()
+            }
+            isPlaying = false
+            curtainDirection = "EXIT"
+        }
+    }
 
     fun releasePlayer() {
         runCatching { mediaPlayer?.stop() }
@@ -328,43 +382,58 @@ fun VideoPlayerDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = triggerCloseCurtain,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.setDimAmount(0f)
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(if (isContentRevealed) Color.Black else Color.Transparent)
                 .clipToBounds()
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { showHud = !showHud },
-                        onDoubleTap = {
-                            if (scale > 1.2f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 2.6f
+                .then(
+                    if (isContentRevealed) {
+                        Modifier
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = { showHud = !showHud },
+                                    onDoubleTap = {
+                                        if (scale > 1.2f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            scale = 2.6f
+                                        }
+                                    }
+                                )
                             }
-                        }
-                    )
-                }
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 8f)
-                        scale = nextScale
-                        offset = if (nextScale > 1.02f) {
-                            val maxPanX = size.width * (nextScale - 1f) * 0.55f
-                            val maxPanY = size.height * (nextScale - 1f) * 0.55f
-                            Offset(
-                                x = (offset.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                                y = (offset.y + pan.y).coerceIn(-maxPanY, maxPanY)
-                            )
-                        } else {
-                            Offset.Zero
-                        }
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = (scale * zoom).coerceIn(1f, 8f)
+                                    scale = nextScale
+                                    offset = if (nextScale > 1.02f) {
+                                        val maxPanX = size.width * (nextScale - 1f) * 0.55f
+                                        val maxPanY = size.height * (nextScale - 1f) * 0.55f
+                                        Offset(
+                                            x = (offset.x + pan.x).coerceIn(-maxPanX, maxPanX),
+                                            y = (offset.y + pan.y).coerceIn(-maxPanY, maxPanY)
+                                        )
+                                    } else {
+                                        Offset.Zero
+                                    }
+                                }
+                            }
+                    } else {
+                        Modifier
                     }
-                },
+                ),
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -372,6 +441,7 @@ fun VideoPlayerDialog(
                     .fillMaxWidth()
                     .aspectRatio(videoAspectRatio.coerceIn(0.4f, 2.5f))
                     .graphicsLayer(
+                        alpha = if (isContentRevealed) 1f else 0f,
                         scaleX = scale,
                         scaleY = scale,
                         translationX = offset.x,
@@ -406,8 +476,10 @@ fun VideoPlayerDialog(
                                                 if (isMuted) 0f else 1f,
                                                 if (isMuted) 0f else 1f
                                             )
-                                            player.start()
-                                            isPlaying = true
+                                            if (curtainDirection != "EXIT") {
+                                                player.start()
+                                                isPlaying = true
+                                            }
                                         }
                                     }
                                     val sourceSet = runCatching {
@@ -453,12 +525,12 @@ fun VideoPlayerDialog(
                 )
             }
 
-            if (!isPrepared) {
+            if (isContentRevealed && !isPrepared) {
                 CircularProgressIndicator(color = Color.White)
             }
 
             AnimatedVisibility(
-                visible = showHud,
+                visible = isContentRevealed && showHud,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()
@@ -482,7 +554,7 @@ fun VideoPlayerDialog(
                                     .size(46.dp)
                                     .clickable(role = Role.Button) {
                                         playSound(AppSoundEffect.TAP)
-                                        onDismiss()
+                                        triggerCloseCurtain()
                                     }
                                     .semantics { this.contentDescription = closeText }
                                     .testTag("video_player_close_btn")
@@ -671,6 +743,21 @@ fun VideoPlayerDialog(
                     }
                 }
             }
+
+            HeartCurtainTransitionOverlay(
+                direction = curtainDirection,
+                onHalfway = {
+                    isContentRevealed = curtainDirection == "ENTER"
+                },
+                onFinished = {
+                    val finishedDir = curtainDirection
+                    curtainDirection = null
+                    if (finishedDir == "EXIT") {
+                        onDismiss()
+                    }
+                },
+                testTag = "video_player_heart_curtain_overlay"
+            )
         }
     }
 }

@@ -5,6 +5,7 @@ import com.example.core.audio.BaynanaSoundEffects
 import com.example.core.p2p.HomeCoverSyncPayload
 import com.example.core.p2p.P2pUiState
 import com.example.core.time.EpochDayUtils
+import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.prefs.AppSettings
 import com.example.ui.components.SafeEmojiCatalog
 import com.example.ui.i18n.EgyptianArabicStrings
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -185,5 +187,24 @@ class ExampleUnitTest {
             assertTrue("Effect $effect should produce non-empty PCM samples", samples.isNotEmpty())
             assertTrue("Effect $effect should have audible amplitude", samples.any { it.toInt() != 0 })
         }
+    }
+
+    @Test
+    fun hundredDayMilestoneAndLocationsCatalog_behaveAsExpected() {
+        val dayMs = 86_400_000L
+        val start = 1_700_000_000_000L
+        assertNull(EpochDayUtils.computeCurrent100DayMilestone(0L, start))
+        assertNull(EpochDayUtils.computeCurrent100DayMilestone(start, start + 0L))
+        assertNull(EpochDayUtils.computeCurrent100DayMilestone(start, start + 1L * dayMs))
+        assertNull(EpochDayUtils.computeCurrent100DayMilestone(start, start + 99L * dayMs))
+        assertEquals(100L, EpochDayUtils.computeCurrent100DayMilestone(start, start + 100L * dayMs))
+        assertEquals(100L, EpochDayUtils.computeCurrent100DayMilestone(start, start + 199L * dayMs))
+        assertEquals(200L, EpochDayUtils.computeCurrent100DayMilestone(start, start + 200L * dayMs))
+        assertEquals(300L, EpochDayUtils.computeCurrent100DayMilestone(start, start + 350L * dayMs))
+
+        assertTrue(EgyptianArabicStrings.togetherOneDayLabel.isNotBlank())
+        assertTrue(EnglishStrings.togetherOneDayLabel.isNotBlank())
+        assertEquals(27, EgyptLocationsCatalog.governorates.size)
+        assertTrue(EgyptLocationsCatalog.governorates.all { it.cities.isNotEmpty() })
     }
 }

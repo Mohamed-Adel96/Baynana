@@ -17,8 +17,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -75,6 +77,7 @@ import androidx.core.graphics.scale
 import coil.compose.AsyncImage
 import com.example.core.p2p.VoiceCallStatus
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import kotlinx.coroutines.delay
@@ -335,24 +338,28 @@ fun VoiceCallOverlay(
                             if (avatarFile != null) {
                                 AsyncImage(
                                     model = avatarFile,
-                                    contentDescription = partnerName,
+                                    contentDescription = if (isVideoMode) strings.videoCallBtn else partnerName,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
                                 Text(
-                                    text = partnerName.trim().take(1).uppercase(Locale.getDefault()).ifEmpty { "♡" },
+                                    text = if (isVideoMode) "♡" else partnerName.trim().take(1).uppercase(Locale.getDefault()).ifEmpty { "♡" },
                                     style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
-                        Spacer(Modifier.height(20.dp))
-                        Text(
-                            text = partnerName,
-                            style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        if (!isVideoMode) {
+                            Spacer(Modifier.height(20.dp))
+                            Text(
+                                text = partnerName,
+                                style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Spacer(Modifier.height(14.dp))
+                        }
                         if (statusText.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -411,16 +418,18 @@ fun VoiceCallOverlay(
                             horizontalAlignment = Alignment.Start,
                             modifier = Modifier.padding(top = 12.dp)
                         ) {
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.48f),
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                Text(
-                                    text = partnerName,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
+                            if (!isVideoMode) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.48f),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Text(
+                                        text = partnerName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
                             if (isScreenSharing) {
                                 Spacer(Modifier.height(8.dp))
@@ -604,18 +613,14 @@ fun VoiceCallOverlay(
             title = { Text(strings.screenShareConfirmTitle) },
             text = { Text(strings.screenShareConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.screenShareBtn,
                     onClick = {
                         showScreenShareConfirmDialog = false
                         onStartScreenShare()
                     },
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("confirm_screen_share_btn")
-                ) {
-                    Text(strings.screenShareBtn)
-                }
+                    modifier = Modifier.testTag("confirm_screen_share_btn")
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -730,7 +735,11 @@ fun GifSelfieCaptureDialog(
             Button(
                 enabled = !isCapturing,
                 shape = CircleShape,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
+                    .height(44.dp),
                 onClick = {
                     val cap = imageCapture ?: return@Button
                     isCapturing = true

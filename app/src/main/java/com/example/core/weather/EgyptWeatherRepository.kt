@@ -78,7 +78,12 @@ object EgyptLocationsCatalog {
             EgyptCity("الخليفة", "El Khalifa", 30.0258, 31.2611),
             EgyptCity("دار السلام", "Dar El Salam", 29.9839, 31.2439),
             EgyptCity("البساتين", "Basatin", 29.9922, 31.2739),
-            EgyptCity("المعصرة", "El Maasara", 29.9089, 31.2981)
+            EgyptCity("المعصرة", "El Maasara", 29.9089, 31.2981),
+            EgyptCity("التجمع الأول", "1st Settlement", 30.0492, 31.4394),
+            EgyptCity("التجمع الثالث", "3rd Settlement", 29.9945, 31.4256),
+            EgyptCity("مدينة المستقبل", "Mostakbal City", 30.0853, 31.6819),
+            EgyptCity("حدائق العاصمة", "Capital Gardens", 30.1194, 31.7867),
+            EgyptCity("الفسطاط", "Fustat", 30.0044, 31.2367)
         )),
         EgyptGovernorate("giza", "الجيزة", "Giza", listOf(
             EgyptCity("الجيزة", "Giza", 30.0131, 31.2089),
@@ -105,7 +110,10 @@ object EgyptLocationsCatalog {
             EgyptCity("الصف", "El Saff", 29.5675, 31.2814),
             EgyptCity("أطفيح", "Atfih", 29.4139, 31.2519),
             EgyptCity("منشأة القناطر", "Manshaat El Qanater", 30.1819, 31.0989),
-            EgyptCity("الواحات البحرية", "Bahariya Oasis", 28.3489, 28.8650)
+            EgyptCity("الواحات البحرية", "Bahariya Oasis", 28.3489, 28.8650),
+            EgyptCity("أكتوبر الجديدة", "New October", 29.8825, 30.8614),
+            EgyptCity("زايد الجديدة", "New Sheikh Zayed", 30.0681, 30.9228),
+            EgyptCity("سفنكس الجديدة", "New Sphinx", 30.1139, 30.8886)
         )),
         EgyptGovernorate("alex", "الإسكندرية", "Alexandria", listOf(
             EgyptCity("سيدي جابر", "Sidi Gaber", 31.2186, 29.9421),
@@ -289,7 +297,8 @@ object EgyptLocationsCatalog {
             EgyptCity("فيصل", "Faisal", 29.9886, 32.5022),
             EgyptCity("الجناين", "El Ganayen", 30.0439, 32.5567),
             EgyptCity("عتاقة", "Ataka", 29.9392, 32.4822),
-            EgyptCity("العين السخنة", "Ain Sokhna", 29.5936, 32.3372)
+            EgyptCity("العين السخنة", "Ain Sokhna", 29.5936, 32.3372),
+            EgyptCity("الجلالة", "Galala City", 29.3833, 32.4833)
         )),
         EgyptGovernorate("fayoum", "الفيوم", "Fayoum", listOf(
             EgyptCity("الفيوم", "Fayoum", 29.3084, 30.8428),
@@ -349,7 +358,8 @@ object EgyptLocationsCatalog {
             EgyptCity("المنشأة", "El Manshah", 26.4767, 31.8031),
             EgyptCity("البلينا", "El Balyana", 26.2356, 32.0022),
             EgyptCity("دار السلام", "Dar El Salam", 26.2650, 32.0544),
-            EgyptCity("العسيرات", "El Usayrat", 26.4167, 31.8167)
+            EgyptCity("العسيرات", "El Usayrat", 26.4167, 31.8167),
+            EgyptCity("أخميم الجديدة", "New Akhmim", 26.5833, 31.8000)
         )),
         EgyptGovernorate("qena", "قنا", "Qena", listOf(
             EgyptCity("قنا", "Qena", 26.1551, 32.7160),
@@ -394,13 +404,16 @@ object EgyptLocationsCatalog {
             EgyptCity("القصير", "El Quseir", 26.1039, 34.2800),
             EgyptCity("مرسى علم", "Marsa Alam", 25.0676, 34.8790),
             EgyptCity("الشلاتين", "Shalatin", 23.1333, 35.5833),
-            EgyptCity("حلايب", "Halayeb", 22.2211, 36.6481)
+            EgyptCity("حلايب", "Halayeb", 22.2211, 36.6481),
+            EgyptCity("مكادي باي", "Makadi Bay", 26.9917, 33.8961),
+            EgyptCity("سوما باي", "Soma Bay", 26.8469, 33.9936)
         )),
         EgyptGovernorate("matrouh", "مطروح", "Matrouh", listOf(
             EgyptCity("مرسى مطروح", "Marsa Matrouh", 31.3543, 27.2373),
             EgyptCity("العلمين الجديدة", "New Alamein", 30.8300, 28.9500),
             EgyptCity("العلمين", "El Alamein", 30.8375, 28.9547),
             EgyptCity("سيدي عبد الرحمن", "Sidi Abdel Rahman", 30.9669, 28.7336),
+            EgyptCity("الساحل الشمالي / مارينا", "North Coast / Marina", 30.8308, 28.9606),
             EgyptCity("الحمام", "El Hammam", 30.8406, 29.3922),
             EgyptCity("الضبعة", "El Dabaa", 31.0319, 28.4367),
             EgyptCity("النجيلة", "El Negaila", 31.4250, 26.5836),

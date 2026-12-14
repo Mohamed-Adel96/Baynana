@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.example.CallActivity
 import com.example.MainActivity
 import com.example.R
 import com.example.data.db.ActivityNotificationEntity
@@ -71,8 +72,7 @@ class BaynanaNotificationHelper(private val context: Context) {
         isArabic: Boolean,
         webAccessEnabled: Boolean = false,
         webUrl: String? = null,
-        isScreenSharing: Boolean = false,
-        isPaired: Boolean = false
+        isScreenSharing: Boolean = false
     ): Notification {
         ensureChannels()
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -90,8 +90,8 @@ class BaynanaNotificationHelper(private val context: Context) {
             isScreenSharing -> "Baynana • Screen Sharing"
             webAccessEnabled && isArabic -> "خادم التطبيق يعمل الان"
             webAccessEnabled -> "Baynana web server is running"
-            isArabic -> "بيننا • متصل بالخلفية"
-            else -> "Baynana • Connected in background"
+            isArabic -> "بيننا"
+            else -> "Baynana"
         }
         val body = when {
             isScreenSharing && isArabic -> "مشاركة الشاشة شغالة أثناء المكالمة"
@@ -99,14 +99,14 @@ class BaynanaNotificationHelper(private val context: Context) {
             webAccessEnabled && !webUrl.isNullOrBlank() -> "🌐 $webUrl"
             webAccessEnabled && isArabic -> "تقدر تفتح بيننا من المتصفح على نفس الشبكة أو ZeroTier"
             webAccessEnabled -> "Browser access is active on local Wi-Fi or ZeroTier"
-            isArabic -> "الربط الفوري شغال لاستقبال الرسائل والمكالمات"
-            else -> "Live connection active for instant messages & calls"
+            isArabic -> "تم تجهيز الاتصال"
+            else -> "Ready"
         }
         return NotificationCompat.Builder(context, CHANNEL_BG_SERVICE)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
-            .setOngoing(isScreenSharing || webAccessEnabled || isPaired)
+            .setOngoing(isScreenSharing || webAccessEnabled)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)
@@ -145,11 +145,10 @@ class BaynanaNotificationHelper(private val context: Context) {
 
     fun showIncomingCallNotification(partnerName: String, isVideo: Boolean, isArabic: Boolean) {
         ensureChannels()
-        val callIntent = Intent(context, MainActivity::class.java).apply {
+        val callIntent = Intent(context, CallActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_ROUTE, "home")
             putExtra(EXTRA_INCOMING_CALL, true)
         }
         val pi = PendingIntent.getActivity(
@@ -159,9 +158,9 @@ class BaynanaNotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val label = if (isArabic) {
-            if (isVideo) "مكالمة فيديو واردة من $partnerName" else "مكالمة صوتية واردة من $partnerName"
+            if (isVideo) "مكالمة فيديو واردة" else "مكالمة صوتية واردة من $partnerName"
         } else {
-            if (isVideo) "Incoming video call from $partnerName" else "Incoming voice call from $partnerName"
+            if (isVideo) "Incoming video call" else "Incoming voice call from $partnerName"
         }
         val title = if (isArabic) "بيننا • مكالمة واردة" else "Baynana • Incoming Call"
         val notif = NotificationCompat.Builder(context, CHANNEL_CALLS)
@@ -181,6 +180,10 @@ class BaynanaNotificationHelper(private val context: Context) {
 
     fun cancelIncomingCallNotification() {
         runCatching { manager.cancel(NOTIF_ID_INCOMING_CALL) }
+    }
+
+    fun cancelBackgroundServiceNotification() {
+        runCatching { manager.cancel(NOTIF_ID_SERVICE) }
     }
 
     fun showCallEndedNotice(isArabic: Boolean) {

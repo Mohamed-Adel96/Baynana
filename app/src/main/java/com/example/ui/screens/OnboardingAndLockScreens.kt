@@ -52,15 +52,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -178,6 +181,7 @@ import com.example.core.p2p.SasPromptState
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
@@ -707,7 +711,7 @@ fun OnboardingWalkthroughScreen(
                     )
                 )
             )
-            .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
@@ -882,7 +886,7 @@ fun OnboardingChoiceScreen(
                     )
                 )
             )
-            .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1042,7 +1046,11 @@ fun OnboardingChoiceScreen(
                 Button(
                     enabled = importPassword.isNotEmpty() && !isImporting,
                     shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
+                        .height(44.dp),
                     onClick = {
                         errorMessage = null
                         isImporting = true
@@ -1117,7 +1125,7 @@ fun ProfileSetupScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .displayCutoutPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -1399,7 +1407,8 @@ fun ProfileSetupScreen(
                 )
                 ExposedDropdownMenu(
                     expanded = govExpanded,
-                    onDismissRequest = { govExpanded = false }
+                    onDismissRequest = { govExpanded = false },
+                    modifier = Modifier.heightIn(max = 320.dp)
                 ) {
                     EgyptLocationsCatalog.governorates.forEach { gov ->
                         DropdownMenuItem(
@@ -1433,7 +1442,8 @@ fun ProfileSetupScreen(
                 )
                 ExposedDropdownMenu(
                     expanded = cityExpanded,
-                    onDismissRequest = { cityExpanded = false }
+                    onDismissRequest = { cityExpanded = false },
+                    modifier = Modifier.heightIn(max = 320.dp)
                 ) {
                     selectedGov.cities.forEach { city ->
                         DropdownMenuItem(
@@ -1494,16 +1504,15 @@ fun ProfileSetupScreen(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     onClick = {
                         dpState.selectedDateMillis?.let {
                             birthdayEpochDay = EpochDayUtils.datePickerMillisToEpochDay(it)
                         }
                         showDatePicker = false
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1535,7 +1544,7 @@ fun PairingFullScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(20.dp)
             .verticalScroll(rememberScrollState())
     ) {
@@ -1995,20 +2004,16 @@ fun SasVerificationDialog(
             }
         },
         confirmButton = {
-            Button(
+            CircularConfirmButton(
+                text = strings.verifyPairBtn,
                 enabled = partnerCodeInput.length == 15,
-                shape = CircleShape,
                 onClick = {
                     if (!onVerifyPartnerCode(partnerCodeInput)) {
                         showMismatchErr = true
                     }
                 },
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .testTag("sas_confirm_button")
-            ) {
-                Text(strings.verifyPairBtn)
-            }
+                modifier = Modifier.testTag("sas_confirm_button")
+            )
         },
         dismissButton = {
             CircularCancelButton(

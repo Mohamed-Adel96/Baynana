@@ -78,6 +78,16 @@ object EpochDayUtils {
         return ((nowMillis - startTimestampMs).coerceAtLeast(0L)) / MILLIS_PER_DAY
     }
 
+    fun computeCurrent100DayMilestone(
+        startTimestampMs: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long? {
+        if (startTimestampMs <= 0L) return null
+        val fullDays = computeElapsedFullDays24h(startTimestampMs, nowMillis)
+        if (fullDays < 100L) return null
+        return (fullDays / 100L) * 100L
+    }
+
     fun computeDaysUntilAnnual(
         baseEpochDay: Long,
         todayEpochDay: Long = localTodayEpochDay()

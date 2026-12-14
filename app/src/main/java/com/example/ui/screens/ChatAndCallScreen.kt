@@ -105,12 +105,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -156,7 +154,9 @@ import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.db.ChatMessageEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.formatNameWithNickname
+import com.example.ui.components.BaynanaTabRow
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
@@ -952,6 +952,9 @@ fun ChatScreen(
         // Replying Banner
         if (editingMessage == null) {
             replyingTo?.let { reply ->
+                val replySticker = remember(reply.id, reply.stickerId) {
+                    reply.stickerId?.takeIf { it.isNotBlank() }?.let { RomanticStickerCatalog.findById(it) }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -961,13 +964,29 @@ fun ChatScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        reply.text.ifBlank { reply.msgType },
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (replySticker != null && !reply.recalled) {
+                        AnimatedRomanticStickerView(
+                            sticker = replySticker,
+                            isArabic = isArabic,
+                            size = 38.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isArabic) replySticker.labelAr else replySticker.labelEn,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Text(
+                            reply.text.ifBlank { reply.msgType },
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     IconButton(onClick = { replyingTo = null }) {
                         Icon(Icons.Default.Close, contentDescription = strings.cancelBtn)
                     }
@@ -1267,24 +1286,16 @@ fun ChatScreen(
                     .height(312.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                PrimaryTabRow(selectedTabIndex = trayTab) {
-                    Tab(
-                        selected = trayTab == 0,
-                        onClick = { trayTab = 0 },
-                        text = { Text(strings.stickersAndEmojis, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                    Tab(
-                        selected = trayTab == 1,
-                        onClick = { trayTab = 1 },
-                        text = { Text(strings.favoritesTab, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                    Tab(
-                        selected = trayTab == 2,
-                        onClick = { trayTab = 2 },
-                        icon = { Icon(Icons.Default.Storefront, contentDescription = null) },
-                        text = { Text(if (isArabic) "الحزم المجانية" else "Free Packs", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                }
+                BaynanaTabRow(
+                    selectedTabIndex = trayTab,
+                    titles = listOf(
+                        strings.stickersAndEmojis,
+                        strings.favoritesTab,
+                        if (isArabic) "الحزم المجانية" else "Free Packs"
+                    ),
+                    icons = listOf(null, null, Icons.Default.Storefront),
+                    onSelectTab = { trayTab = it }
+                )
 
                 when (trayTab) {
                     0 -> {
@@ -1492,16 +1503,15 @@ fun ChatScreen(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     onClick = {
                         state.selectedDateMillis?.let { millis ->
                             filterEpochDay = EpochDayUtils.datePickerMillisToEpochDay(millis)
                         }
                         showDatePicker = false
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1565,13 +1575,12 @@ fun ChatScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteBatchConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         if (isRecall) {
                             selectedList.filter { it.senderId == "ME" && !it.recalled }
@@ -1583,7 +1592,7 @@ fun ChatScreen(
                         isSelectionMode = false
                         selectedMsgIds = emptySet()
                     }
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1710,19 +1719,18 @@ fun ChatScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteMessageConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         if (isRecall) onRecallMessage(targetMsg.id)
                         else onDeleteLocal(targetMsg.id)
                         pendingSingleDeleteAction = null
                     }
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -2145,6 +2153,9 @@ private fun ChatBubbleRow(
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         if (!msg.recalled && replyTarget != null) {
+                            val quotedSticker = remember(replyTarget.id, replyTarget.stickerId) {
+                                replyTarget.stickerId?.takeIf { it.isNotBlank() }?.let { RomanticStickerCatalog.findById(it) }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
@@ -2166,14 +2177,35 @@ private fun ChatBubbleRow(
                                         color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1
                                     )
-                                    Text(
-                                        text = if (replyTarget.recalled) strings.recalledPlaceholder
-                                        else replyTarget.text.ifBlank { replyTarget.mediaName ?: replyTarget.msgType },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (!replyTarget.recalled && quotedSticker != null) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        ) {
+                                            AnimatedRomanticStickerView(
+                                                sticker = quotedSticker,
+                                                isArabic = isArabic,
+                                                size = 44.dp
+                                            )
+                                            Text(
+                                                text = if (isArabic) quotedSticker.labelAr else quotedSticker.labelEn,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = if (replyTarget.recalled) strings.recalledPlaceholder
+                                            else replyTarget.text.ifBlank { replyTarget.mediaName ?: replyTarget.msgType },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3057,8 +3089,12 @@ fun BatchMediaViewerDialog(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteBatchConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
                     onClick = {
                         val toDelete = selectedIds
                         showDeleteConfirm = false
@@ -3066,16 +3102,8 @@ fun BatchMediaViewerDialog(
                         selectedIds = emptySet()
                         onDeleteSelectedItems(toDelete)
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("confirm_delete_batch_items_btn")
-                ) {
-                    Text(strings.deleteBtn)
-                }
+                    modifier = Modifier.testTag("confirm_delete_batch_items_btn")
+                )
             },
             dismissButton = {
                 CircularCancelButton(

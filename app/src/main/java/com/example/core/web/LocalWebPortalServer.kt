@@ -52,7 +52,9 @@ data class WebApprovalRequest(
     val clientIp: String,
     val browserLabel: String,
     val requestedAt: Long,
-    val deviceName: String = "Browser"
+    val deviceName: String = "Browser",
+    // true = QR login: no popup/notification on the phone, the request is completed by scanning the QR.
+    val silent: Boolean = false
 )
 
 data class WebPinChallenge(
@@ -403,7 +405,7 @@ class LocalWebPortalServer(
     private fun refreshNextPendingLocked() {
         val now = System.currentTimeMillis()
         pendingQueue.entries.removeIf { now - it.value.requestedAt > PENDING_TTL_MS }
-        _pendingApproval.value = pendingQueue.values.minByOrNull { it.requestedAt }
+        _pendingApproval.value = pendingQueue.values.filter { !it.silent }.minByOrNull { it.requestedAt }
     }
 
     private fun handleClientSocket(socket: Socket) {
@@ -601,10 +603,11 @@ class LocalWebPortalServer(
         val ua = sanitizeBrowserLabel(rawUa)
         val devName = parseDeviceName(rawUa)
         val now = System.currentTimeMillis()
+        val silentQr = runCatching { JSONObject(req.body).optString("mode", "") }.getOrDefault("") == "qr"
         synchronized(stateLock) {
             pruneExpiredLocked(now)
             val existingPending = pendingQueue.values.firstOrNull {
-                it.clientIp == req.remoteIp && it.browserLabel == ua && (now - it.requestedAt) < 15_000L
+                it.clientIp == req.remoteIp && it.browserLabel == ua && it.silent == silentQr && (now - it.requestedAt) < 15_000L
             }
             if (existingPending != null) {
                 writeJsonResponse(
@@ -626,11 +629,12 @@ class LocalWebPortalServer(
                 clientIp = req.remoteIp,
                 browserLabel = ua,
                 requestedAt = now,
-                deviceName = devName
+                deviceName = devName,
+                silent = silentQr
             )
             pendingQueue[requestId] = approval
             refreshNextPendingLocked()
-            onBrowserApprovalRequested(approval)
+            if (!silentQr) onBrowserApprovalRequested(approval)
             writeJsonResponse(
                 out,
                 200,
@@ -997,7 +1001,9 @@ class LocalWebPortalServer(
                 val rawAnchor = if (item.id == "special_first_day") {
                     s.lastPairedAt.takeIf { it > 0L } ?: item.updatedAt
                 } else {
-                    0L
+                    item.createdAt.takeIf { it > 0L }
+                        ?: s.lastPairedAt.takeIf { it > 0L }
+                        ?: item.updatedAt
                 }
                 val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == item.epochDay) {
                     rawAnchor
@@ -1993,7 +1999,7 @@ class LocalWebPortalServer(
             }
         }
         _activeSessionCount.value = sessions.size
-        _pendingApproval.value = pendingQueue.values.minByOrNull { it.requestedAt }
+        _pendingApproval.value = pendingQueue.values.filter { !it.silent }.minByOrNull { it.requestedAt }
     }
 
     private fun sanitizeBrowserLabel(rawUa: String): String {
@@ -2463,6 +2469,34 @@ class LocalWebPortalServer(
   .status-count { font-size: 11px; color: var(--muted); min-width: 44px; text-align: center; }
   .wa-status-msg { color: var(--primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #onlineStatus { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
+  /* ---- v12: SVG hearts, slower motion, equal-size buttons ---- */
+  .fheart { width: 20px; height: 20px; color: var(--primary); }
+  .fheart svg, .typing-heart svg, .heart-puff-item svg { width: 100%; height: 100%; display: block; fill: currentColor; }
+  @keyframes slowHeartFloat {
+    0% { transform: translateY(0) scale(0.8); opacity: 0; }
+    20% { opacity: var(--fh-op, 0.55); }
+    80% { opacity: calc(var(--fh-op, 0.55) * 0.8); }
+    100% { transform: translateY(-560px) scale(1.1); opacity: 0; }
+  }
+  .typing-heart { width: 13px; height: 13px; color: var(--primary); vertical-align: middle; margin-inline-end: 2px; animation-duration: 2.2s; }
+  .ico-heart { width: 16px; height: 16px; flex: 0 0 auto; fill: currentColor; animation: pulseBeat 3.6s infinite ease-in-out; }
+  .home-empty-hearts { animation-duration: 4.2s; }
+  .heart-puff { position: fixed; left: 50%; top: 50%; width: 0; height: 0; z-index: 9999; pointer-events: none; }
+  .heart-puff-item { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; color: var(--primary); opacity: 0; animation: heartPuffRise 1.3s ease-out forwards; }
+  @keyframes heartPuffRise {
+    0% { transform: translate(0, 0) scale(0.5); opacity: 0; }
+    25% { opacity: 0.85; }
+    100% { transform: translate(var(--dx, 0), var(--dy, -80px)) scale(1.05); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .fheart, .ico-heart, .typing-heart, .home-empty-hearts { animation: none; } .fheart { opacity: 0.25; } }
+
+  /* Cancel / confirm / danger buttons share the exact same box as their neighbours */
+  .btn, .btn-outline, .btn-cancel-pill, .btn-danger-pill { box-sizing: border-box; min-height: 44px; border-width: 1.5px; border-style: solid; font-size: 14px; padding: 10px 22px; line-height: 1.25; }
+  .btn-danger-pill { border-color: #DC2626; }
+  .btn-sm, .btn-outline.btn-sm, .btn-cancel-pill.btn-sm, .btn-danger-pill.btn-sm, .btn.btn-sm { min-height: 36px; font-size: 12px; padding: 6px 14px; }
+  .modal-footer-spaced > .btn, .modal-footer-spaced > .btn-outline, .modal-footer-spaced > .btn-cancel-pill, .modal-footer-spaced > .btn-danger-pill { flex: 1 1 0; min-width: 110px; }
+  .auth-mode-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 14px 0 4px; }
+  .auth-mode-row > button { flex: 1 1 150px; }
 </style>
 </head>
 <body>
@@ -2479,7 +2513,11 @@ class LocalWebPortalServer(
       <span class="intro-chip" id="introChip2">📸 ذكريات مشتركة</span>
       <span class="intro-chip" id="introChip3">📅 تقويم وجوابات</span>
     </div>
-    <p id="authSubtitle">جاري إرسال طلب تأكيد لموبايلك...</p>
+    <p id="authSubtitle">اختار طريقة الدخول:</p>
+    <div id="authModeRow" class="auth-mode-row hidden">
+      <button id="authModeQrBtn" class="btn" type="button">📷 إظهار QR</button>
+      <button id="authModeReqBtn" class="btn-outline" type="button">📲 إرسال طلب للتطبيق</button>
+    </div>
     <div id="qrSection" class="qr-box hidden">
       <img id="authQrImg" alt="QR Code">
       <div id="qrHintText" style="font-size:12px;color:var(--muted);">أو افتح التطبيق > حسابي > ربط المتصفح بـ QR وامسح الكود</div>
@@ -2511,7 +2549,7 @@ class LocalWebPortalServer(
     <div class="row-wrap">
       <button id="homePhotosTopBtn" class="btn-outline" type="button">🖼️ صور الشاشة الرئيسية</button>
       <button id="layoutToggleBtn" class="btn-outline" type="button">🖥️ وضع الكمبيوتر</button>
-      <button id="pulseBtn" class="btn" type="button">💖 بحبك موت</button>
+      <button id="pulseBtn" class="btn" type="button"><svg class="ico-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg><span id="pulseBtnTxt">بحبك موت</span></button>
       <button id="notifTopBtn" class="btn-outline" type="button">🔔 الإشعارات (<span id="notifBadge">0</span>)</button>
     </div>
     <nav class="tabs" aria-label="tabs">
@@ -3040,7 +3078,6 @@ class LocalWebPortalServer(
       </div>
       <div id="editorTrashZone" class="editor-trash-zone hidden">🗑️ اسحب هنا للحذف</div>
     </div>
-    <div id="editorHintTxt" style="font-size:12px;color:var(--muted);text-align:center;margin-bottom:8px;">اسحب للتحريك • اللمس بإصبعين أو البكرة للتكبير والتدوير</div>
     <div class="modal-footer-spaced">
       <button id="editorCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
       <button id="editorSaveBtn" class="btn btn-pill" type="button">✓ حفظ التعديل</button>
@@ -3317,6 +3354,8 @@ class LocalWebPortalServer(
     document.getElementById('introChip1').textContent = ar ? '💬 شات مشفر' : '💬 Encrypted Chat';
     document.getElementById('introChip2').textContent = ar ? '📸 ذكريات مشتركة' : '📸 Shared Memories';
     document.getElementById('introChip3').textContent = ar ? '📅 تقويم وجوابات' : '📅 Calendar & Letters';
+    document.getElementById('authModeQrBtn').textContent = ar ? '📷 إظهار QR' : '📷 Show QR';
+    document.getElementById('authModeReqBtn').textContent = ar ? '📲 إرسال طلب للتطبيق' : '📲 Send request to app';
     document.getElementById('qrHintText').textContent = ar
       ? 'أو افتح التطبيق > حسابي > ربط المتصفح بـ QR وامسح الكود'
       : 'Or open Baynana > My Account > Scan Browser QR';
@@ -3368,7 +3407,7 @@ class LocalWebPortalServer(
     document.getElementById('sideHeading').textContent = ar ? 'وضع الكمبيوتر' : 'Desktop Workspace';
     document.getElementById('dockChatTitle').textContent = ar ? 'الشات السريع' : 'Quick Chat';
     document.getElementById('dockEventsTitle').textContent = ar ? 'آخر المواعيد والملاحظات' : 'Upcoming & Notes';
-    document.getElementById('pulseBtn').textContent = ar ? '💖 بحبك موت' : '💖 Love You Lots';
+    document.getElementById('pulseBtnTxt').textContent = ar ? 'بحبك موت' : 'Love You Lots';
     document.getElementById('chatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
     document.getElementById('dockChatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
     document.getElementById('sendChatBtn').textContent = ar ? 'إرسال' : 'Send';
@@ -3467,7 +3506,6 @@ class LocalWebPortalServer(
     document.getElementById('editorRedoBtn').textContent = ar ? '↪️ إعادة' : '↪️ Redo';
     document.getElementById('editorResetBtn').textContent = ar ? '🧹 مسح' : '🧹 Reset';
     document.getElementById('editorTrashZone').textContent = ar ? '🗑️ اسحب هنا للحذف' : '🗑️ Drop here to remove';
-    document.getElementById('editorHintTxt').textContent = ar ? 'اسحب للتحريك • استعمل البكرة أو اللمس بإصبعين للتكبير والتدوير' : 'Drag to pan • Pinch or scroll wheel to zoom & rotate';
     document.getElementById('editorCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('editorSaveBtn').textContent = ar ? '✓ حفظ التعديل' : '✓ Save Edit';
     document.getElementById('editorTextModalTitle').textContent = ar ? '🔤 إضافة نص على الصورة' : '🔤 Add Text Overlay';
@@ -3598,6 +3636,7 @@ class LocalWebPortalServer(
     try { lightboxVid.pause(); } catch (_) {}
     lightboxVid.removeAttribute('src');
     lightbox.classList.add('hidden');
+    heartPuff();
   }
 
   function applyLightboxZoomAndHud() {
@@ -3705,6 +3744,7 @@ class LocalWebPortalServer(
     lightboxPanY = 0;
     renderLightboxSlide();
     lightbox.classList.remove('hidden');
+    heartPuff();
   }
 
   function openSingleLightbox(src, ownerLabel = '', ownerIsPartner = false, isVideo = false) {
@@ -3879,9 +3919,28 @@ class LocalWebPortalServer(
     appScreen.classList.remove('hidden');
     await refreshState(true);
     loadWebStickers();
-    clearInterval(stateTimer);
-    stateTimer = setInterval(() => refreshState(false), 3000);
+    scheduleStateRefresh();
   }
+
+  // Battery-friendly polling: 3s while the tab is visible, 20s while it is hidden (the phone is the server).
+  function scheduleStateRefresh() {
+    clearTimeout(stateTimer);
+    if (!sessionToken) return;
+    stateTimer = setTimeout(async () => {
+      try { await refreshState(false); } catch (_) {}
+      scheduleStateRefresh();
+    }, document.hidden ? 20000 : 3000);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!sessionToken) return;
+    if (document.hidden) {
+      scheduleStateRefresh();
+    } else {
+      clearTimeout(stateTimer);
+      refreshState(false).catch(() => {}).then(scheduleStateRefresh);
+    }
+  });
 
   async function startupResumeOrRequest() {
     let saved = null;
@@ -3908,21 +3967,42 @@ class LocalWebPortalServer(
         }
       } catch (_) {}
     }
-    requestAccess();
+    showAuthChoice();
   }
 
-  async function requestAccess() {
+  let lastAuthMode = 'req';
+  const authModeRow = document.getElementById('authModeRow');
+
+  function showAuthChoice() {
+    clearInterval(pollTimer);
+    requestId = null;
+    authError.textContent = '';
+    codeSection.classList.add('hidden');
+    pinInputWrap.classList.add('hidden');
+    qrSection.classList.add('hidden');
+    retryReqBtn.classList.add('hidden');
+    authModeRow.classList.remove('hidden');
+    authSubtitle.textContent = isArabic ? 'اختار طريقة الدخول:' : 'Choose how to sign in:';
+  }
+
+  async function requestAccess(mode) {
+    lastAuthMode = (mode === 'qr') ? 'qr' : (mode === 'req' ? 'req' : lastAuthMode);
+    authModeRow.classList.add('hidden');
     authError.textContent = '';
     codeSection.classList.add('hidden');
     pinInputWrap.classList.add('hidden');
     qrSection.classList.add('hidden');
     retryReqBtn.classList.add('hidden');
     requireAppPin = false;
-    authSubtitle.textContent = isArabic
-      ? 'افتح تطبيق بيننا على موبايلك ووافق على رسالة التأكيد (أو امسح رمز QR)...'
-      : 'Open Baynana on your phone and approve the popup (or scan the QR code)...';
+    authSubtitle.textContent = lastAuthMode === 'qr'
+      ? (isArabic ? 'افتح تطبيق بيننا على موبايلك > حسابي > ربط المتصفح بـ QR وامسح الكود...' : 'Open Baynana on your phone > My Account > Scan Browser QR and scan the code...')
+      : (isArabic ? 'افتح تطبيق بيننا على موبايلك ووافق على الطلب، وبعدها هيظهر لك كود تكتبه هنا...' : 'Open Baynana on your phone and approve the request, then a code will appear for you to type here...');
     try {
-      const res = await fetch('/api/auth/request', { method: 'POST' });
+      const res = await fetch('/api/auth/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: lastAuthMode === 'qr' ? 'qr' : 'req' })
+      });
       const data = await res.json();
       if (!res.ok) {
         authError.textContent = data.error || (isArabic ? 'التطبيق مقفول على الموبايل، افتحه وجرب تاني' : 'App locked on phone');
@@ -3930,8 +4010,10 @@ class LocalWebPortalServer(
         return;
       }
       requestId = data.requestId;
-      authQrImg.src = '/api/auth/qr.svg?requestId=' + encodeURIComponent(requestId) + '&t=' + Date.now();
-      qrSection.classList.remove('hidden');
+      if (lastAuthMode === 'qr') {
+        authQrImg.src = '/api/auth/qr.svg?requestId=' + encodeURIComponent(requestId) + '&t=' + Date.now();
+        qrSection.classList.remove('hidden');
+      }
       startStatusPolling();
     } catch (_) {
       authError.textContent = isArabic ? 'فشل الاتصال بالموبايل' : 'Failed to reach phone';
@@ -3941,8 +4023,11 @@ class LocalWebPortalServer(
 
   function startStatusPolling() {
     clearInterval(pollTimer);
+    let pollTick = 0;
     pollTimer = setInterval(async () => {
       if (!requestId || sessionToken) return;
+      pollTick++;
+      if (document.hidden && pollTick % 4 !== 0) return;
       try {
         const res = await fetch('/api/auth/status?requestId=' + encodeURIComponent(requestId));
         const data = await res.json();
@@ -4060,7 +4145,7 @@ class LocalWebPortalServer(
   }
 
   function logoutLocal(lockedOnPhone = false) {
-    clearInterval(stateTimer);
+    clearTimeout(stateTimer);
     clearInterval(pollTimer);
     sessionToken = null;
     requestId = null;
@@ -4082,7 +4167,7 @@ class LocalWebPortalServer(
         : 'Baynana is locked on your phone — unlock it and retry.';
       retryReqBtn.classList.remove('hidden');
     } else {
-      requestAccess();
+      showAuthChoice();
     }
   }
 
@@ -4397,6 +4482,38 @@ class LocalWebPortalServer(
     })), idx);
   }
 
+  const HEART_PATH = 'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z';
+  function makeHeartSvg() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', HEART_PATH);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  // Soft hearts rising from the middle of the screen when a photo/video opens or closes.
+  function heartPuff() {
+    try {
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'heart-puff';
+      for (let i = 0; i < 6; i++) {
+        const h = document.createElement('span');
+        h.className = 'heart-puff-item';
+        h.appendChild(makeHeartSvg());
+        h.style.setProperty('--dx', (((i % 3) - 1) * 46 + (i < 3 ? -10 : 12)) + 'px');
+        h.style.setProperty('--dy', (-70 - (i * 17) % 60) + 'px');
+        h.style.animationDelay = (i * 0.06) + 's';
+        wrap.appendChild(h);
+      }
+      document.body.appendChild(wrap);
+      setTimeout(() => { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }, 1800);
+    } catch (_) {}
+  }
+
   function renderFloatingHearts(active) {
     const layer = document.getElementById('homeFloatingHearts');
     if (!layer) return;
@@ -4412,15 +4529,18 @@ class LocalWebPortalServer(
     if (floatingHeartsRenderedKey === 'on') return;
     floatingHeartsRenderedKey = 'on';
     layer.textContent = '';
-    const glyphs = ['💗', '💖', '💕', '❤️'];
-    for (let i = 0; i < 12; i++) {
+    const tones = [1, 0.8, 0.9, 0.7];
+    for (let i = 0; i < 9; i++) {
       const span = document.createElement('span');
       span.className = 'fheart';
-      span.textContent = glyphs[i % glyphs.length];
-      span.style.left = ((i * 8 + 4) % 92) + '%';
-      span.style.fontSize = (18 + (i % 4) * 5) + 'px';
-      span.style.animationDuration = (7.2 + (i % 5) * 1.1) + 's';
-      span.style.animationDelay = ((i * 0.7) % 6) + 's';
+      span.appendChild(makeHeartSvg());
+      const size = 16 + (i % 4) * 5;
+      span.style.width = size + 'px';
+      span.style.height = size + 'px';
+      span.style.left = ((i * 11 + 5) % 90) + '%';
+      span.style.animationDuration = (15 + (i % 5) * 2.6) + 's';
+      span.style.animationDelay = ((i * 1.9) % 12) + 's';
+      span.style.setProperty('--fh-op', String(tones[i % tones.length] * 0.6));
       layer.appendChild(span);
     }
   }
@@ -4529,6 +4649,15 @@ class LocalWebPortalServer(
     document.getElementById('quickStatusClearBtn').disabled = !hasAny;
   }
 
+  // Same rules as the phone app: nothing under 24h, "مع بعض بقالنا يوم" at exactly 1, then "مع بعض بقالنا N يوم".
+  function specialDayLabel(s) {
+    if (s.isToday && s.isCountdown) return isArabic ? 'النهاردة! 🎉' : 'Today! 🎉';
+    if (s.isCountdown) return isArabic ? ('فاضل ' + s.days + ' يوم') : ('In ' + s.days + ' days');
+    if (s.lessThanDay || !(s.days >= 1)) return '';
+    if (s.days === 1) return isArabic ? 'مع بعض بقالنا يوم' : 'Together for 1 day';
+    return isArabic ? ('مع بعض بقالنا ' + s.days + ' يوم') : ('Together for ' + s.days + ' days');
+  }
+
   function renderHome(d) {
     syncQuickStatusFromServer(d);
     renderHomeCoverCarousel(d.homeCovers || [], !!d.floatingHomeHeartsEnabled);
@@ -4537,19 +4666,13 @@ class LocalWebPortalServer(
     box.textContent = '';
     if (d.specialDay) {
       const s = d.specialDay;
-      const label = s.isToday && s.isCountdown
-        ? (isArabic ? 'النهاردة! 🎉' : 'Today! 🎉')
-        : (s.isCountdown
-          ? (isArabic ? ('فاضل ' + s.days + ' يوم') : ('In ' + s.days + ' days'))
-          : (s.lessThanDay
-            ? (isArabic ? 'مع بعض بقالنا أقل من يوم' : 'Together for less than a day')
-            : (isArabic ? ('مع بعض بقالنا ' + s.days + ' يوم') : ('Together for ' + s.days + ' days'))));
+      const label = specialDayLabel(s);
       const changeDayBtn = document.createElement('button');
       changeDayBtn.type = 'button';
       changeDayBtn.className = 'btn-outline btn-sm';
       changeDayBtn.textContent = isArabic ? '📅 اختيار اليوم المثبت' : '📅 Change Pinned Day';
       changeDayBtn.onclick = () => selectTab('calendar');
-      box.appendChild(makeInfoCard('💞 ' + s.title, [label], [changeDayBtn]));
+      box.appendChild(makeInfoCard('💞 ' + s.title, label ? [label] : [], [changeDayBtn]));
     }
     const genderTxt = (g) => g === 'MALE' ? (isArabic ? '👨 ذكر' : '👨 Male') : (g === 'FEMALE' ? (isArabic ? '👩 أنثى' : '👩 Female') : '');
     const makePersonMetaRow = (person) => {
@@ -4632,14 +4755,8 @@ class LocalWebPortalServer(
     const spCard = document.getElementById('notifSpecialDayCard');
     if (d.specialDay && d.alertSettings && d.alertSettings.previewDayCountInNotif) {
       const s = d.specialDay;
-      const label = s.isToday && s.isCountdown
-        ? (isArabic ? 'النهاردة! 🎉' : 'Today! 🎉')
-        : (s.isCountdown
-          ? (isArabic ? ('فاضل ' + s.days + ' يوم') : ('In ' + s.days + ' days'))
-          : (s.lessThanDay
-            ? (isArabic ? 'مع بعض بقالنا أقل من يوم' : 'Together for less than a day')
-            : (isArabic ? ('مع بعض بقالنا ' + s.days + ' يوم') : ('Together for ' + s.days + ' days'))));
-      spCard.textContent = '💞 ' + s.title + ' — ' + label;
+      const label = specialDayLabel(s);
+      spCard.textContent = '💞 ' + s.title + (label ? (' — ' + label) : '');
       spCard.style.fontWeight = '700';
       spCard.classList.remove('hidden');
     } else {
@@ -5186,9 +5303,9 @@ class LocalWebPortalServer(
     if (fullControls && lastSnapshot && lastSnapshot.partnerTyping) {
       const tp = document.createElement('div');
       tp.className = 'typing-bubble';
-      const h1 = document.createElement('span'); h1.className = 'typing-heart'; h1.textContent = '💗';
-      const h2 = document.createElement('span'); h2.className = 'typing-heart'; h2.style.animationDelay = '0.2s'; h2.textContent = '💖';
-      const h3 = document.createElement('span'); h3.className = 'typing-heart'; h3.style.animationDelay = '0.4s'; h3.textContent = '💕';
+      const h1 = document.createElement('span'); h1.className = 'typing-heart'; h1.appendChild(makeHeartSvg());
+      const h2 = document.createElement('span'); h2.className = 'typing-heart'; h2.style.animationDelay = '0.2s'; h2.appendChild(makeHeartSvg());
+      const h3 = document.createElement('span'); h3.className = 'typing-heart'; h3.style.animationDelay = '0.4s'; h3.appendChild(makeHeartSvg());
       const lb = document.createElement('span'); lb.textContent = isArabic ? 'جاري الكتابة...' : 'Typing...';
       tp.appendChild(h1); tp.appendChild(h2); tp.appendChild(h3); tp.appendChild(lb);
       box.appendChild(tp);
@@ -5704,7 +5821,9 @@ class LocalWebPortalServer(
   verifyBtn.addEventListener('click', submitCode);
   codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') submitCode(); });
   appPinInput.addEventListener('keydown', e => { if (e.key === 'Enter') submitCode(); });
-  retryReqBtn.addEventListener('click', requestAccess);
+  retryReqBtn.addEventListener('click', () => requestAccess());
+  document.getElementById('authModeQrBtn').addEventListener('click', () => requestAccess('qr'));
+  document.getElementById('authModeReqBtn').addEventListener('click', () => requestAccess('req'));
 
   document.getElementById('pulseBtn').addEventListener('click', async () => {
     playWebSound('heart');
@@ -5937,7 +6056,7 @@ class LocalWebPortalServer(
     clearInterval(typingKeepaliveTimer);
     if (isNonEmpty) {
       typingKeepaliveTimer = setInterval(() => {
-        if (!sessionToken || !lastSentTyping) return;
+        if (!sessionToken || !lastSentTyping || document.hidden) return;
         apiFetch('/api/chat/typing', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -7226,6 +7345,7 @@ class LocalWebPortalServer(
   // WhatsApp-style chat header: the name/status are filled in renderHeader(); here we only mirror the partner avatar.
   (function () {
     function syncChatHeaderAvatar() {
+      if (document.hidden) return;
       var av = document.getElementById('partnerAvatar');
       var ha = document.getElementById('waHeadAvatar');
       if (!ha || !av) return;
@@ -7233,7 +7353,7 @@ class LocalWebPortalServer(
         if (ha.getAttribute('src') !== av.getAttribute('src')) ha.setAttribute('src', av.getAttribute('src'));
       }
     }
-    setInterval(syncChatHeaderAvatar, 1500);
+    setInterval(syncChatHeaderAvatar, 2500);
     syncChatHeaderAvatar();
   })();
 </script>

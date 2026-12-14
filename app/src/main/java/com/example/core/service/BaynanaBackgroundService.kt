@@ -73,9 +73,10 @@ class BaynanaBackgroundService : Service() {
         } else if (action == ACTION_STOP_SCREEN_SHARE) {
             stopProjectionCapture(container)
             val settings = container.latestSettingsSnapshot()
-            val keepRunning = settings.onboardingCompleted && (settings.webAccessEnabled || settings.isPaired)
+            val keepRunning = settings.onboardingCompleted && settings.webAccessEnabled
             if (!keepRunning) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
+                container.notificationHelper.cancelBackgroundServiceNotification()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -90,12 +91,9 @@ class BaynanaBackgroundService : Service() {
 
         val cached = container.latestSettingsSnapshot()
         val cachedWebShouldRun = cached.webAccessEnabled && cached.onboardingCompleted
-        val cachedKeepAlive = (cached.webAccessEnabled || cached.isPaired) && cached.onboardingCompleted
-        if (cachedKeepAlive || isScreenSharingActive) {
-            if (cachedKeepAlive) {
-                container.p2p.startLocalServices()
-            }
+        if (cachedWebShouldRun || isScreenSharingActive) {
             if (cachedWebShouldRun) {
+                container.p2p.startLocalServices()
                 container.webPortal.start()
             }
             return START_STICKY
@@ -104,12 +102,9 @@ class BaynanaBackgroundService : Service() {
         container.appScope.launch(Dispatchers.IO) {
             val actual = runCatching { container.prefsStore.settingsFlow.first() }.getOrDefault(cached)
             val shouldRunWeb = actual.webAccessEnabled && actual.onboardingCompleted
-            val shouldKeepAlive = (actual.webAccessEnabled || actual.isPaired) && actual.onboardingCompleted
-            if (shouldKeepAlive || isScreenSharingActive) {
-                if (shouldKeepAlive) {
-                    container.p2p.startLocalServices()
-                }
+            if (shouldRunWeb || isScreenSharingActive) {
                 if (shouldRunWeb) {
+                    container.p2p.startLocalServices()
                     container.webPortal.start()
                 }
                 withContext(Dispatchers.Main) {
@@ -118,6 +113,7 @@ class BaynanaBackgroundService : Service() {
             } else {
                 withContext(Dispatchers.Main) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
+                    container.notificationHelper.cancelBackgroundServiceNotification()
                     stopSelf()
                 }
             }
@@ -130,12 +126,9 @@ class BaynanaBackgroundService : Service() {
         val container = app?.container
         if (container != null) {
             val settings = container.latestSettingsSnapshot()
-            val shouldKeepAlive = settings.onboardingCompleted && (settings.webAccessEnabled || settings.isPaired)
-            if (shouldKeepAlive) {
+            if (settings.onboardingCompleted && settings.webAccessEnabled) {
                 container.p2p.startLocalServices()
-                if (settings.webAccessEnabled) {
-                    container.webPortal.start()
-                }
+                container.webPortal.start()
                 scheduleRestartPing(applicationContext)
             }
         }
@@ -160,18 +153,16 @@ class BaynanaBackgroundService : Service() {
             "http://$ip:${container.webPortal.serverPort.value}"
         }
         val webOn = settings.webAccessEnabled && settings.onboardingCompleted
-        val pairedOn = settings.isPaired && settings.onboardingCompleted
         val notif = container.notificationHelper.buildForegroundServiceNotification(
             isArabic = isArabic,
             webAccessEnabled = webOn,
             webUrl = webUrl,
-            isScreenSharing = includeMediaProjection,
-            isPaired = pairedOn
+            isScreenSharing = includeMediaProjection
         )
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val serviceType = when {
-                    includeMediaProjection && (webOn || pairedOn) ->
+                    includeMediaProjection && webOn ->
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                     includeMediaProjection ->
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
@@ -254,9 +245,10 @@ class BaynanaBackgroundService : Service() {
                     Handler(Looper.getMainLooper()).post {
                         stopProjectionCapture(container)
                         val s = container.latestSettingsSnapshot()
-                        val keepRunning = s.onboardingCompleted && (s.webAccessEnabled || s.isPaired)
+                        val keepRunning = s.onboardingCompleted && s.webAccessEnabled
                         if (!keepRunning) {
                             stopForeground(STOP_FOREGROUND_REMOVE)
+                            container.notificationHelper.cancelBackgroundServiceNotification()
                             stopSelf()
                         } else {
                             postForeground(container, includeMediaProjection = false)

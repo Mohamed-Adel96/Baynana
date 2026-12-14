@@ -22,7 +22,6 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.SocketTimeoutException
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -78,6 +77,7 @@ class WifiP2pTransport(
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var multicastBurstJob: Job? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
     private val _discoveredPeers = MutableStateFlow<List<DiscoveredWifiPeer>>(emptyList())
@@ -89,7 +89,6 @@ class WifiP2pTransport(
     private var serverJob: Job? = null
     private var readerJob: Job? = null
     private var beaconListenerJob: Job? = null
-    private var beaconSenderJob: Job? = null
     @Volatile private var beaconSocket: DatagramSocket? = null
 
     private var registrationListener: NsdManager.RegistrationListener? = null
@@ -98,6 +97,9 @@ class WifiP2pTransport(
     @Volatile private var lastAdvertisedLabel: String? = null
     @Volatile private var localPort: Int = 0
     @Volatile private var isConnectingOutbound: Boolean = false
+    @Volatile private var cachedLocalIp: String? = null
+    @Volatile private var cachedZtIp: String? = null
+    @Volatile private var lastIpScanMs: Long = 0L
     private val socketLock = Any()
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private var isResolvingNsd = false
@@ -107,7 +109,18 @@ class WifiP2pTransport(
     fun isServerRunning(): Boolean =
         serverJob?.isActive == true && serverSocket?.isClosed == false && localPort > 0
 
+    fun isDiscovering(): Boolean = discoveryListener != null
+
+    fun invalidateIpCache() {
+        lastIpScanMs = 0L
+    }
+
     fun getLocalIpv4Address(): String? {
+        val now = System.currentTimeMillis()
+        val cached = cachedLocalIp
+        if (now - lastIpScanMs < 4_000L && lastIpScanMs > 0L && cached != null) {
+            return cached
+        }
         val candidates = mutableListOf<Pair<Int, String>>()
         runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
@@ -135,7 +148,11 @@ class WifiP2pTransport(
             }
         }
         val best = candidates.maxByOrNull { it.first }?.takeIf { it.first > 0 }?.second
-        if (!best.isNullOrBlank()) return best
+        if (!best.isNullOrBlank()) {
+            cachedLocalIp = best
+            lastIpScanMs = System.currentTimeMillis()
+            return best
+        }
 
         @Suppress("DEPRECATION")
         val wifiIp = runCatching {
@@ -144,9 +161,16 @@ class WifiP2pTransport(
                 "${ip and 0xff}.${ip shr 8 and 0xff}.${ip shr 16 and 0xff}.${ip shr 24 and 0xff}"
             } else null
         }.getOrNull()
-        if (!wifiIp.isNullOrBlank()) return wifiIp
+        if (!wifiIp.isNullOrBlank()) {
+            cachedLocalIp = wifiIp
+            lastIpScanMs = System.currentTimeMillis()
+            return wifiIp
+        }
 
-        return candidates.maxByOrNull { it.first }?.second
+        return candidates.maxByOrNull { it.first }?.second.also {
+            cachedLocalIp = it
+            lastIpScanMs = System.currentTimeMillis()
+        }
     }
 
     fun getZeroTierIpv4Address(): String? {
@@ -170,10 +194,10 @@ class WifiP2pTransport(
                 }
             }
         }
-        return candidates.maxByOrNull { it.first }?.second
+        return candidates.maxByOrNull { it.first }?.second.also { cachedZtIp = it }
     }
 
-    private fun acquireMulticastLock() {
+    fun acquireDiscoveryMulticastBurst(durationMs: Long = 10_000L) {
         runCatching {
             if (multicastLock == null) {
                 multicastLock = wifiManager?.createMulticastLock("BaynanaNsdLock")?.apply {
@@ -184,40 +208,55 @@ class WifiP2pTransport(
                 multicastLock?.acquire()
             }
         }
-        runCatching {
-            if (wifiLock == null) {
-                @Suppress("DEPRECATION")
-                val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wifiManager?.createWifiLock(mode, "BaynanaP2pWifiLock")?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wifiLock?.isHeld == false) {
-                wifiLock?.acquire()
-            }
+        multicastBurstJob?.cancel()
+        multicastBurstJob = scope.launch {
+            delay(durationMs)
+            releaseMulticastLock()
         }
     }
 
-    private fun releaseMulticastLock() {
+    fun releaseMulticastLock() {
+        multicastBurstJob?.cancel()
+        multicastBurstJob = null
         runCatching {
             if (multicastLock?.isHeld == true) {
                 multicastLock?.release()
             }
         }
+    }
+
+    fun setCallLowLatencyLock(active: Boolean) {
         runCatching {
-            if (wifiLock?.isHeld == true) {
-                wifiLock?.release()
+            if (active) {
+                if (wifiLock == null) {
+                    @Suppress("DEPRECATION")
+                    val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    wifiLock = wifiManager?.createWifiLock(mode, "BaynanaP2pWifiLock")?.apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (wifiLock?.isHeld == false) {
+                    wifiLock?.acquire()
+                }
+            } else {
+                if (wifiLock?.isHeld == true) {
+                    wifiLock?.release()
+                }
             }
         }
     }
 
+    fun pauseDiscoveryForConnectedSession() {
+        stopDiscovery()
+        releaseMulticastLock()
+    }
+
     fun startServerAndAdvertise(deviceLabel: String) {
         stopServerAndAdvertise()
-        acquireMulticastLock()
         serverJob = scope.launch(Dispatchers.IO) {
             runCatching {
                 val ss = runCatching {
@@ -231,8 +270,9 @@ class WifiP2pTransport(
                 serverSocket = ss
                 localPort = ss.localPort
                 registerNsdService(deviceLabel, localPort)
-                startBeaconJobs()
+                startBeaconListener()
                 sendDiscoveryBeaconBurst()
+                invalidateIpCache()
                 onServerListening(getLocalIpv4Address(), localPort)
                 while (isActive && !ss.isClosed) {
                     val client = runCatching { ss.accept() }.getOrNull() ?: break
@@ -244,16 +284,15 @@ class WifiP2pTransport(
         }
     }
 
-    private fun startBeaconJobs() {
+    private fun startBeaconListener() {
         beaconListenerJob?.cancel()
-        beaconSenderJob?.cancel()
         runCatching { beaconSocket?.close() }
         beaconListenerJob = scope.launch(Dispatchers.IO) {
             val sock = runCatching {
                 DatagramSocket(null).apply {
                     reuseAddress = true
                     broadcast = true
-                    soTimeout = 1_500
+                    soTimeout = 0
                     bind(InetSocketAddress(BEACON_PORT))
                 }
             }.getOrNull() ?: return@launch
@@ -264,8 +303,8 @@ class WifiP2pTransport(
                     val pkt = DatagramPacket(buf, buf.size)
                     sock.receive(pkt)
                     val senderIp = pkt.address?.hostAddress ?: continue
-                    val myIp = getLocalIpv4Address()
-                    val myZt = getZeroTierIpv4Address()
+                    val myIp = cachedLocalIp ?: getLocalIpv4Address()
+                    val myZt = cachedZtIp ?: getZeroTierIpv4Address()
                     if (senderIp == "127.0.0.1" || senderIp == myIp || senderIp == myZt) continue
                     val raw = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
                     val obj = runCatching { JSONObject(raw) }.getOrNull() ?: continue
@@ -285,19 +324,9 @@ class WifiP2pTransport(
                     if (!isReply && localPort > 0) {
                         sendBeaconPacketToAddress(pkt.address, isReply = true)
                     }
-                } catch (_: SocketTimeoutException) {
-                    // Normal periodic timeout while waiting for UDP beacons
                 } catch (_: Throwable) {
                     if (sock.isClosed) break
                 }
-            }
-        }
-        beaconSenderJob = scope.launch(Dispatchers.IO) {
-            while (isActive) {
-                if (!hasActiveSocket() && localPort > 0) {
-                    sendDiscoveryBeaconBurst()
-                }
-                delay(2_500L)
             }
         }
     }
@@ -349,9 +378,15 @@ class WifiP2pTransport(
         }
     }
 
-    fun startDiscovery() {
+    fun startDiscovery(acquireMulticast: Boolean = true, forceRestart: Boolean = true) {
+        if (!forceRestart && discoveryListener != null) {
+            if (acquireMulticast) acquireDiscoveryMulticastBurst()
+            return
+        }
         stopDiscovery()
-        acquireMulticastLock()
+        if (acquireMulticast) {
+            acquireDiscoveryMulticastBurst()
+        }
         val mgr = nsdManager ?: return
         synchronized(resolveQueue) {
             resolveQueue.clear()
@@ -646,13 +681,12 @@ class WifiP2pTransport(
     fun stopServerAndAdvertise() {
         closeActiveSocketInternal(notifyDisconnected = true)
         stopDiscovery()
-        beaconSenderJob?.cancel()
-        beaconSenderJob = null
         beaconListenerJob?.cancel()
         beaconListenerJob = null
         runCatching { beaconSocket?.close() }
         beaconSocket = null
         releaseMulticastLock()
+        setCallLowLatencyLock(false)
         registrationListener?.let { listener ->
             runCatching { nsdManager?.unregisterService(listener) }
         }

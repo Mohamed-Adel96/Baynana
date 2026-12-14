@@ -75,6 +75,7 @@ import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.LocalSoundEffects
 import com.example.data.db.LoveLetterEntity
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.i18n.AppStrings
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -398,15 +399,14 @@ fun LoveLettersScreen(
                 }
             },
             confirmButton = {
-                Button(
+                CircularConfirmButton(
+                    text = strings.sendLetterBtn,
                     enabled = title.isNotBlank() && body.isNotBlank(),
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         onSendLetter(title, body, stationery, musicTrack, delayHours)
                         showComposer = false
                     }
-                ) { Text(strings.sendLetterBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -423,22 +423,20 @@ fun LoveLettersScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteSelectedLettersConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("love_letters_confirm_delete_btn"),
+                    modifier = Modifier.testTag("love_letters_confirm_delete_btn"),
                     onClick = {
                         onDeleteLetters(targets)
                         pendingDeleteIds = null
                         isSelectionMode = false
                         selectedIds = emptySet()
                     }
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(

@@ -129,8 +129,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         } else {
             p2p.onAppBackgrounded()
         }
-        val shouldForeground = ((settings.value.webAccessEnabled || settings.value.isPaired) &&
-            settings.value.onboardingCompleted) ||
+        val shouldForeground = (settings.value.webAccessEnabled && settings.value.onboardingCompleted) ||
             p2p.state.value.isScreenSharing
         if (shouldForeground) {
             BaynanaBackgroundService.ensureStarted(appContext)
@@ -260,7 +259,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
                 BaynanaBackgroundService.ensureStarted(appContext)
             } else {
                 webPortal.stop()
-                if (!p2p.state.value.isScreenSharing && !(settings.value.isPaired && settings.value.onboardingCompleted)) {
+                if (!p2p.state.value.isScreenSharing) {
                     BaynanaBackgroundService.stop(appContext)
                 }
             }
@@ -425,18 +424,26 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun removeHomeCover(coverId: String) {
+        removeHomeCovers(listOf(coverId))
+    }
+
+    fun removeHomeCovers(coverIds: Collection<String>) {
+        val idList = coverIds.distinct()
+        if (idList.isEmpty()) return
         container.appScope.launch(Dispatchers.IO) {
-            prefsStore.removeHomeCoverEntry(coverId)
-            p2p.sendEncryptedAction(
-                P2pSessionManager.ACTION_HOME_COVER,
-                "cover_del_$coverId",
-                container.homeCoverPayloadAdapter.toJson(
-                    HomeCoverSyncPayload(
-                        actionType = "DELETE",
-                        coverId = coverId
+            prefsStore.removeHomeCoverEntries(idList)
+            idList.forEach { coverId ->
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_HOME_COVER,
+                    "cover_del_$coverId",
+                    container.homeCoverPayloadAdapter.toJson(
+                        HomeCoverSyncPayload(
+                            actionType = "DELETE",
+                            coverId = coverId
+                        )
                     )
                 )
-            )
+            }
         }
     }
 

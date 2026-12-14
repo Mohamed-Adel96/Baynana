@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,10 +78,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -107,7 +106,9 @@ import com.example.core.time.EpochDayUtils
 import com.example.data.db.AlbumEntity
 import com.example.data.db.MemoryPhotoEntity
 import com.example.data.db.SharedNoteEntity
+import com.example.ui.components.BaynanaTabRow
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
@@ -240,37 +241,29 @@ fun MemoriesAndNotesScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = {
-                        selectedTab = 0
-                        isAlbumSelectionMode = false
-                        isNoteSelectionMode = false
-                    },
-                    text = { Text(strings.storyTab) }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = {
-                        selectedTab = 1
-                        isMemSelectionMode = false
-                        selectedMemIds = emptySet()
-                        isNoteSelectionMode = false
-                    },
-                    text = { Text(strings.albumsTab) }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = {
-                        selectedTab = 2
-                        isMemSelectionMode = false
-                        selectedMemIds = emptySet()
-                        isAlbumSelectionMode = false
-                    },
-                    text = { Text(strings.notesTab) }
-                )
-            }
+            BaynanaTabRow(
+                selectedTabIndex = selectedTab,
+                titles = listOf(strings.storyTab, strings.albumsTab, strings.notesTab),
+                onSelectTab = { idx ->
+                    selectedTab = idx
+                    when (idx) {
+                        0 -> {
+                            isAlbumSelectionMode = false
+                            isNoteSelectionMode = false
+                        }
+                        1 -> {
+                            isMemSelectionMode = false
+                            selectedMemIds = emptySet()
+                            isNoteSelectionMode = false
+                        }
+                        2 -> {
+                            isMemSelectionMode = false
+                            selectedMemIds = emptySet()
+                            isAlbumSelectionMode = false
+                        }
+                    }
+                }
+            )
 
             when (selectedTab) {
                 0 -> {
@@ -1179,8 +1172,8 @@ fun MemoriesAndNotesScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     onClick = {
                         onAddMemoryMedia(
                             if (pendingEditedPhotoPath == null) uri else null,
@@ -1193,7 +1186,7 @@ fun MemoriesAndNotesScreen(
                         pendingPickedMediaUri = null
                         pendingEditedPhotoPath = null
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1212,15 +1205,15 @@ fun MemoriesAndNotesScreen(
             DatePickerDialog(
                 onDismissRequest = { showUploadDatePicker = false },
                 confirmButton = {
-                    Button(
-                        shape = CircleShape,
+                    CircularConfirmButton(
+                        text = strings.saveBtn,
                         onClick = {
                             pickerState.selectedDateMillis?.let {
                                 targetStoryEpochDay = EpochDayUtils.datePickerMillisToEpochDay(it)
                             }
                             showUploadDatePicker = false
                         }
-                    ) { Text(strings.saveBtn) }
+                    )
                 },
                 dismissButton = {
                     CircularCancelButton(
@@ -1293,13 +1286,13 @@ fun MemoriesAndNotesScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     onClick = {
                         onUpdateMemoryMeta(mem.id, caption, albumName, epochDay)
                         editingMemory = null
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1314,13 +1307,13 @@ fun MemoriesAndNotesScreen(
             DatePickerDialog(
                 onDismissRequest = { showDateDialog = false },
                 confirmButton = {
-                    Button(
-                        shape = CircleShape,
+                    CircularConfirmButton(
+                        text = strings.saveBtn,
                         onClick = {
                             pickerState.selectedDateMillis?.let { epochDay = EpochDayUtils.datePickerMillisToEpochDay(it) }
                             showDateDialog = false
                         }
-                    ) { Text(strings.saveBtn) }
+                    )
                 },
                 dismissButton = {
                     CircularCancelButton(
@@ -1597,17 +1590,17 @@ fun MemoriesAndNotesScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.publishNoteBtn,
                     enabled = title.isNotBlank() || content.isNotBlank(),
                     onClick = {
                         onSaveNote(existing?.id, title, content, mode, displayEpoch, false)
                         showNoteEditor = false
                     }
-                ) { Text(strings.publishNoteBtn) }
+                )
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     CircularCancelButton(
                         text = strings.cancelBtn,
                         onClick = { showNoteEditor = false }
@@ -1615,11 +1608,16 @@ fun MemoriesAndNotesScreen(
                     OutlinedButton(
                         enabled = title.isNotBlank() || content.isNotBlank(),
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .defaultMinSize(minWidth = 96.dp, minHeight = 44.dp)
+                            .height(44.dp),
                         onClick = {
                             onSaveNote(existing?.id, title, content, mode, displayEpoch, true)
                             showNoteEditor = false
                         }
-                    ) { Text(strings.saveDraftBtn) }
+                    ) { Text(strings.saveDraftBtn, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         )
@@ -1629,13 +1627,13 @@ fun MemoriesAndNotesScreen(
             DatePickerDialog(
                 onDismissRequest = { showClockPicker = false },
                 confirmButton = {
-                    Button(
-                        shape = CircleShape,
+                    CircularConfirmButton(
+                        text = strings.saveBtn,
                         onClick = {
                             state.selectedDateMillis?.let { displayEpoch = EpochDayUtils.datePickerMillisToEpochDay(it) }
                             showClockPicker = false
                         }
-                    ) { Text(strings.saveBtn) }
+                    )
                 },
                 dismissButton = {
                     CircularCancelButton(
@@ -1688,8 +1686,8 @@ fun MemoriesAndNotesScreen(
                 )
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         onDeleteMemories(pendingDeleteMemoryIds)
@@ -1698,7 +1696,7 @@ fun MemoriesAndNotesScreen(
                         selectedMemIds = emptySet()
                     },
                     modifier = Modifier.testTag("confirm_delete_memories_btn")
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1720,8 +1718,8 @@ fun MemoriesAndNotesScreen(
                 )
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         onDeleteNotes(pendingDeleteNoteIds)
@@ -1730,7 +1728,7 @@ fun MemoriesAndNotesScreen(
                         selectedNoteIds = emptySet()
                     },
                     modifier = Modifier.testTag("confirm_delete_notes_btn")
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1752,8 +1750,8 @@ fun MemoriesAndNotesScreen(
                 )
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         val names = pendingDeleteAlbums.map { it.name }.toSet()
@@ -1764,7 +1762,7 @@ fun MemoriesAndNotesScreen(
                         selectedAlbumIds = emptySet()
                     },
                     modifier = Modifier.testTag("confirm_delete_albums_btn")
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -2061,11 +2059,11 @@ private fun CreateAlbumDialog(
             }
         },
         confirmButton = {
-            Button(
-                shape = CircleShape,
+            CircularConfirmButton(
+                text = strings.saveBtn,
                 enabled = name.isNotBlank(),
                 onClick = { onCreate(name.trim(), coverUri, selectedIds.toList()) }
-            ) { Text(strings.saveBtn) }
+            )
         },
         dismissButton = {
             CircularCancelButton(
@@ -2206,15 +2204,15 @@ private fun EditAlbumDialog(
             }
         },
         confirmButton = {
-            Button(
-                shape = CircleShape,
+            CircularConfirmButton(
+                text = strings.saveBtn,
                 enabled = name.isNotBlank(),
                 onClick = {
                     val addIds = (selectedExistingIds - initialInAlbumIds).toList()
                     val removeIds = (initialInAlbumIds - selectedExistingIds).toList()
                     onSave(name.trim(), newCoverUri, addIds, emptyList(), removeIds)
                 }
-            ) { Text(strings.saveBtn) }
+            )
         },
         dismissButton = {
             CircularCancelButton(

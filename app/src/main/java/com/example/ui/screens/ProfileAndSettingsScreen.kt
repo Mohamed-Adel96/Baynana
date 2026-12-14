@@ -153,6 +153,7 @@ import com.example.data.prefs.SocialLinkItem
 import com.example.data.prefs.TrustedWebDevice
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.SafeEmojiPickerDialog
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
@@ -1425,14 +1426,14 @@ fun ProfileAndSettingsScreen(
                 )
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     enabled = pin.length in 4..6,
                     onClick = {
                         onUpdateSecurityLocks(pin, true, settings.biometricLockEnabled)
                         showPinDialog = false
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1546,8 +1547,8 @@ fun ProfileAndSettingsScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     enabled = ready,
                     onClick = {
                         if (isExport) onExportEncryptedBackup(uri, password)
@@ -1555,7 +1556,7 @@ fun ProfileAndSettingsScreen(
                         pendingBackupMode = null
                         pendingBackupUri = null
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1594,17 +1595,15 @@ fun ProfileAndSettingsScreen(
             title = { Text("${dev.deviceName} • ${dev.browserName}") },
             text = { Text(strings.removeTrustedBrowserConfirm) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         onRemoveTrustedBrowserDevice(dev.id)
                         pendingRemoveTrustedDevice = null
                     },
                     modifier = Modifier.testTag("confirm_remove_trusted_browser_btn")
-                ) {
-                    Text(strings.deleteBtn)
-                }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1621,17 +1620,15 @@ fun ProfileAndSettingsScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.removeTrustedBrowserConfirm) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.webAccessRevokeBtn,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         onRevokeWebSessions()
                         pendingConfirmRevokeWebSessions = false
                     },
                     modifier = Modifier.testTag("confirm_revoke_web_sessions_btn")
-                ) {
-                    Text(strings.webAccessRevokeBtn)
-                }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -2384,7 +2381,11 @@ fun EditProfileDialog(
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                                 .fillMaxWidth()
                         )
-                        ExposedDropdownMenu(expanded = govExpanded, onDismissRequest = { govExpanded = false }) {
+                        ExposedDropdownMenu(
+                            expanded = govExpanded,
+                            onDismissRequest = { govExpanded = false },
+                            modifier = Modifier.heightIn(max = 320.dp)
+                        ) {
                             EgyptLocationsCatalog.governorates.forEach { gov ->
                                 DropdownMenuItem(
                                     text = { Text(if (isArabic) gov.nameAr else gov.nameEn) },
@@ -2415,7 +2416,11 @@ fun EditProfileDialog(
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                                 .fillMaxWidth()
                         )
-                        ExposedDropdownMenu(expanded = cityExpanded, onDismissRequest = { cityExpanded = false }) {
+                        ExposedDropdownMenu(
+                            expanded = cityExpanded,
+                            onDismissRequest = { cityExpanded = false },
+                            modifier = Modifier.heightIn(max = 320.dp)
+                        ) {
                             selectedGov.cities.forEach { city ->
                                 DropdownMenuItem(
                                     text = { Text(if (isArabic) city.nameAr else city.nameEn) },
@@ -2568,13 +2573,13 @@ fun EditProfileDialog(
         DatePickerDialog(
             onDismissRequest = { showBdayPicker = false },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     onClick = {
                         dpState.selectedDateMillis?.let { bdayEpoch = EpochDayUtils.datePickerMillisToEpochDay(it) }
                         showBdayPicker = false
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -2591,14 +2596,14 @@ fun EditProfileDialog(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text("${link.platform}: ${link.handleOrUrl}") },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         draftSocialLinks = draftSocialLinks.filterNot { it.id == link.id }
                         pendingDeleteSocialLink = null
                     }
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(

@@ -49,7 +49,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,6 +61,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -114,6 +114,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -135,6 +136,7 @@ import com.example.data.prefs.AppSettings
 import com.example.data.prefs.HomeCoverEntry
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.HeartViewerOverlayControls
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZodiacThemeIcon
@@ -175,6 +177,7 @@ fun HomeScreen(
     onAddCoverPhotos: (List<Uri>) -> Unit = {},
     onSaveEditedCover: (coverId: String?, editedPath: String) -> Unit = { _, _ -> },
     onRemoveCoverPhoto: (String) -> Unit = {},
+    onRemoveCoverPhotos: (Collection<String>) -> Unit = { ids -> ids.forEach(onRemoveCoverPhoto) },
     onSetCoverMode: (String) -> Unit = {},
     onSetFloatingHearts: (Boolean) -> Unit = {},
     onClearPendingHeartPulse: () -> Unit = {},
@@ -196,6 +199,10 @@ fun HomeScreen(
     var showDecorateDialog by remember { mutableStateOf(false) }
     var editingCoverEntry by remember { mutableStateOf<HomeCoverEntry?>(null) }
     var pendingDeleteCoverId by remember { mutableStateOf<String?>(null) }
+    var isCoverSelectionMode by remember { mutableStateOf(false) }
+    var selectedCoverIds by remember { mutableStateOf(setOf<String>()) }
+    var actionTargetCoverEntry by remember { mutableStateOf<HomeCoverEntry?>(null) }
+    var pendingBatchDeleteCoverIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var showConfirmResetCover by remember { mutableStateOf(false) }
     var showSpecialDayPicker by remember { mutableStateOf(false) }
     var showMyMiniProfile by remember { mutableStateOf(false) }
@@ -223,9 +230,18 @@ fun HomeScreen(
     }
 
     val todayEpoch = EpochDayUtils.localTodayEpochDay()
-    val counterText = remember(mainSpecial, settings.lastPairedAt, todayEpoch, strings) {
+    val counterText = remember(mainSpecial, settings.isPaired, settings.lastPairedAt, todayEpoch, strings) {
         if (mainSpecial == null) {
-            "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+            val fullDays = if (settings.isPaired && settings.lastPairedAt > 0L) {
+                EpochDayUtils.computeElapsedFullDays24h(settings.lastPairedAt)
+            } else {
+                0L
+            }
+            when {
+                fullDays < 1L -> null
+                fullDays == 1L -> strings.togetherOneDayLabel
+                else -> "${strings.togetherForDays} $fullDays ${strings.dayLabel}"
+            }
         } else {
             val rawAnchor = mainSpecial.createdAt.takeIf { it > 0L }
                 ?: settings.lastPairedAt.takeIf { it > 0L }
@@ -245,7 +261,8 @@ fun HomeScreen(
             when {
                 state.isCountdown && state.isToday -> strings.todayCountdownLabel
                 state.isCountdown -> "${strings.daysLeftPrefix} ${state.days} ${strings.dayLabel}"
-                state.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                state.days <= 0L -> null
+                state.days == 1L -> strings.togetherOneDayLabel
                 else -> "${strings.togetherForDays} ${state.days} ${strings.dayLabel}"
             }
         }
@@ -255,7 +272,7 @@ fun HomeScreen(
         initialValue = 0.92f,
         targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
+            animation = tween(1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
@@ -521,7 +538,13 @@ fun HomeScreen(
                             .testTag("empty_home_cover_prompt"),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        val emptyTwinHeartPath = remember { buildUnitHeartPath() }
+                        val density = LocalDensity.current
+                        val twinHeartPath1 = remember(density) {
+                            buildHeartPath(with(density) { 15.dp.toPx() })
+                        }
+                        val twinHeartPath2 = remember(density) {
+                            buildHeartPath(with(density) { (15f * 1.05f).dp.toPx() })
+                        }
                         Canvas(
                             modifier = Modifier
                                 .size(width = 86.dp, height = 62.dp)
@@ -533,24 +556,21 @@ fun HomeScreen(
                         ) {
                             val w = size.width
                             val h = size.height
-                            val heartRadius = 15.dp.toPx()
                             withTransform({
                                 translate(left = w * 0.39f, top = h * 0.44f)
                                 rotate(degrees = -14f, pivot = Offset.Zero)
-                                scale(scaleX = heartRadius, scaleY = heartRadius, pivot = Offset.Zero)
                             }) {
                                 drawPath(
-                                    path = emptyTwinHeartPath,
+                                    path = twinHeartPath1,
                                     color = Color(0xFFFF88AC).copy(alpha = 0.88f)
                                 )
                             }
                             withTransform({
                                 translate(left = w * 0.61f, top = h * 0.56f)
                                 rotate(degrees = 14f, pivot = Offset.Zero)
-                                scale(scaleX = heartRadius * 1.05f, scaleY = heartRadius * 1.05f, pivot = Offset.Zero)
                             }) {
                                 drawPath(
-                                    path = emptyTwinHeartPath,
+                                    path = twinHeartPath2,
                                     color = Color(0xFFFFE5EE).copy(alpha = 0.96f)
                                 )
                             }
@@ -630,8 +650,7 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -690,18 +709,20 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = counterText,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
+                            if (!counterText.isNullOrBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = counterText,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 20.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                             Spacer(Modifier.height(2.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -803,7 +824,6 @@ fun HomeScreen(
                             icon = Icons.Default.Favorite,
                             contentDescription = strings.loveYouLotsBtn,
                             badgeCount = 0,
-                            iconTint = HeartGlow,
                             iconScaleProvider = { pulseScaleState.value },
                             onClick = {
                                 oneShotBurstTrigger++
@@ -1059,10 +1079,9 @@ fun HomeScreen(
             title = { Text(strings.savePhotoConfirmTitle) },
             text = { Text(strings.savePhotoConfirmBody) },
             confirmButton = {
-                Button(
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     enabled = !isSavingShowcase,
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         isSavingShowcase = true
                         val filePath = currentShowcaseCover.path
@@ -1078,9 +1097,7 @@ fun HomeScreen(
                             ).show()
                         }
                     }
-                ) {
-                    Text(strings.saveBtn)
-                }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1093,8 +1110,21 @@ fun HomeScreen(
     }
 
     if (showDecorateDialog) {
+        LaunchedEffect(validCovers) {
+            if (validCovers.isEmpty()) {
+                isCoverSelectionMode = false
+                selectedCoverIds = emptySet()
+            } else {
+                val validIds = validCovers.map { it.id }.toSet()
+                selectedCoverIds = selectedCoverIds.filter { it in validIds }.toSet()
+            }
+        }
         AlertDialog(
-            onDismissRequest = { showDecorateDialog = false },
+            onDismissRequest = {
+                isCoverSelectionMode = false
+                selectedCoverIds = emptySet()
+                showDecorateDialog = false
+            },
             title = { Text(strings.customizeHomeBtn) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1124,62 +1154,123 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (isCoverSelectionMode) {
+                            val allSelected = validCovers.isNotEmpty() && validCovers.all { it.id in selectedCoverIds }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            selectedCoverIds = if (allSelected) emptySet() else validCovers.map { it.id }.toSet()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("home_cover_select_all_button")
+                                    ) {
+                                        Text(
+                                            text = if (allSelected) strings.clearSelectionBtn else strings.selectAllBtn,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    if (selectedCoverIds.isNotEmpty()) {
+                                        Button(
+                                            onClick = { pendingBatchDeleteCoverIds = selectedCoverIds.toList() },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.error,
+                                                contentColor = MaterialTheme.colorScheme.onError
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.testTag("home_cover_delete_selected_button")
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                "${strings.deleteBtn} (${selectedCoverIds.size})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            isCoverSelectionMode = false
+                                            selectedCoverIds = emptySet()
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = strings.cancelBtn, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(vertical = 4.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(validCovers, key = { it.id }) { entry ->
-                                Box(modifier = Modifier.size(96.dp)) {
+                                val isSelected = entry.id in selectedCoverIds
+                                Box(
+                                    modifier = Modifier
+                                        .size(96.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(
+                                            width = if (isSelected) 2.5.dp else 1.5.dp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isCoverSelectionMode) {
+                                                    selectedCoverIds = if (isSelected) {
+                                                        selectedCoverIds - entry.id
+                                                    } else {
+                                                        selectedCoverIds + entry.id
+                                                    }
+                                                } else {
+                                                    actionTargetCoverEntry = entry
+                                                }
+                                            },
+                                            onLongClick = {
+                                                isCoverSelectionMode = true
+                                                selectedCoverIds = selectedCoverIds + entry.id
+                                            }
+                                        )
+                                        .testTag("home_cover_thumb_${entry.id}")
+                                ) {
                                     AsyncImage(
                                         model = File(entry.path),
                                         contentDescription = strings.coverGalleryTitle,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .border(
-                                                1.5.dp,
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                                RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable { editingCoverEntry = entry }
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                    Surface(
-                                        color = Color.Black.copy(alpha = 0.6f),
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(5.dp)
-                                            .size(26.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Icon(
-                                                Icons.Default.Edit,
-                                                contentDescription = strings.tapPhotoToEditHint,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(5.dp)
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .clickable { pendingDeleteCoverId = entry.id }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = strings.deleteBtn,
-                                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = strings.selectBtn,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(22.dp)
+                                                .background(Color.White, CircleShape)
+                                        )
                                     }
                                 }
                             }
@@ -1268,10 +1359,108 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    onClick = { showDecorateDialog = false }
-                ) { Text(strings.closeBtn) }
+                CircularConfirmButton(
+                    text = strings.closeBtn,
+                    onClick = {
+                        isCoverSelectionMode = false
+                        selectedCoverIds = emptySet()
+                        showDecorateDialog = false
+                    }
+                )
+            }
+        )
+    }
+
+    actionTargetCoverEntry?.let { targetEntry ->
+        AlertDialog(
+            onDismissRequest = { actionTargetCoverEntry = null },
+            title = { Text(strings.coverGalleryTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            editingCoverEntry = targetEntry
+                            actionTargetCoverEntry = null
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_cover_action_edit")
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.editPhotoBtn)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isCoverSelectionMode = true
+                            selectedCoverIds = selectedCoverIds + targetEntry.id
+                            actionTargetCoverEntry = null
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_cover_action_select")
+                    ) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.selectBtn)
+                    }
+                    Button(
+                        onClick = {
+                            pendingDeleteCoverId = targetEntry.id
+                            actionTargetCoverEntry = null
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_cover_action_delete")
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.deleteBtn)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { actionTargetCoverEntry = null }
+                )
+            }
+        )
+    }
+
+    if (pendingBatchDeleteCoverIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingBatchDeleteCoverIds = emptyList() },
+            title = { Text(strings.deleteConfirmTitle) },
+            text = { Text(strings.deleteBatchConfirmBody) },
+            confirmButton = {
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    onClick = {
+                        onRemoveCoverPhotos(pendingBatchDeleteCoverIds)
+                        selectedCoverIds = emptySet()
+                        isCoverSelectionMode = false
+                        pendingBatchDeleteCoverIds = emptyList()
+                    }
+                )
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingBatchDeleteCoverIds = emptyList() }
+                )
             }
         )
     }
@@ -1282,18 +1471,17 @@ fun HomeScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteCoverConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         onRemoveCoverPhoto(coverId)
                         pendingDeleteCoverId = null
                     }
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1310,19 +1498,18 @@ fun HomeScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.resetCoverConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         onResetCover()
                         showConfirmResetCover = false
                         showDecorateDialog = false
                     }
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1393,6 +1580,7 @@ fun HomeScreen(
                                 cs.isCountdown && cs.isToday -> strings.todayCountdownLabel
                                 cs.isCountdown -> "${strings.daysLeftPrefix} ${cs.days} ${strings.dayLabel}"
                                 cs.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                                cs.days == 1L -> strings.togetherOneDayLabel
                                 else -> "${strings.togetherForDays} ${cs.days} ${strings.dayLabel}"
                             }
                             val isPinned = mainSpecial?.id == sp.id
@@ -1440,16 +1628,13 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                CircularConfirmButton(
+                    text = strings.openFullCalendarBtn,
                     onClick = {
                         showSpecialDayPicker = false
                         onOpenCalendarTab()
                     }
-                ) {
-                    Text(strings.openFullCalendarBtn)
-                }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1658,7 +1843,7 @@ private fun ContinuousHomeFloatingHeartsOverlay() {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 20000, easing = LinearEasing),
+            animation = tween(durationMillis = 36000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "floating_phase"
@@ -1682,7 +1867,12 @@ private fun ContinuousHomeFloatingHeartsOverlay() {
             )
         }
     }
-    val unitHeartPath = remember { buildUnitHeartPath() }
+    val density = LocalDensity.current
+    val pathByRadiusDp = remember(density, specs) {
+        specs.map { it.radiusDp }.distinct().associateWith { rDp ->
+            buildHeartPath(with(density) { rDp.dp.toPx() })
+        }
+    }
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
@@ -1695,12 +1885,11 @@ private fun ContinuousHomeFloatingHeartsOverlay() {
                 progress > 0.85f -> (1f - progress) / 0.15f
                 else -> 1f
             }.coerceIn(0f, 1f) * 0.72f
-            val scalePx = spec.radiusDp.dp.toPx()
+            val heartPath = pathByRadiusDp[spec.radiusDp] ?: return@forEachIndexed
             withTransform({
                 translate(left = cx, top = cy)
-                scale(scaleX = scalePx, scaleY = scalePx, pivot = Offset.Zero)
             }) {
-                drawPath(path = unitHeartPath, color = spec.color.copy(alpha = alpha))
+                drawPath(path = heartPath, color = spec.color.copy(alpha = alpha))
             }
         }
     }
@@ -1711,7 +1900,7 @@ private fun OneShotFloatingHeartsBurst(trigger: Int) {
     val progress = remember(trigger) { Animatable(0f) }
     LaunchedEffect(trigger) {
         progress.snapTo(0f)
-        progress.animateTo(1f, tween(durationMillis = 1900, easing = FastOutSlowInEasing))
+        progress.animateTo(1f, tween(durationMillis = 2600, easing = FastOutSlowInEasing))
     }
     if (progress.value >= 1f) return
     val specs = remember {
@@ -1727,7 +1916,12 @@ private fun OneShotFloatingHeartsBurst(trigger: Int) {
             )
         }
     }
-    val unitHeartPath = remember { buildUnitHeartPath() }
+    val density = LocalDensity.current
+    val pathByRadiusDp = remember(density, specs) {
+        specs.map { it.radiusDp }.distinct().associateWith { rDp ->
+            buildHeartPath(with(density) { rDp.dp.toPx() })
+        }
+    }
     Canvas(modifier = Modifier.fillMaxSize()) {
         val p = progress.value
         val w = size.width.coerceAtLeast(1f)
@@ -1737,23 +1931,23 @@ private fun OneShotFloatingHeartsBurst(trigger: Int) {
             val travel = p * spec.speedMult
             val cy = h * (0.94f + spec.yOffsetFraction - travel * 0.85f)
             val cx = w * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
-            val scalePx = spec.radiusDp.dp.toPx()
+            val heartPath = pathByRadiusDp[spec.radiusDp] ?: return@forEachIndexed
             withTransform({
                 translate(left = cx, top = cy)
-                scale(scaleX = scalePx, scaleY = scalePx, pivot = Offset.Zero)
             }) {
-                drawPath(path = unitHeartPath, color = spec.color.copy(alpha = alpha * 0.9f))
+                drawPath(path = heartPath, color = spec.color.copy(alpha = alpha * 0.9f))
             }
         }
     }
 }
 
-private fun buildUnitHeartPath(): Path = Path().apply {
-    moveTo(0f, -0.35f)
-    cubicTo(-0.32f, -0.95f, -1.15f, -0.68f, -1.0f, 0.08f)
-    cubicTo(-0.85f, 0.68f, -0.22f, 0.95f, 0f, 1.15f)
-    cubicTo(0.22f, 0.95f, 0.85f, 0.68f, 1.0f, 0.08f)
-    cubicTo(1.15f, -0.68f, 0.32f, -0.95f, 0f, -0.35f)
+private fun buildHeartPath(radiusPx: Float): Path = Path().apply {
+    val r = radiusPx.coerceAtLeast(1f)
+    moveTo(0f, -0.35f * r)
+    cubicTo(-0.32f * r, -0.95f * r, -1.15f * r, -0.68f * r, -1.0f * r, 0.08f * r)
+    cubicTo(-0.85f * r, 0.68f * r, -0.22f * r, 0.95f * r, 0f, 1.15f * r)
+    cubicTo(0.22f * r, 0.95f * r, 0.85f * r, 0.68f * r, 1.0f * r, 0.08f * r)
+    cubicTo(1.15f * r, -0.68f * r, 0.32f * r, -0.95f * r, 0f, -0.35f * r)
     close()
 }
 
@@ -1797,7 +1991,12 @@ internal fun HeartCurtainTransitionOverlay(
             )
         }
     }
-    val unitHeartPath = remember { buildUnitHeartPath() }
+    val density = LocalDensity.current
+    val pathByRadiusDp = remember(density, specs) {
+        specs.map { it.radiusDp }.distinct().associateWith { rDp ->
+            buildHeartPath(with(density) { rDp.dp.toPx() })
+        }
+    }
 
     LaunchedEffect(direction) {
         progress.snapTo(0f)
@@ -1835,13 +2034,12 @@ internal fun HeartCurtainTransitionOverlay(
                 val travel = (p * spec.speedMult).coerceIn(0f, 1.35f)
                 val cy = hPx * (1.06f + spec.yOffsetFraction * 0.72f - travel * 1.56f)
                 val cx = wPx * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
-                val scalePx = spec.radiusDp.dp.toPx()
+                val heartPath = pathByRadiusDp[spec.radiusDp] ?: return@forEachIndexed
                 withTransform({
                     translate(left = cx, top = cy)
-                    scale(scaleX = scalePx, scaleY = scalePx, pivot = Offset.Zero)
                 }) {
                     drawPath(
-                        path = unitHeartPath,
+                        path = heartPath,
                         color = spec.color.copy(alpha = curtainAlpha)
                     )
                 }

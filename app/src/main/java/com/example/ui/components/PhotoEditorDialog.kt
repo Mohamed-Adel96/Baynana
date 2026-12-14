@@ -1167,60 +1167,6 @@ fun PhotoEditorDialog(
                     }
                 }
 
-                // Selected item bar (touch zoom & rotate hint + text edit + delete; +/- buttons removed in favor of pinch/rotate gestures)
-                if (selectedStickerId != null) {
-                    Surface(
-                        color = Color.White.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isArabic) "حرّك، كبّر ودوّر بالإصبعين" else "Drag, pinch to zoom & rotate",
-                                color = Color.White.copy(alpha = 0.88f),
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                val textToEdit = textStickers.firstOrNull { it.id == selectedStickerId }
-                                if (textToEdit != null) {
-                                    IconButton(
-                                        onClick = {
-                                            editingTextItem = textToEdit
-                                            showTextComposer = true
-                                        }
-                                    ) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Edit text", tint = Color(0xFFFFB3C1))
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        pushUndoCheckpoint()
-                                        overlayPhotos.removeAll { it.id == selectedStickerId }
-                                        textStickers.removeAll { it.id == selectedStickerId }
-                                        emojiStickers.removeAll { it.id == selectedStickerId }
-                                        romanticStickers.removeAll { it.id == selectedStickerId }
-                                        locationStickers.removeAll { it.id == selectedStickerId }
-                                        selectedStickerId = null
-                                    },
-                                    modifier = Modifier.testTag("photo_editor_delete_selected")
-                                ) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFFF6B81))
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-
                 // Tool-Specific Secondary Drawers
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Categorized Keyboard-Style Emoji Tray (only when Emoji tool is active)
@@ -1777,10 +1723,9 @@ fun PhotoEditorDialog(
                 }
             },
             confirmButton = {
-                Button(
+                CircularConfirmButton(
+                    text = saveText,
                     enabled = tempText.isNotBlank(),
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         pushUndoCheckpoint()
                         if (editing != null) {
@@ -1811,7 +1756,7 @@ fun PhotoEditorDialog(
                         showTextComposer = false
                         editingTextItem = null
                     }
-                ) { Text(saveText) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1832,10 +1777,10 @@ fun PhotoEditorDialog(
             EgyptLocationsCatalog.governorates.firstOrNull { it.id == selectedGovId }
                 ?: EgyptLocationsCatalog.governorates.first()
         }
-        val filteredCities = remember(selectedGov, customLocationInput, isArabic) {
+        val filteredEntries = remember(selectedGov, customLocationInput, isArabic) {
             val q = customLocationInput.trim()
             if (q.isBlank()) {
-                selectedGov.cities
+                selectedGov.cities.map { city -> selectedGov to city }
             } else {
                 EgyptLocationsCatalog.governorates.flatMap { gov ->
                     gov.cities.map { city -> gov to city }
@@ -1844,7 +1789,7 @@ fun PhotoEditorDialog(
                         city.nameEn.contains(q, ignoreCase = true) ||
                         gov.nameAr.contains(q, ignoreCase = true) ||
                         gov.nameEn.contains(q, ignoreCase = true)
-                }.map { it.second }
+                }
             }
         }
         AlertDialog(
@@ -1882,16 +1827,12 @@ fun PhotoEditorDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 190.dp)
+                            .heightIn(min = 180.dp, max = 260.dp)
                     ) {
-                        items(filteredCities, key = { "${selectedGov.id}_${it.nameEn}_${it.lat}_${it.lon}" }) { city ->
+                        items(filteredEntries, key = { (gov, city) -> "${gov.id}_${city.nameEn}_${city.lat}_${city.lon}" }) { (gov, city) ->
                             val cityLabel = if (isArabic) city.nameAr else city.nameEn
-                            val fullPlace = if (customLocationInput.isBlank()) {
-                                val govLabel = if (isArabic) selectedGov.nameAr else selectedGov.nameEn
-                                "$cityLabel، $govLabel"
-                            } else {
-                                cityLabel
-                            }
+                            val govLabel = if (isArabic) gov.nameAr else gov.nameEn
+                            val fullPlace = "$cityLabel، $govLabel"
                             OutlinedButton(
                                 onClick = {
                                     pushUndoCheckpoint()
@@ -1909,10 +1850,9 @@ fun PhotoEditorDialog(
                 }
             },
             confirmButton = {
-                Button(
+                CircularConfirmButton(
+                    text = saveText,
                     enabled = customLocationInput.isNotBlank(),
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         pushUndoCheckpoint()
                         val created = LocationStickerItem(locationName = customLocationInput.trim())
@@ -1920,7 +1860,7 @@ fun PhotoEditorDialog(
                         selectedStickerId = created.id
                         showLocationDialog = false
                     }
-                ) { Text(saveText) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(

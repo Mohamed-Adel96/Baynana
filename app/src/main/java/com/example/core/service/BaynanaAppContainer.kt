@@ -47,6 +47,8 @@ import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.SocialLinkItem
+import com.example.ui.i18n.EgyptianArabicStrings
+import com.example.ui.i18n.EnglishStrings
 import com.example.ui.theme.ThemeMode
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -61,6 +63,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -105,6 +109,7 @@ class BaynanaAppContainer(application: Application) {
     private var lockCheckedOnce: Boolean = false
 
     val recordingLock = Any()
+    private val milestoneSyncMutex = Mutex()
     private val firedSessionAlerts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     val webPortal: LocalWebPortalServer = LocalWebPortalServer(
@@ -490,17 +495,18 @@ class BaynanaAppContainer(application: Application) {
             runCatching {
                 combine(
                     prefsStore.settingsFlow
-                        .map { (it.webAccessEnabled || it.isPaired) && it.onboardingCompleted }
+                        .map { it.webAccessEnabled && it.onboardingCompleted }
                         .distinctUntilChanged(),
                     p2p.state.map { it.isScreenSharing }.distinctUntilChanged()
-                ) { bgKeepAlive, screenSharing ->
-                    bgKeepAlive || screenSharing
+                ) { webRunning, screenSharing ->
+                    webRunning || screenSharing
                 }.distinctUntilChanged().collect { shouldRunForeground ->
                     runCatching {
                         if (shouldRunForeground) {
                             BaynanaBackgroundService.ensureStarted(appContext)
                         } else {
                             BaynanaBackgroundService.stop(appContext)
+                            notificationHelper.cancelBackgroundServiceNotification()
                         }
                     }
                 }
@@ -539,20 +545,7 @@ class BaynanaAppContainer(application: Application) {
                         val keyguard = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                         val power = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
                         val deviceLockedOrOff = (keyguard?.isKeyguardLocked == true) || (power?.isInteractive == false)
-                        if (deviceLockedOrOff) {
-                            notificationHelper.cancelIncomingCallNotification()
-                            runCatching {
-                                val intent = Intent(appContext, MainActivity::class.java).apply {
-                                    addFlags(
-                                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                            Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                    )
-                                    putExtra("extra_incoming_call", true)
-                                }
-                                appContext.startActivity(intent)
-                            }
-                        } else if (!isAppForeground.value) {
+                        if (deviceLockedOrOff || !isAppForeground.value) {
                             val partnerLabel = settingsSnapshot.partnerCustomNickname
                                 .ifBlank { settingsSnapshot.partnerNickname }
                                 .ifBlank { settingsSnapshot.partnerName }
@@ -562,6 +555,19 @@ class BaynanaAppContainer(application: Application) {
                                 isVideo = isVideo,
                                 isArabic = isArabicNow()
                             )
+                            if (deviceLockedOrOff && !com.example.CallActivity.isActivityActive.value) {
+                                runCatching {
+                                    val intent = Intent(appContext, com.example.CallActivity::class.java).apply {
+                                        addFlags(
+                                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                        )
+                                        putExtra(BaynanaNotificationHelper.EXTRA_INCOMING_CALL, true)
+                                    }
+                                    appContext.startActivity(intent)
+                                }
+                            }
                         } else {
                             notificationHelper.cancelIncomingCallNotification()
                         }
@@ -587,41 +593,164 @@ class BaynanaAppContainer(application: Application) {
                 }
                 lockCheckedOnce = true
             }
+            var lastWeatherFetchMs = 0L
+            var lastWeatherLocKey = ""
+            var lastMilestoneDay = Long.MIN_VALUE
             while (isActive) {
                 runCatching {
                     val cur = prefsStore.settingsFlow.first()
                     if (cur.onboardingCompleted) {
-                        val prevTemp = cur.myWeatherTempC
-                        val prevMax = cur.myWeatherMaxC
-                        val prevMin = cur.myWeatherMinC
-                        val prevCond = cur.myWeatherCondition
-                        val prevEmoji = cur.myWeather
-                        val snap = EgyptWeatherService.fetchLiveWeather(cur.myGovernorate, cur.myCity)
-                        if (snap != null) {
-                            prefsStore.updateLiveWeather(
-                                emoji = snap.emoji,
-                                tempC = snap.tempCelsius,
-                                tempMaxC = snap.tempMaxCelsius,
-                                tempMinC = snap.tempMinCelsius,
-                                condition = snap.conditionAr
-                            )
-                            val latest = prefsStore.settingsFlow.first()
-                            val changed = prevTemp != snap.tempCelsius ||
-                                prevMax != snap.tempMaxCelsius ||
-                                prevMin != snap.tempMinCelsius ||
-                                prevCond != snap.conditionAr ||
-                                prevEmoji != snap.emoji
-                            if (changed && (latest.isPaired || p2p.state.value.isVerifiedSession)) {
-                                pushProfilePacket(latest)
+                        val now = System.currentTimeMillis()
+                        val fg = isAppForeground.value
+                        val locKey = "${cur.myGovernorate}|${cur.myCity}"
+                        val weatherCooldownMs = if (fg) 15 * 60_000L else 45 * 60_000L
+                        val shouldFetchWeather = lastWeatherFetchMs == 0L ||
+                            locKey != lastWeatherLocKey ||
+                            (now - lastWeatherFetchMs) >= weatherCooldownMs
+                        if (shouldFetchWeather) {
+                            val prevTemp = cur.myWeatherTempC
+                            val prevMax = cur.myWeatherMaxC
+                            val prevMin = cur.myWeatherMinC
+                            val prevCond = cur.myWeatherCondition
+                            val prevEmoji = cur.myWeather
+                            val snap = EgyptWeatherService.fetchLiveWeather(cur.myGovernorate, cur.myCity)
+                            if (snap != null) {
+                                lastWeatherFetchMs = now
+                                lastWeatherLocKey = locKey
+                                prefsStore.updateLiveWeather(
+                                    emoji = snap.emoji,
+                                    tempC = snap.tempCelsius,
+                                    tempMaxC = snap.tempMaxCelsius,
+                                    tempMinC = snap.tempMinCelsius,
+                                    condition = snap.conditionAr
+                                )
+                                val latest = prefsStore.settingsFlow.first()
+                                val changed = prevTemp != snap.tempCelsius ||
+                                    prevMax != snap.tempMaxCelsius ||
+                                    prevMin != snap.tempMinCelsius ||
+                                    prevCond != snap.conditionAr ||
+                                    prevEmoji != snap.emoji
+                                if (changed && (latest.isPaired || p2p.state.value.isVerifiedSession)) {
+                                    pushProfilePacket(latest)
+                                }
                             }
                         }
                         checkDueRemindersAndScheduledLetters()
+                        val todayDay = EpochDayUtils.localTodayEpochDay(nowMillis = now)
+                        if (todayDay != lastMilestoneDay) {
+                            lastMilestoneDay = todayDay
+                            sync100DayMilestones(cur)
+                        }
                     }
                 }
-                delay(60_000L)
+                delay(if (isAppForeground.value) 60_000L else 120_000L)
             }
         }
+        appScope.launch(Dispatchers.IO) {
+            prefsStore.settingsFlow
+                .map { Triple(it.isPaired, it.lastPairedAt, it.languageMode) }
+                .distinctUntilChanged()
+                .collect {
+                    runCatching {
+                        val cur = prefsStore.settingsFlow.first()
+                        sync100DayMilestones(cur)
+                    }
+                }
+        }
         p2p.startLocalServices()
+    }
+
+    suspend fun sync100DayMilestones(settings: AppSettings) {
+        milestoneSyncMutex.withLock {
+            val allItems = db.calendarDao().getAllItems()
+            val milestoneItems = allItems.filter { it.id.startsWith("milestone_together_") }
+            if (!settings.isPaired || settings.lastPairedAt <= 0L) {
+                if (milestoneItems.isNotEmpty()) {
+                    milestoneItems.forEach { old ->
+                        db.calendarDao().deleteById(old.id)
+                        p2p.sendEncryptedAction(
+                            P2pSessionManager.ACTION_CALENDAR_DELETE,
+                            old.id,
+                            deletePayloadAdapter.toJson(DeleteSyncPayload(old.id))
+                        )
+                    }
+                }
+                return@withLock
+            }
+            val currentMilestone = EpochDayUtils.computeCurrent100DayMilestone(settings.lastPairedAt)
+            if (currentMilestone == null) {
+                milestoneItems.forEach { old ->
+                    db.calendarDao().deleteById(old.id)
+                    p2p.sendEncryptedAction(
+                        P2pSessionManager.ACTION_CALENDAR_DELETE,
+                        old.id,
+                        deletePayloadAdapter.toJson(DeleteSyncPayload(old.id))
+                    )
+                }
+                return@withLock
+            }
+            val targetId = "milestone_together_$currentMilestone"
+            milestoneItems.filter { it.id != targetId }.forEach { old ->
+                db.calendarDao().deleteById(old.id)
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_CALENDAR_DELETE,
+                    old.id,
+                    deletePayloadAdapter.toJson(DeleteSyncPayload(old.id))
+                )
+            }
+            if (allItems.none { it.id == targetId }) {
+                val anchorEpoch = EpochDayUtils.millisToLocalEpochDay(settings.lastPairedAt)
+                val arabic = isArabicNow()
+                val title = if (arabic) {
+                    "${EgyptianArabicStrings.togetherForDays} $currentMilestone ${EgyptianArabicStrings.dayLabel}"
+                } else {
+                    "${EnglishStrings.togetherForDays} $currentMilestone ${EnglishStrings.dayLabel}"
+                }
+                val notes = if (arabic) {
+                    "ذكرى مرور $currentMilestone يوم معاً 💞"
+                } else {
+                    "Celebrating $currentMilestone days together 💞"
+                }
+                val now = System.currentTimeMillis()
+                db.calendarDao().clearHomePins()
+                val entity = CalendarItemEntity(
+                    id = targetId,
+                    kind = "SPECIAL_DAY",
+                    title = title,
+                    notes = notes,
+                    epochDay = anchorEpoch,
+                    timeMinutes = 0,
+                    alertMinutes = -1,
+                    countFromDayOne = false,
+                    repeatAnnually = false,
+                    showOnHome = true,
+                    colorTag = "rose",
+                    createdAt = settings.lastPairedAt,
+                    updatedAt = now
+                )
+                db.calendarDao().upsert(entity)
+                val payload = CalendarSyncPayload(
+                    id = targetId,
+                    kind = "SPECIAL_DAY",
+                    title = title,
+                    notes = notes,
+                    epochDay = anchorEpoch,
+                    timeMinutes = 0,
+                    alertMinutes = -1,
+                    countFromDayOne = false,
+                    repeatAnnually = false,
+                    showOnHome = true,
+                    colorTag = "rose",
+                    createdAt = settings.lastPairedAt,
+                    updatedAt = now
+                )
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_CALENDAR,
+                    targetId,
+                    calendarPayloadAdapter.toJson(payload)
+                )
+            }
+        }
     }
 
     fun latestSettingsSnapshot(): AppSettings = settingsSnapshot

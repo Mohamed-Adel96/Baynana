@@ -18,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -30,6 +31,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,17 +48,17 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -113,6 +115,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -120,6 +123,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -143,6 +148,7 @@ import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.BaynanaViewModel
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.EgyptianArabicStrings
 import com.example.ui.i18n.EnglishStrings
@@ -228,6 +234,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applyImmersiveStatusBar()
         handleLaunchIntent(intent)
         setContent {
             BaynanaRootApp(
@@ -240,6 +247,33 @@ class MainActivity : FragmentActivity() {
                 }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyImmersiveStatusBar()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveStatusBar()
+        }
+    }
+
+    private fun applyImmersiveStatusBar() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+        }
+        val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+        ctrl.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        ctrl.hide(WindowInsetsCompat.Type.statusBars())
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -380,25 +414,17 @@ fun BaynanaRootApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val isCallActivityActive by CallActivity.isActivityActive.collectAsStateWithLifecycle()
     val isCallActiveOrRinging = p2pState.callStatus == VoiceCallStatus.INCOMING_RINGING ||
         p2pState.callStatus == VoiceCallStatus.OUTGOING_RINGING ||
         p2pState.callStatus == VoiceCallStatus.ACTIVE
 
     LaunchedEffect(isCallActiveOrRinging) {
         val act = context as? android.app.Activity ?: return@LaunchedEffect
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            act.setShowWhenLocked(isCallActiveOrRinging)
-            act.setTurnScreenOn(isCallActiveOrRinging)
-        }
-        @Suppress("DEPRECATION")
-        val flags = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            } else 0
         if (isCallActiveOrRinging) {
-            act.window.addFlags(flags)
+            act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
-            act.window.clearFlags(flags)
+            act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -639,6 +665,9 @@ fun BaynanaRootApp(
                 SideEffect {
                     val win = (hostView.context as? Activity)?.window ?: return@SideEffect
                     val ctrl = WindowCompat.getInsetsController(win, hostView)
+                    ctrl.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    ctrl.hide(WindowInsetsCompat.Type.statusBars())
                     ctrl.isAppearanceLightStatusBars = lightStatusIcons
                     ctrl.isAppearanceLightNavigationBars = (activeThemeVariant == AppThemeVariant.LIGHT)
                 }
@@ -691,53 +720,81 @@ fun BaynanaRootApp(
                         )
                     }
                     !settings.onboardingCompleted -> {
-                        when (onboardingStep) {
-                            OnboardingStep.WALKTHROUGH -> {
-                                OnboardingWalkthroughScreen(
-                                    strings = strings,
-                                    isArabic = isArabic,
-                                    onContinueToProfileSetup = { onboardingStep = OnboardingStep.CHOICE }
-                                )
-                            }
-                            OnboardingStep.CHOICE -> {
-                                BackHandler { onboardingStep = OnboardingStep.WALKTHROUGH }
-                                OnboardingChoiceScreen(
-                                    strings = strings,
-                                    isArabic = isArabic,
-                                    onChooseProfileSetup = { onboardingStep = OnboardingStep.PROFILE_SETUP },
-                                    onImportBackup = { uri, pass, onResult ->
-                                        vm.restoreEncryptedBackup(
-                                            uri = uri,
-                                            password = pass,
-                                            donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
-                                            errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file",
-                                            markOnboarded = true,
-                                            onResult = onResult
-                                        )
-                                    },
-                                    onImportSuccessNavigateToPairing = {
-                                        showInitialPairingFlow = true
+                        val onboardingForwardState = remember { mutableStateOf(true) }
+                        AnimatedContent(
+                            targetState = onboardingStep,
+                            transitionSpec = {
+                                val forward = onboardingForwardState.value
+                                val enter = slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { w ->
+                                    if (forward) -w else w
+                                } + fadeIn(tween(180))
+                                val exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { w ->
+                                    if (forward) w else -w
+                                } + fadeOut(tween(180))
+                                enter togetherWith exit
+                            },
+                            label = "onboarding_step_transition"
+                        ) { step ->
+                            when (step) {
+                                OnboardingStep.WALKTHROUGH -> {
+                                    OnboardingWalkthroughScreen(
+                                        strings = strings,
+                                        isArabic = isArabic,
+                                        onContinueToProfileSetup = {
+                                            onboardingForwardState.value = true
+                                            onboardingStep = OnboardingStep.CHOICE
+                                        }
+                                    )
+                                }
+                                OnboardingStep.CHOICE -> {
+                                    BackHandler {
+                                        onboardingForwardState.value = false
+                                        onboardingStep = OnboardingStep.WALKTHROUGH
                                     }
-                                )
-                            }
-                            OnboardingStep.PROFILE_SETUP -> {
-                                BackHandler { onboardingStep = OnboardingStep.CHOICE }
-                                ProfileSetupScreen(
-                                    strings = strings,
-                                    isArabic = isArabic,
-                                    onDone = { myName, gender, age, birthdayEpochDay, governorate, city, avatarUri ->
-                                        vm.completeProfileSetup(
-                                            myName = myName,
-                                            gender = gender,
-                                            age = age,
-                                            birthdayEpochDay = birthdayEpochDay,
-                                            governorate = governorate,
-                                            city = city,
-                                            avatarUri = avatarUri
-                                        )
-                                        showInitialPairingFlow = true
+                                    OnboardingChoiceScreen(
+                                        strings = strings,
+                                        isArabic = isArabic,
+                                        onChooseProfileSetup = {
+                                            onboardingForwardState.value = true
+                                            onboardingStep = OnboardingStep.PROFILE_SETUP
+                                        },
+                                        onImportBackup = { uri, pass, onResult ->
+                                            vm.restoreEncryptedBackup(
+                                                uri = uri,
+                                                password = pass,
+                                                donePrefix = if (isArabic) "اترجعت البيانات:" else "Restored items:",
+                                                errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file",
+                                                markOnboarded = true,
+                                                onResult = onResult
+                                            )
+                                        },
+                                        onImportSuccessNavigateToPairing = {
+                                            showInitialPairingFlow = true
+                                        }
+                                    )
+                                }
+                                OnboardingStep.PROFILE_SETUP -> {
+                                    BackHandler {
+                                        onboardingForwardState.value = false
+                                        onboardingStep = OnboardingStep.CHOICE
                                     }
-                                )
+                                    ProfileSetupScreen(
+                                        strings = strings,
+                                        isArabic = isArabic,
+                                        onDone = { myName, gender, age, birthdayEpochDay, governorate, city, avatarUri ->
+                                            vm.completeProfileSetup(
+                                                myName = myName,
+                                                gender = gender,
+                                                age = age,
+                                                birthdayEpochDay = birthdayEpochDay,
+                                                governorate = governorate,
+                                                city = city,
+                                                avatarUri = avatarUri
+                                            )
+                                            showInitialPairingFlow = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -785,6 +842,7 @@ fun BaynanaRootApp(
                         val navController = rememberNavController()
                         val navBackStackEntry by navController.currentBackStackEntryAsState()
                         val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
+                        val navForwardState = remember { mutableStateOf(true) }
 
                         LaunchedEffect(currentRoute) {
                             if (currentRoute != ROUTE_HOME) {
@@ -809,6 +867,7 @@ fun BaynanaRootApp(
 
                         val navigateToTab: (String) -> Unit = { route ->
                             if (currentRoute != route) {
+                                navForwardState.value = true
                                 vm.playSound(AppSoundEffect.TAB_SWITCH)
                                 navController.navigate(route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
@@ -820,12 +879,22 @@ fun BaynanaRootApp(
                             }
                         }
 
+                        val navigateForward: (String) -> Unit = { route ->
+                            navForwardState.value = true
+                            navController.navigate(route)
+                        }
+
+                        val popBackNav: () -> Unit = {
+                            navForwardState.value = false
+                            navController.popBackStack()
+                        }
+
                         LaunchedEffect(pendingOpenRoute, pendingIncomingCall) {
                             val reqRoute = pendingOpenRoute ?: if (pendingIncomingCall) ROUTE_HOME else null
                             if (!reqRoute.isNullOrBlank()) {
                                 when (reqRoute.lowercase(Locale.US)) {
-                                    "love_letters", "letter" -> navController.navigate(ROUTE_LOVE_LETTERS)
-                                    "notifications" -> navController.navigate(ROUTE_NOTIFICATIONS)
+                                    "love_letters", "letter" -> navigateForward(ROUTE_LOVE_LETTERS)
+                                    "notifications" -> navigateForward(ROUTE_NOTIFICATIONS)
                                     "chat" -> navigateToTab(ROUTE_CHAT)
                                     "memories", "notes" -> navigateToTab(ROUTE_MEMORIES)
                                     "calendar" -> navigateToTab(ROUTE_CALENDAR)
@@ -854,11 +923,17 @@ fun BaynanaRootApp(
                                 !showPairingSheet &&
                                 !partnerDisconnectPrompt
                         ) {
+                            navForwardState.value = false
                             if (!navController.popBackStack(ROUTE_HOME, inclusive = false)) {
-                                navigateToTab(ROUTE_HOME)
-                            } else {
-                                vm.playSound(AppSoundEffect.TAB_SWITCH)
+                                navController.navigate(ROUTE_HOME) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
+                            vm.playSound(AppSoundEffect.TAB_SWITCH)
                         }
 
                         BackHandler(
@@ -878,7 +953,7 @@ fun BaynanaRootApp(
                                 !(isHomeShowcaseMode && currentRoute == ROUTE_HOME)
 
                             Scaffold(
-                                contentWindowInsets = WindowInsets.safeDrawing,
+                                contentWindowInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout),
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 bottomBar = {
                                     if (!useRail && showNavChrome && !(currentRoute == ROUTE_CHAT && imeVisible)) {
@@ -928,14 +1003,6 @@ fun BaynanaRootApp(
                                     }
                                 }
                                 Box(modifier = Modifier.fillMaxSize()) {
-                                    if (!isHomeShowcaseMode) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .windowInsetsTopHeight(WindowInsets.statusBars)
-                                                .background(MaterialTheme.colorScheme.surface)
-                                        )
-                                    }
                                     Row(
                                         modifier = contentModifier
                                     ) {
@@ -971,27 +1038,31 @@ fun BaynanaRootApp(
                                             navController = navController,
                                             startDestination = ROUTE_HOME,
                                             enterTransition = {
+                                                val forward = navForwardState.value
                                                 slideInHorizontally(
-                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
-                                                    initialOffsetX = { fullWidth -> -fullWidth }
+                                                    animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                                    initialOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth }
                                                 ) + fadeIn(tween(180))
                                             },
                                             exitTransition = {
+                                                val forward = navForwardState.value
                                                 slideOutHorizontally(
-                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
-                                                    targetOffsetX = { fullWidth -> fullWidth / 3 }
+                                                    animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                                    targetOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth }
                                                 ) + fadeOut(tween(180))
                                             },
                                             popEnterTransition = {
+                                                val forward = navForwardState.value
                                                 slideInHorizontally(
-                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
-                                                    initialOffsetX = { fullWidth -> fullWidth }
+                                                    animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                                    initialOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth }
                                                 ) + fadeIn(tween(180))
                                             },
                                             popExitTransition = {
+                                                val forward = navForwardState.value
                                                 slideOutHorizontally(
-                                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
-                                                    targetOffsetX = { fullWidth -> -fullWidth }
+                                                    animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                                    targetOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth }
                                                 ) + fadeOut(tween(180))
                                             },
                                             modifier = Modifier.weight(1f)
@@ -1016,16 +1087,17 @@ fun BaynanaRootApp(
                                                     activeHeartBurstId = maxOf(System.currentTimeMillis(), activeHeartBurstId + 1L)
                                                 },
                                                 onOpenLoveLetters = {
-                                                    navController.navigate(ROUTE_LOVE_LETTERS)
+                                                    navigateForward(ROUTE_LOVE_LETTERS)
                                                 },
                                                 onStartVoiceCall = triggerVoiceCall,
                                                 onStartVideoCall = triggerVideoCall,
-                                                onOpenCallLog = { navController.navigate(ROUTE_CALL_LOG) },
+                                                onOpenCallLog = { navigateForward(ROUTE_CALL_LOG) },
                                                 onOpenCalendarTab = { navigateToTab(ROUTE_CALENDAR) },
                                                 onPinSpecialDay = vm::pinSpecialDayToHome,
                                                 onAddCoverPhotos = vm::addHomeCoverUris,
                                                 onSaveEditedCover = vm::saveEditedHomeCover,
                                                 onRemoveCoverPhoto = vm::removeHomeCover,
+                                                onRemoveCoverPhotos = vm::removeHomeCovers,
                                                 onSetCoverMode = vm::setHomeCoverMode,
                                                 onSetFloatingHearts = vm::setFloatingHomeHearts,
                                                 onClearPendingHeartPulse = vm::clearPendingHeartPulseForHome,
@@ -1042,12 +1114,12 @@ fun BaynanaRootApp(
                                                 onClearNotifications = vm::clearNotifications,
                                                 onMarkNotificationsRead = vm::markNotificationsRead,
                                                 onOpenNotifications = {
-                                                    navController.navigate(ROUTE_NOTIFICATIONS)
+                                                    navigateForward(ROUTE_NOTIFICATIONS)
                                                 },
                                                 onOpenNotification = { notif ->
                                                     when (notif.kind.lowercase(Locale.US)) {
                                                         "chat" -> navigateToTab(ROUTE_CHAT)
-                                                        "letter" -> navController.navigate(ROUTE_LOVE_LETTERS)
+                                                        "letter" -> navigateForward(ROUTE_LOVE_LETTERS)
                                                         "memory", "note" -> navigateToTab(ROUTE_MEMORIES)
                                                         "calendar" -> navigateToTab(ROUTE_CALENDAR)
                                                         "profile", "system" -> navigateToTab(ROUTE_PROFILE)
@@ -1113,7 +1185,7 @@ fun BaynanaRootApp(
                                                 onUpdateChatToggles = vm::setChatToggles,
                                                 onToggleStickerPack = vm::toggleStickerPack,
                                                 onTypingChanged = vm::sendTyping,
-                                                onOpenFavoritesScreen = { navController.navigate(ROUTE_FAVORITES) }
+                                                onOpenFavoritesScreen = { navigateForward(ROUTE_FAVORITES) }
                                             )
                                         }
 
@@ -1183,7 +1255,7 @@ fun BaynanaRootApp(
                                                 },
                                                 onSelectCustomRingtone = vm::setCustomRingtoneFromUri,
                                                 onResetCustomRingtone = { vm.setCustomRingtoneFromUri(null) },
-                                                onOpenUnpairScreen = { navController.navigate(ROUTE_UNPAIR_CHOICE) },
+                                                onOpenUnpairScreen = { navigateForward(ROUTE_UNPAIR_CHOICE) },
                                                 onExportEncryptedBackup = { uri, pass ->
                                                     vm.exportEncryptedBackup(
                                                         uri = uri,
@@ -1248,7 +1320,7 @@ fun BaynanaRootApp(
                                         }
 
                                         composable(ROUTE_LOVE_LETTERS) {
-                                            BackHandler { navController.popBackStack() }
+                                            BackHandler { popBackNav() }
                                             LoveLettersScreen(
                                                 strings = strings,
                                                 isArabic = isArabic,
@@ -1257,12 +1329,12 @@ fun BaynanaRootApp(
                                                 onSendLetter = vm::sendLoveLetter,
                                                 onMarkOpened = vm::markLetterOpened,
                                                 onDeleteLetters = vm::deleteLoveLetters,
-                                                onBack = { navController.popBackStack() }
+                                                onBack = { popBackNav() }
                                             )
                                         }
 
                                         composable(ROUTE_CALL_LOG) {
-                                            BackHandler { navController.popBackStack() }
+                                            BackHandler { popBackNav() }
                                             CallLogScreen(
                                                 strings = strings,
                                                 isArabic = isArabic,
@@ -1278,12 +1350,12 @@ fun BaynanaRootApp(
                                                     if (isVideo) triggerVideoCall() else triggerVoiceCall()
                                                 },
                                                 onDeleteCallLogs = vm::deleteCallLogs,
-                                                onBack = { navController.popBackStack() }
+                                                onBack = { popBackNav() }
                                             )
                                         }
 
                                         composable(ROUTE_FAVORITES) {
-                                            BackHandler { navController.popBackStack() }
+                                            BackHandler { popBackNav() }
                                             ChatFavoritesScreen(
                                                 strings = strings,
                                                 isArabic = isArabic,
@@ -1299,23 +1371,32 @@ fun BaynanaRootApp(
                                                         text = sticker.emoji,
                                                         stickerId = sticker.id
                                                     )
-                                                    navController.popBackStack()
+                                                    popBackNav()
                                                 },
                                                 onDeleteBatchMediaItems = vm::deleteBatchMediaItems,
-                                                onBack = { navController.popBackStack() }
+                                                onBack = { popBackNav() }
                                             )
                                         }
 
                                         composable(ROUTE_NOTIFICATIONS) {
-                                            BackHandler { navController.popBackStack() }
+                                            BackHandler { popBackNav() }
                                             val mainSpecial = remember(calendarItems) {
                                                 calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" && it.showOnHome }
                                                     ?: calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" }
                                             }
                                             val todayEpoch = EpochDayUtils.localTodayEpochDay()
-                                            val counterText = remember(mainSpecial, settings.lastPairedAt, todayEpoch, strings) {
+                                            val counterText = remember(mainSpecial, settings.isPaired, settings.lastPairedAt, todayEpoch, strings) {
                                                 if (mainSpecial == null) {
-                                                    "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                                                    val fullDays = if (settings.isPaired && settings.lastPairedAt > 0L) {
+                                                        EpochDayUtils.computeElapsedFullDays24h(settings.lastPairedAt)
+                                                    } else {
+                                                        0L
+                                                    }
+                                                    when {
+                                                        fullDays < 1L -> ""
+                                                        fullDays == 1L -> strings.togetherOneDayLabel
+                                                        else -> "${strings.togetherForDays} $fullDays ${strings.dayLabel}"
+                                                    }
                                                 } else {
                                                     val rawAnchor = mainSpecial.createdAt.takeIf { it > 0L }
                                                         ?: settings.lastPairedAt.takeIf { it > 0L }
@@ -1335,7 +1416,8 @@ fun BaynanaRootApp(
                                                     when {
                                                         state.isCountdown && state.isToday -> strings.todayCountdownLabel
                                                         state.isCountdown -> "${strings.daysLeftPrefix} ${state.days} ${strings.dayLabel}"
-                                                        state.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                                                        state.days <= 0L -> ""
+                                                        state.days == 1L -> strings.togetherOneDayLabel
                                                         else -> "${strings.togetherForDays} ${state.days} ${strings.dayLabel}"
                                                     }
                                                 }
@@ -1348,10 +1430,11 @@ fun BaynanaRootApp(
                                                 specialDayTitle = mainSpecial?.title ?: strings.homeGreetingDefault,
                                                 dayCounterText = counterText,
                                                 onOpenNotification = { notif ->
+                                                    navForwardState.value = true
                                                     navController.popBackStack()
                                                     when (notif.kind.lowercase(Locale.US)) {
                                                         "chat" -> navigateToTab(ROUTE_CHAT)
-                                                        "letter" -> navController.navigate(ROUTE_LOVE_LETTERS)
+                                                        "letter" -> navigateForward(ROUTE_LOVE_LETTERS)
                                                         "memory", "note" -> navigateToTab(ROUTE_MEMORIES)
                                                         "calendar" -> navigateToTab(ROUTE_CALENDAR)
                                                         "profile", "system" -> navigateToTab(ROUTE_PROFILE)
@@ -1360,21 +1443,21 @@ fun BaynanaRootApp(
                                                 },
                                                 onClearAll = vm::clearNotifications,
                                                 onDeleteNotifications = vm::deleteNotifications,
-                                                onBack = { navController.popBackStack() }
+                                                onBack = { popBackNav() }
                                             )
                                         }
 
                                         composable(ROUTE_UNPAIR_CHOICE) {
-                                            BackHandler { navController.popBackStack() }
+                                            BackHandler { popBackNav() }
                                             UnpairChoiceFullScreen(
                                                 strings = strings,
                                                 onUnpairKeepLocalData = {
-                                                    navController.popBackStack()
+                                                    popBackNav()
                                                     vm.p2p.unpairKeepLocalData()
                                                     showInitialPairingFlow = true
                                                 },
                                                 onUnpairAndWipeAllData = {
-                                                    navController.popBackStack()
+                                                    popBackNav()
                                                     vm.disconnectAndWipeAllData {
                                                         onboardingStep = OnboardingStep.WALKTHROUGH
                                                         showInitialPairingFlow = false
@@ -1382,7 +1465,7 @@ fun BaynanaRootApp(
                                                         showPairingSuccessScreen = false
                                                     }
                                                 },
-                                                onBack = { navController.popBackStack() }
+                                                onBack = { popBackNav() }
                                             )
                                         }
                                         }
@@ -1405,41 +1488,43 @@ fun BaynanaRootApp(
                     testTag = "intro_heart_curtain_overlay"
                 )
 
-                // Full-screen encrypted voice & video call overlay
-                VoiceCallOverlay(
-                    strings = strings,
-                    partnerName = settings.partnerCustomNickname.ifBlank {
-                        formatNameWithNickname(
-                            settings.partnerName,
-                            settings.partnerNickname,
-                            if (isArabic) "شريكي" else "Partner"
-                        )
-                    },
-                    partnerAvatarPath = settings.partnerAvatarPath,
-                    isPartnerOnline = p2pState.isPartnerOnline,
-                    callStatus = p2pState.callStatus,
-                    callStartedAtMs = p2pState.callStartedAtMs,
-                    isVideoCall = p2pState.isVideoCall,
-                    isLocalVideoEnabled = p2pState.isLocalVideoEnabled,
-                    isRemoteVideoEnabled = p2pState.isRemoteVideoEnabled,
-                    isScreenSharing = p2pState.isScreenSharing,
-                    isFrontCamera = p2pState.isFrontCamera,
-                    remoteVideoFrame = remoteVideoFrame,
-                    isMuted = isMuted,
-                    isSpeakerOn = isSpeakerOn,
-                    onAnswer = answerVoiceCall,
-                    onEndOrReject = vm.p2p::endOrRejectVoiceCall,
-                    onToggleMute = vm.p2p.voiceCallEngine::toggleMute,
-                    onToggleSpeaker = vm.p2p.voiceCallEngine::toggleSpeaker,
-                    onToggleVideo = handleToggleCallVideo,
-                    onSwitchCamera = vm.p2p::switchCallCamera,
-                    onStartScreenShare = triggerScreenShare,
-                    onStopScreenShare = {
-                        BaynanaBackgroundService.stopScreenShare(context)
-                        vm.p2p.setScreenSharingActive(false)
-                    },
-                    onLocalVideoFrame = vm.p2p::sendVideoFrame
-                )
+                // Full-screen encrypted voice & video call overlay (when handled in-app)
+                if (!isCallActivityActive) {
+                    VoiceCallOverlay(
+                        strings = strings,
+                        partnerName = settings.partnerCustomNickname.ifBlank {
+                            formatNameWithNickname(
+                                settings.partnerName,
+                                settings.partnerNickname,
+                                if (isArabic) "شريكي" else "Partner"
+                            )
+                        },
+                        partnerAvatarPath = settings.partnerAvatarPath,
+                        isPartnerOnline = p2pState.isPartnerOnline,
+                        callStatus = p2pState.callStatus,
+                        callStartedAtMs = p2pState.callStartedAtMs,
+                        isVideoCall = p2pState.isVideoCall,
+                        isLocalVideoEnabled = p2pState.isLocalVideoEnabled,
+                        isRemoteVideoEnabled = p2pState.isRemoteVideoEnabled,
+                        isScreenSharing = p2pState.isScreenSharing,
+                        isFrontCamera = p2pState.isFrontCamera,
+                        remoteVideoFrame = remoteVideoFrame,
+                        isMuted = isMuted,
+                        isSpeakerOn = isSpeakerOn,
+                        onAnswer = answerVoiceCall,
+                        onEndOrReject = vm.p2p::endOrRejectVoiceCall,
+                        onToggleMute = vm.p2p.voiceCallEngine::toggleMute,
+                        onToggleSpeaker = vm.p2p.voiceCallEngine::toggleSpeaker,
+                        onToggleVideo = handleToggleCallVideo,
+                        onSwitchCamera = vm.p2p::switchCallCamera,
+                        onStartScreenShare = triggerScreenShare,
+                        onStopScreenShare = {
+                            BaynanaBackgroundService.stopScreenShare(context)
+                            vm.p2p.setScreenSharingActive(false)
+                        },
+                        onLocalVideoFrame = vm.p2p::sendVideoFrame
+                    )
+                }
 
                 // Sky-Rising "بحبك موت" + Multi-Heart Particle Celebration Overlay — never rendered during Splash/Video/Lock
                 if (isMainAppContentVisible) {
@@ -1487,18 +1572,14 @@ fun BaynanaRootApp(
                         title = { Text(strings.exitAppTitle) },
                         text = { Text(strings.exitAppBody) },
                         confirmButton = {
-                            Button(
+                            CircularConfirmButton(
+                                text = strings.exitAppConfirmBtn,
                                 onClick = {
                                     showExitConfirmDialog = false
                                     (context as? android.app.Activity)?.finish()
                                 },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .padding(horizontal = 4.dp)
-                                    .testTag("confirm_exit_app_btn")
-                            ) {
-                                Text(strings.exitAppConfirmBtn)
-                            }
+                                modifier = Modifier.testTag("confirm_exit_app_btn")
+                            )
                         },
                         dismissButton = {
                             CircularCancelButton(
@@ -1657,8 +1738,11 @@ fun BaynanaRootApp(
                                                     fontWeight = FontWeight.Bold,
                                                     letterSpacing = 6.sp
                                                 ),
+                                                textAlign = TextAlign.Center,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp)
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 14.dp, horizontal = 12.dp)
                                             )
                                         }
                                     }

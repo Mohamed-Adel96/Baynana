@@ -559,8 +559,14 @@ class AppPreferencesStore(private val context: Context) {
     }
 
     suspend fun removeHomeCoverEntry(coverId: String) {
+        removeHomeCoverEntries(listOf(coverId))
+    }
+
+    suspend fun removeHomeCoverEntries(coverIds: Collection<String>) {
+        val idSet = coverIds.toSet()
+        if (idSet.isEmpty()) return
         context.dataStore.edit {
-            val current = parseHomeCoverGallery(it[KEY_HOME_COVER_GALLERY]).filterNot { e -> e.id == coverId }
+            val current = parseHomeCoverGallery(it[KEY_HOME_COVER_GALLERY]).filterNot { e -> e.id in idSet }
             it[KEY_HOME_COVER_GALLERY] = coverGalleryAdapter.toJson(current)
             val fallback = current.lastOrNull()?.path
             if (fallback != null) {

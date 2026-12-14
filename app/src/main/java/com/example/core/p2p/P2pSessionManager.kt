@@ -39,11 +39,14 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -161,6 +164,8 @@ class P2pSessionManager(
     private val earlyE2eeBuffer = ArrayDeque<String>()
     private var autoReconnectJob: Job? = null
     private var peerObserverJob: Job? = null
+    private val reconnectWakeSignal = Channel<Unit>(capacity = Channel.CONFLATED)
+    @Volatile private var outboxMightHaveItems: Boolean = true
     @Volatile private var lastAutoAttemptMs: Long = 0L
     @Volatile private var lastVideoSentMs: Long = 0L
     @Volatile private var lastRemoteVideoSeq: Long = -1L
@@ -177,6 +182,33 @@ class P2pSessionManager(
     private val videoSendChannel = Channel<Pair<ByteArray, Long>>(
         capacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+
+    val wifiTransport: WifiP2pTransport = WifiP2pTransport(
+        context = context,
+        scope = scope,
+        onPacketReceived = { json -> handleIncomingRawPacket(json, TransportChannel.WIFI_LAN) },
+        onConnectionStateChanged = { connected, label ->
+            handleTransportState(TransportChannel.WIFI_LAN, connected, label)
+        },
+        onConnectionError = { err ->
+            _state.value = _state.value.copy(connectionError = err)
+        },
+        onServerListening = { ip, port ->
+            _state.value = _state.value.copy(
+                localIp = ip,
+                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
+                localPort = port
+            )
+        }
+    )
+
+    val voiceCallEngine = VoiceCallEngine(
+        context = context,
+        scope = scope,
+        onOutgoingAudioFrame = { pcmBase64, seq ->
+            sendVoiceAudioFrame(pcmBase64, seq)
+        }
     )
 
     init {
@@ -206,34 +238,27 @@ class P2pSessionManager(
                 transmitEncryptedInner(inner, key)
             }
         }
+        scope.launch {
+            _state
+                .map { it.callStatus != VoiceCallStatus.IDLE || it.isScreenSharing }
+                .distinctUntilChanged()
+                .collect { activeCallOrShare ->
+                    wifiTransport.setCallLowLatencyLock(activeCallOrShare)
+                }
+        }
+        scope.launch {
+            _state
+                .map { it.isConnected && it.isVerifiedSession }
+                .distinctUntilChanged()
+                .collect { verifiedConnected ->
+                    if (verifiedConnected) {
+                        wifiTransport.pauseDiscoveryForConnectedSession()
+                    } else if (isAppForegroundLocal || isPairingUiActive) {
+                        reconnectWakeSignal.trySend(Unit)
+                    }
+                }
+        }
     }
-
-    val wifiTransport: WifiP2pTransport = WifiP2pTransport(
-        context = context,
-        scope = scope,
-        onPacketReceived = { json -> handleIncomingRawPacket(json, TransportChannel.WIFI_LAN) },
-        onConnectionStateChanged = { connected, label ->
-            handleTransportState(TransportChannel.WIFI_LAN, connected, label)
-        },
-        onConnectionError = { err ->
-            _state.value = _state.value.copy(connectionError = err)
-        },
-        onServerListening = { ip, port ->
-            _state.value = _state.value.copy(
-                localIp = ip,
-                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
-                localPort = port
-            )
-        }
-    )
-
-    val voiceCallEngine = VoiceCallEngine(
-        context = context,
-        scope = scope,
-        onOutgoingAudioFrame = { pcmBase64, seq ->
-            sendVoiceAudioFrame(pcmBase64, seq)
-        }
-    )
 
     fun setPairingUiActive(active: Boolean) {
         isPairingUiActive = active
@@ -297,14 +322,22 @@ class P2pSessionManager(
     }
 
     private fun onNetworkTopologyChanged() {
+        wifiTransport.invalidateIpCache()
         scope.launch(Dispatchers.IO) {
             delay(400)
-            _state.value = _state.value.copy(
-                localIp = wifiTransport.getLocalIpv4Address(),
-                zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
-                localPort = wifiTransport.getListeningPort()
-            )
+            val newLocal = wifiTransport.getLocalIpv4Address()
+            val newZt = wifiTransport.getZeroTierIpv4Address()
+            val newPort = wifiTransport.getListeningPort()
+            val cur = _state.value
+            if (cur.localIp != newLocal || cur.zeroTierIp != newZt || cur.localPort != newPort) {
+                _state.value = cur.copy(
+                    localIp = newLocal,
+                    zeroTierIp = newZt,
+                    localPort = newPort
+                )
+            }
             if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
+                reconnectWakeSignal.trySend(Unit)
                 attemptAutoReconnectToPairedPartner(forceImmediate = true)
             }
         }
@@ -388,6 +421,7 @@ class P2pSessionManager(
                         )
                     }
                 } else if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
+                    reconnectWakeSignal.trySend(Unit)
                     attemptAutoReconnectToPairedPartner(forceImmediate = true)
                 }
             }
@@ -408,6 +442,11 @@ class P2pSessionManager(
                     key
                 )
             }
+            if (_state.value.isVerifiedSession || crypto.getSavedPartnerPublicKey() == null) {
+                wifiTransport.pauseDiscoveryForConnectedSession()
+            } else {
+                wifiTransport.releaseMulticastLock()
+            }
         }
     }
 
@@ -420,6 +459,7 @@ class P2pSessionManager(
                         _state.value.sasPrompt == null &&
                         crypto.getSavedPartnerPublicKey() != null
                     ) {
+                        reconnectWakeSignal.trySend(Unit)
                         attemptAutoReconnectToPairedPartner(forceImmediate = true)
                     }
                 }
@@ -430,7 +470,35 @@ class P2pSessionManager(
                 var offlineLoopCount = 0
                 var unverifiedTicks = 0
                 while (isActive) {
-                    delay(4_000)
+                    val cur = _state.value
+                    val hasSavedPartner = crypto.getSavedPartnerPublicKey() != null
+                    val inCall = cur.callStatus != VoiceCallStatus.IDLE
+                    val sleepMs = when {
+                        cur.isConnected && !cur.isVerifiedSession && cur.sasPrompt == null && hasSavedPartner -> 3_000L
+                        cur.isConnected && (isAppForegroundLocal || inCall) -> 15_000L
+                        cur.isConnected -> 45_000L
+                        !cur.isConnected && cur.sasPrompt == null && hasSavedPartner -> when {
+                            isPairingUiActive -> 4_000L
+                            isAppForegroundLocal -> when (offlineLoopCount) {
+                                0, 1 -> 5_000L
+                                2 -> 8_000L
+                                3 -> 12_000L
+                                else -> 15_000L
+                            }
+                            else -> when (offlineLoopCount) {
+                                0, 1 -> 15_000L
+                                2 -> 30_000L
+                                3 -> 45_000L
+                                else -> 60_000L
+                            }
+                        }
+                        else -> 30_000L
+                    }
+                    val wokenBySignal = withTimeoutOrNull(sleepMs) { reconnectWakeSignal.receive() } != null
+                    if (wokenBySignal && !_state.value.isConnected) {
+                        offlineLoopCount = 0
+                    }
+
                     if (_state.value.isConnected) {
                         offlineLoopCount = 0
                         if (!_state.value.isVerifiedSession &&
@@ -450,7 +518,12 @@ class P2pSessionManager(
                             unverifiedTicks = 0
                         }
                         val lastSeen = lastRemotePacketAtMs
-                        if (lastSeen > 0L && System.currentTimeMillis() - lastSeen > 35_000L) {
+                        val staleTimeoutMs = if (isAppForegroundLocal || _state.value.callStatus != VoiceCallStatus.IDLE) {
+                            45_000L
+                        } else {
+                            110_000L
+                        }
+                        if (lastSeen > 0L && System.currentTimeMillis() - lastSeen > staleTimeoutMs) {
                             wifiTransport.closeActiveSocket()
                             if (crypto.getSavedPartnerPublicKey() != null) {
                                 attemptAutoReconnectToPairedPartner(forceImmediate = true)
@@ -465,7 +538,7 @@ class P2pSessionManager(
                             val pingOk = sendRawJson(packetAdapter.toJson(pingPkt))
                             if (!pingOk && crypto.getSavedPartnerPublicKey() != null) {
                                 attemptAutoReconnectToPairedPartner(forceImmediate = true)
-                            } else if (_state.value.isVerifiedSession) {
+                            } else if (_state.value.isVerifiedSession && outboxMightHaveItems) {
                                 flushPendingOutbox()
                             }
                         }
@@ -474,20 +547,29 @@ class P2pSessionManager(
                     ) {
                         unverifiedTicks = 0
                         offlineLoopCount++
+                        val allowMulticast = isAppForegroundLocal || isPairingUiActive
                         if (!wifiTransport.isServerRunning()) {
                             val s = prefs.settingsFlow.first()
                             wifiTransport.startServerAndAdvertise(s.myDisplayName.ifBlank { Build.MODEL })
-                            wifiTransport.startDiscovery()
-                        } else if (offlineLoopCount % 5 == 0) {
-                            wifiTransport.startDiscovery()
+                            wifiTransport.startDiscovery(acquireMulticast = allowMulticast, forceRestart = true)
+                        } else if (!wifiTransport.isDiscovering() || (allowMulticast && offlineLoopCount % 4 == 0)) {
+                            wifiTransport.startDiscovery(acquireMulticast = allowMulticast, forceRestart = false)
                         }
-                        wifiTransport.sendDiscoveryBeaconBurst()
-                        _state.value = _state.value.copy(
-                            localIp = wifiTransport.getLocalIpv4Address(),
-                            zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
-                            localPort = wifiTransport.getListeningPort()
-                        )
-                        attemptAutoReconnectToPairedPartner(forceImmediate = false)
+                        if (allowMulticast || offlineLoopCount % 2 == 1) {
+                            wifiTransport.sendDiscoveryBeaconBurst()
+                        }
+                        val newIp = wifiTransport.getLocalIpv4Address()
+                        val newZt = wifiTransport.getZeroTierIpv4Address()
+                        val newPort = wifiTransport.getListeningPort()
+                        val latest = _state.value
+                        if (latest.localIp != newIp || latest.zeroTierIp != newZt || latest.localPort != newPort) {
+                            _state.value = latest.copy(
+                                localIp = newIp,
+                                zeroTierIp = newZt,
+                                localPort = newPort
+                            )
+                        }
+                        attemptAutoReconnectToPairedPartner(forceImmediate = wokenBySignal)
                     } else {
                         unverifiedTicks = 0
                     }
@@ -926,6 +1008,9 @@ class P2pSessionManager(
                 logCallHistoryRecord(prevState, endedByPartner = true)
                 _callEndedEvents.tryEmit(System.currentTimeMillis())
             }
+            if (crypto.getSavedPartnerPublicKey() != null) {
+                reconnectWakeSignal.trySend(Unit)
+            }
         }
     }
 
@@ -1137,6 +1222,7 @@ class P2pSessionManager(
                 } else {
                     jsonBody
                 }
+                outboxMightHaveItems = true
                 db.pendingSyncDao().enqueue(
                     PendingSyncEntity(
                         id = pendingId,
@@ -1148,6 +1234,7 @@ class P2pSessionManager(
                 )
             }
             if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
+                reconnectWakeSignal.trySend(Unit)
                 attemptAutoReconnectToPairedPartner(forceImmediate = true)
             }
         }
@@ -1169,6 +1256,11 @@ class P2pSessionManager(
         outboxMutex.withLock {
             val key = sessionKey ?: return
             val items = db.pendingSyncDao().getPending()
+            if (items.isEmpty()) {
+                outboxMightHaveItems = false
+                return
+            }
+            var allSent = true
             for (item in items) {
                 val isOffloaded = item.jsonBody.startsWith(PENDING_FILE_PREFIX)
                 val resolvedBody = if (isOffloaded) {
@@ -1188,8 +1280,12 @@ class P2pSessionManager(
                         runCatching { File(item.jsonBody.removePrefix(PENDING_FILE_PREFIX)).delete() }
                     }
                 } else {
+                    allSent = false
                     break
                 }
+            }
+            if (allSent) {
+                outboxMightHaveItems = false
             }
         }
     }

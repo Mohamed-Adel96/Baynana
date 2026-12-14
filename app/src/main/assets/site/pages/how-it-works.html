@@ -261,14 +261,15 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
 <section><div class="long">
  <h2>فتح التطبيق من الكمبيوتر</h2>
  <p>التطبيق بيدّيك رابط محلي على الواي فاي بتفتحه من أي متصفح على الكمبيوتر.</p>
- <ul><li>فعّل "فتح التطبيق من المتصفح" من الإعدادات.</li><li>افتح الرابط اللي بيظهر في التطبيق، وشكله كده:</li></ul>
- <div class="pre">http://192.168.1.15:7272</div>
+ <ul><li>فعّل "فتح التطبيق من المتصفح" من الإعدادات.</li><li>افتح الرابط اللي بيظهر في التطبيق بالظبط. شكله كده:</li></ul>
+ <div class="pre" id="myAddr">http://192.168.1.xx:7272</div>
+ <p class="note">ده العنوان الحقيقي بتاع موبايلك على الشبكة دلوقتي، وبيتغير من شبكة لشبكة.</p>
  <ul><li>التطبيق بيعرض كود من 5 أرقام. اكتبه في المتصفح خلال 3 دقايق.</li><li>الكود بيشتغل مرة واحدة بس.</li><li>تقدر تشوف الجلسات الشغالة وتقفلها في أي وقت.</li></ul>
  <h2>النسخ الاحتياطي</h2>
  <p>صدّروا الشات كملف TXT، أو اعملوا نسخة احتياطية مشفرة أوفلاين وانقلوها لجهاز جديد.</p>
 </div></section>
 </div>
-<section class="gallery-shots"><h2>شاشات الربط</h2><div class="shots"><figure class="shot"><div class="phone real"><img src="/site/link.webp" alt="الربط عن بعد (ZeroTier)" loading="lazy" data-full="/site/link.webp" width="480" height="1024"></div><figcaption>الربط عن بعد (ZeroTier)</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/wifi.webp" alt="الربط بالواي فاي" loading="lazy" data-full="/site/wifi.webp" width="480" height="1024"></div><figcaption>الربط بالواي فاي</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/qrcode.webp" alt="الربط بكود QR" loading="lazy" data-full="/site/qrcode.webp" width="480" height="1024"></div><figcaption>الربط بكود QR</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/verify.webp" alt="تأكيد أمان التشفير" loading="lazy" data-full="/site/verify.webp" width="480" height="1024"></div><figcaption>تأكيد أمان التشفير</figcaption></figure></div></section><section class="band"><div class="in close">
+<section class="gallery-shots"><div class="in"><h2>شاشات الربط</h2><div class="shots"><figure class="shot"><div class="phone real"><img src="/site/link.webp" alt="الربط عن بعد (ZeroTier)" loading="lazy" data-full="/site/link.webp" width="480" height="1024"></div><figcaption>الربط عن بعد (ZeroTier)</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/wifi.webp" alt="الربط بالواي فاي" loading="lazy" data-full="/site/wifi.webp" width="480" height="1024"></div><figcaption>الربط بالواي فاي</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/qrcode.webp" alt="الربط بكود QR" loading="lazy" data-full="/site/qrcode.webp" width="480" height="1024"></div><figcaption>الربط بكود QR</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/verify.webp" alt="تأكيد أمان التشفير" loading="lazy" data-full="/site/verify.webp" width="480" height="1024"></div><figcaption>تأكيد أمان التشفير</figcaption></figure></div></div></section><section class="band"><div class="in close">
  <img src="/sticker/ar/animated/064.webp" alt="" width="140" height="140">
  <h2>جاهزين تبدأوا مساحتكم؟</h2>
  <p class="lead">بيننا لاتنين بس.</p>
@@ -379,5 +380,6 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
 })();
 
 </script>
+<script>(function(){var e=document.getElementById("myAddr");if(e&&location.host){e.textContent=location.protocol+"//"+location.host;}})();</script>
 </body>
 </html>

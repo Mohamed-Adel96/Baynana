@@ -51,11 +51,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -79,7 +77,9 @@ import com.example.core.time.EpochDayUtils
 import com.example.core.time.HolidayCatalog
 import com.example.core.time.HolidayEntry
 import com.example.data.db.CalendarItemEntity
+import com.example.ui.components.BaynanaTabRow
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import java.text.SimpleDateFormat
@@ -157,10 +157,12 @@ fun CalendarScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(strings.eventsTab) })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(strings.specialDaysTab) })
-            }
+            BaynanaTabRow(
+                selectedTabIndex = selectedTab,
+                titles = listOf(strings.eventsTab, strings.specialDaysTab),
+                onSelectTab = { selectedTab = it },
+                tabTestTags = listOf("calendar_tab_events", "calendar_tab_special_days")
+            )
 
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
@@ -320,6 +322,7 @@ fun CalendarScreen(
                                         counterState.isCountdown && counterState.isToday -> strings.todayCountdownLabel
                                         counterState.isCountdown -> "${strings.daysLeftPrefix} ${counterState.days} ${strings.dayLabel}"
                                         counterState.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                                        counterState.days == 1L -> strings.togetherOneDayLabel
                                         else -> "${strings.togetherForDays} ${counterState.days} ${strings.dayLabel}"
                                     }
                                     Text(
@@ -385,7 +388,7 @@ fun CalendarScreen(
 
     if (showEditor) {
         val ex = editingItem
-        var kind by remember(ex) { mutableStateOf(ex?.kind ?: if (selectedTab == 0) "EVENT" else "SPECIAL_DAY") }
+        val kind = remember(ex, selectedTab) { ex?.kind ?: if (selectedTab == 0) "EVENT" else "SPECIAL_DAY" }
         var title by remember(ex) { mutableStateOf(ex?.title ?: "") }
         var notes by remember(ex) { mutableStateOf(ex?.notes ?: "") }
         var epochDay by remember(ex) { mutableLongStateOf(ex?.epochDay ?: (selectedEpochFilter ?: todayEpoch)) }
@@ -397,26 +400,21 @@ fun CalendarScreen(
         var showDatePicker by remember { mutableStateOf(false) }
         var showTimePicker by remember { mutableStateOf(false) }
 
+        val editorTitle = when {
+            ex != null && kind == "SPECIAL_DAY" -> strings.specialDaysTab
+            ex != null -> strings.eventsTab
+            kind == "SPECIAL_DAY" -> strings.addSpecialDayTitle
+            else -> strings.addEventTitle
+        }
+
         AlertDialog(
             onDismissRequest = { showEditor = false },
-            title = { Text(strings.addCalendarItem) },
+            title = { Text(editorTitle) },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = kind == "EVENT",
-                            onClick = { kind = "EVENT" },
-                            label = { Text(strings.eventsTab) }
-                        )
-                        FilterChip(
-                            selected = kind == "SPECIAL_DAY",
-                            onClick = { kind = "SPECIAL_DAY" },
-                            label = { Text(strings.specialDaysTab) }
-                        )
-                    }
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
@@ -485,6 +483,7 @@ fun CalendarScreen(
                             previewState.isCountdown && previewState.isToday -> strings.todayCountdownLabel
                             previewState.isCountdown -> "${strings.daysLeftPrefix} ${previewState.days} ${strings.dayLabel}"
                             previewState.days == 0L -> "${strings.togetherForDays} ${strings.lessThanOneDayLabel}"
+                            previewState.days == 1L -> strings.togetherOneDayLabel
                             else -> "${strings.togetherForDays} ${previewState.days} ${strings.dayLabel}"
                         }
                         Surface(
@@ -530,10 +529,9 @@ fun CalendarScreen(
                 }
             },
             confirmButton = {
-                Button(
+                CircularConfirmButton(
+                    text = strings.saveBtn,
                     enabled = title.isNotBlank(),
-                    shape = CircleShape,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                     onClick = {
                         onSaveItem(
                             ex?.id, kind, title, notes, epochDay,
@@ -541,7 +539,7 @@ fun CalendarScreen(
                         )
                         showEditor = false
                     }
-                ) { Text(strings.saveBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -556,14 +554,13 @@ fun CalendarScreen(
             DatePickerDialog(
                 onDismissRequest = { showDatePicker = false },
                 confirmButton = {
-                    Button(
-                        shape = CircleShape,
-                        modifier = Modifier.padding(horizontal = 4.dp),
+                    CircularConfirmButton(
+                        text = strings.saveBtn,
                         onClick = {
                             state.selectedDateMillis?.let { epochDay = EpochDayUtils.datePickerMillisToEpochDay(it) }
                             showDatePicker = false
                         }
-                    ) { Text(strings.saveBtn) }
+                    )
                 },
                 dismissButton = {
                     CircularCancelButton(
@@ -585,14 +582,13 @@ fun CalendarScreen(
                 title = { Text(strings.eventTimeLabel) },
                 text = { TimePicker(state = timeState) },
                 confirmButton = {
-                    Button(
-                        shape = CircleShape,
-                        modifier = Modifier.padding(horizontal = 4.dp),
+                    CircularConfirmButton(
+                        text = strings.saveBtn,
                         onClick = {
                             timeMinutes = timeState.hour * 60 + timeState.minute
                             showTimePicker = false
                         }
-                    ) { Text(strings.saveBtn) }
+                    )
                 },
                 dismissButton = {
                     CircularCancelButton(
@@ -643,18 +639,14 @@ fun CalendarScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteCalendarItemConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     onClick = {
                         onDeleteItem(targetId)
                         pendingDeleteItemId = null
                     },
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("calendar_confirm_delete_btn")
-                ) {
-                    Text(strings.deleteBtn)
-                }
+                    modifier = Modifier.testTag("calendar_confirm_delete_btn")
+                )
             },
             dismissButton = {
                 CircularCancelButton(

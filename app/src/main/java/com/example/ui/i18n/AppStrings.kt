@@ -87,6 +87,7 @@ interface AppStrings {
     // Home
     val homeGreetingDefault: String
     val togetherForDays: String
+    val togetherOneDayLabel: String
     val daysLeftPrefix: String
     val dayLabel: String
     val sendHeartPulse: String
@@ -218,6 +219,8 @@ interface AppStrings {
     val eventsTab: String
     val specialDaysTab: String
     val addCalendarItem: String
+    val addEventTitle: String
+    val addSpecialDayTitle: String
     val eventTitleHint: String
     val eventNotesHint: String
     val eventTimeLabel: String
@@ -462,6 +465,7 @@ object EgyptianArabicStrings : AppStrings {
     override val partnerNotConnectedCallMsg = "الشريك مش متصل دلوقتي — اتأكد إنه فاتح التطبيق على نفس الواي فاي أو ZeroTier"
     override val homeGreetingDefault = "حكايتنا الحلوة"
     override val togetherForDays = "مع بعض بقالنا"
+    override val togetherOneDayLabel = "مع بعض بقالنا يوم"
     override val daysLeftPrefix = "فاضل"
     override val dayLabel = "يوم"
     override val sendHeartPulse = "ابعت نبضة قلب"
@@ -475,7 +479,7 @@ object EgyptianArabicStrings : AppStrings {
     override val coverGalleryTitle = "صور الشاشة الرئيسية"
     override val coverModeAuto25s = "عرض صورة كل 25 ثانية"
     override val coverModeSwipe = "التنقل بالسحب يمين أو يسار"
-    override val tapPhotoToEditHint = "اضغط على أي صورة لتعديلها وحفظها"
+    override val tapPhotoToEditHint = "اضغط على أي صورة للاختيارات، أو مطولاً للتحديد"
     override val exitShowcaseBtn = "خروج"
     override val exitAppTitle = "الخروج من التطبيق"
     override val exitAppBody = "متأكد إنك عايز تقفل تطبيق بيننا؟"
@@ -588,6 +592,8 @@ object EgyptianArabicStrings : AppStrings {
     override val eventsTab = "المواعيد"
     override val specialDaysTab = "الأيام المميزة"
     override val addCalendarItem = "إضافة موعد أو يوم مميز"
+    override val addEventTitle = "إضافة موعد"
+    override val addSpecialDayTitle = "إضافة يوم مميز"
     override val eventTitleHint = "العنوان (مثال: ذكرى خطوبتنا / خروجة القهوة)"
     override val eventNotesHint = "تفاصيل إضافية..."
     override val eventTimeLabel = "وقت الموعد"
@@ -830,6 +836,7 @@ object EnglishStrings : AppStrings {
     override val partnerNotConnectedCallMsg = "Partner is not connected right now — open Baynana on both phones over Wi-Fi or ZeroTier"
     override val homeGreetingDefault = "Our Cozy Space"
     override val togetherForDays = "Together for"
+    override val togetherOneDayLabel = "Together for 1 day"
     override val daysLeftPrefix = "In"
     override val dayLabel = "days"
     override val sendHeartPulse = "Send Heart Pulse"
@@ -843,7 +850,7 @@ object EnglishStrings : AppStrings {
     override val coverGalleryTitle = "Home Cover Photos"
     override val coverModeAuto25s = "Auto-change every 25s"
     override val coverModeSwipe = "Swipe Left & Right"
-    override val tapPhotoToEditHint = "Tap any photo to edit & save"
+    override val tapPhotoToEditHint = "Tap any photo for options, or long-press to select"
     override val exitShowcaseBtn = "Exit"
     override val exitAppTitle = "Exit App"
     override val exitAppBody = "Are you sure you want to exit Baynana?"
@@ -956,6 +963,8 @@ object EnglishStrings : AppStrings {
     override val eventsTab = "Events"
     override val specialDaysTab = "Special Days"
     override val addCalendarItem = "Add Event or Special Day"
+    override val addEventTitle = "Add Event"
+    override val addSpecialDayTitle = "Add Special Day"
     override val eventTitleHint = "Title (e.g. Anniversary, Coffee Date)"
     override val eventNotesHint = "Notes..."
     override val eventTimeLabel = "Event Time"

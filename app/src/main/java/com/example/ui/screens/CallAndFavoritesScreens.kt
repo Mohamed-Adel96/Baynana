@@ -78,6 +78,7 @@ import com.example.data.db.ChatMessageEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.CircularCancelButton
+import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
@@ -380,8 +381,8 @@ fun CallLogScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteCallLogsConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     onClick = {
                         onDeleteCallLogs(selectedIds.toList())
                         showDeleteConfirmDialog = false
@@ -392,12 +393,8 @@ fun CallLogScreen(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("confirm_delete_call_logs_btn")
-                ) {
-                    Text(strings.deleteBtn)
-                }
+                    modifier = Modifier.testTag("confirm_delete_call_logs_btn")
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1278,22 +1275,20 @@ fun NotificationsScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteNotificationsConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("notifications_confirm_delete_btn"),
+                    modifier = Modifier.testTag("notifications_confirm_delete_btn"),
                     onClick = {
                         onDeleteNotifications(targets)
                         pendingDeleteIds = null
                         isSelectionMode = false
                         selectedIds = emptySet()
                     }
-                ) { Text(strings.deleteBtn) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
@@ -1310,22 +1305,20 @@ fun NotificationsScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.clearAllNotificationsConfirmBody) },
             confirmButton = {
-                Button(
-                    shape = CircleShape,
+                CircularConfirmButton(
+                    text = strings.clearAll,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("notifications_confirm_clear_all_btn"),
+                    modifier = Modifier.testTag("notifications_confirm_clear_all_btn"),
                     onClick = {
                         onClearAll()
                         showClearAllConfirm = false
                         isSelectionMode = false
                         selectedIds = emptySet()
                     }
-                ) { Text(strings.clearAll) }
+                )
             },
             dismissButton = {
                 CircularCancelButton(
