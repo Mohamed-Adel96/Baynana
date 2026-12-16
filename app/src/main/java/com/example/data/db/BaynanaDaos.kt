@@ -56,6 +56,9 @@ interface ChatDao {
     @Query("UPDATE chat_messages SET isFavorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)
 
+    @Query("UPDATE chat_messages SET isFavorite = :fav WHERE id IN (:ids)")
+    suspend fun setFavoriteByIds(ids: List<String>, fav: Boolean)
+
     @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ChatMessageEntity?
 
@@ -112,6 +115,9 @@ interface MemoryPhotoDao {
 
     @Query("UPDATE memory_photos SET caption = :caption, albumName = :albumName, storyDateEpochDay = :epochDay, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateMeta(id: String, caption: String, albumName: String, epochDay: Long, updatedAt: Long)
+
+    @Query("UPDATE memory_photos SET caption = :caption, albumName = :albumName, storyDateEpochDay = :epochDay, localImagePath = :localImagePath, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateMetaAndImage(id: String, caption: String, albumName: String, epochDay: Long, localImagePath: String, updatedAt: Long)
 
     @Query("UPDATE memory_photos SET isFavorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)

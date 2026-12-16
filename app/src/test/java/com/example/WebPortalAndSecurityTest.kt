@@ -138,21 +138,37 @@ class WebPortalAndSecurityTest {
         assertTrue(homeRes.second.contains("tabBtnCalls"))
         assertTrue(homeRes.second.contains("chatEditBar"))
         assertTrue(homeRes.second.contains("lightboxDownloadBtn"))
-        assertTrue(homeRes.second.contains("themeOptRomanticDayLbl"))
+        assertTrue(homeRes.second.contains("themeGroupCalmBtn"))
+        assertTrue(homeRes.second.contains("themeGroupRomanticBtn"))
+        assertTrue(homeRes.second.contains("themeSubOptionsModal"))
+        assertTrue(homeRes.second.contains("hubBtnResources"))
+        assertTrue(homeRes.second.contains("profileSubResources"))
         assertTrue(homeRes.second.contains("hubBtnAbout"))
         assertTrue(homeRes.second.contains("profileSubAbout"))
         assertTrue(homeRes.second.contains("lightboxVidSpeedSelect"))
         assertTrue(homeRes.second.contains("lightboxVidLoopBtn"))
-        assertTrue(homeRes.second.contains("memSinglePhotoChoiceModal"))
+        assertTrue(homeRes.second.contains("chatFavSelectedBtn"))
+        assertTrue(homeRes.second.contains("chatMsgMenuModal"))
+        assertTrue(homeRes.second.contains("memEditModal"))
+        assertTrue(homeRes.second.contains("memEditPhotoBtn"))
+        assertTrue(homeRes.second.contains("memEditDeleteBtn"))
+        assertTrue(homeRes.second.contains("editorTextFrameToggle"))
         assertTrue(homeRes.second.contains("memUploadMetaModal"))
+        assertTrue(homeRes.second.contains("memMetaSelBar"))
         assertTrue(homeRes.second.contains("memChooseAlbumModal"))
         assertTrue(homeRes.second.contains("memPickFromStoryModal"))
         assertTrue(homeRes.second.contains("memBatchCommentModal"))
+        assertFalse("Single photo choice modal must be removed", homeRes.second.contains("memSinglePhotoChoiceModal"))
+        assertFalse("Memory album input must be removed", homeRes.second.contains("memAlbumInput"))
+        assertFalse("Memory meta album select must be removed", homeRes.second.contains("memMetaAlbumSelect"))
         assertFalse("Partner custom nickname field must be removed", homeRes.second.contains("profPartnerNickInput"))
         assertFalse(
             "Web Portal HTML markup must never contain inline onclick=",
             homeRes.second.substringBefore("<script>").lowercase().contains("onclick=")
         )
+        val renderedScript = homeRes.second.substringAfter("<script>").substringBefore("</script>")
+        assertFalse("Rendered Web Portal JS must never contain $", renderedScript.contains("$"))
+        assertFalse("Rendered Web Portal JS must never contain onclick=", renderedScript.lowercase().contains("onclick="))
 
         val logoRes = httpGet("$baseUrl/logo.svg")
         assertEquals(200, logoRes.first)
@@ -617,6 +633,8 @@ class WebPortalAndSecurityTest {
         var removedFromAlbumIds: List<String>? = null
         var favoriteBatch: Pair<List<String>, Boolean>? = null
         var commentedBatch: Pair<List<String>, String>? = null
+        var chatFavBatch: Pair<List<String>, Boolean>? = null
+        var editedMemoryMeta: List<Any?>? = null
 
         val memServer = LocalWebPortalServer(
             context = context,
@@ -637,7 +655,11 @@ class WebPortalAndSecurityTest {
             onAssignMemoriesToAlbum = { ids, albumName -> assignedAlbum = ids to albumName },
             onRemoveMemoriesFromAlbum = { ids -> removedFromAlbumIds = ids },
             onSetMemoriesFavorite = { ids, fav -> favoriteBatch = ids to fav },
-            onUpdateMemoriesCaption = { ids, caption -> commentedBatch = ids to caption }
+            onUpdateMemoriesCaption = { ids, caption -> commentedBatch = ids to caption },
+            onSetChatMessagesFavorite = { ids, fav -> chatFavBatch = ids to fav },
+            onUpdateMemoryMetaWithImage = { id, caption, albumName, epochDay, editedImagePath ->
+                editedMemoryMeta = listOf(id, caption, albumName, epochDay, editedImagePath)
+            }
         )
 
         try {
@@ -750,6 +772,43 @@ class WebPortalAndSecurityTest {
                 ).first
             )
             assertEquals(listOf("m2") to "Best day", commentedBatch)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/chat/action",
+                    JSONObject()
+                        .put("action", "favorite")
+                        .put("ids", org.json.JSONArray(listOf("c1", "c2")))
+                        .put("favorite", true)
+                        .toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals(listOf("c1", "c2") to true, chatFavBatch)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/memory/edit",
+                    JSONObject()
+                        .put("id", "mem_state_1")
+                        .put("caption", "Updated sunset")
+                        .put("storyEpochDay", 20515L)
+                        .put("base64", b64)
+                        .toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertNotNull(editedMemoryMeta)
+            assertEquals("mem_state_1", editedMemoryMeta!![0])
+            assertEquals("Updated sunset", editedMemoryMeta!![1])
+            assertEquals("Our Trip", editedMemoryMeta!![2])
+            assertEquals(20515L, editedMemoryMeta!![3])
+            val editedPath = editedMemoryMeta!![4] as? String
+            assertNotNull(editedPath)
+            assertTrue(java.io.File(editedPath!!).exists())
+            java.io.File(editedPath).delete()
         } finally {
             uploadedPath?.let { java.io.File(it).delete() }
             memServer.stop()

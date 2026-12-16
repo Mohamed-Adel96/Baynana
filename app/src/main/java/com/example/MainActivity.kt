@@ -264,9 +264,12 @@ class MainActivity : FragmentActivity() {
 
     private fun applyImmersiveStatusBar() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 35) {
             window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -359,6 +362,7 @@ fun BaynanaRootApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     var splashStage by remember { mutableStateOf(SplashStage.LOGO) }
     var introHeartCurtainDirection by remember { mutableStateOf<String?>(null) }
+    var pairingHeartCurtainDirection by remember { mutableStateOf<String?>(null) }
     val showSplash = splashStage != SplashStage.DONE
     LaunchedEffect(splashStage) {
         if (splashStage == SplashStage.LOGO) {
@@ -387,6 +391,7 @@ fun BaynanaRootApp(
 
     val isMainAppContentVisible = !showSplash &&
         introHeartCurtainDirection == null &&
+        pairingHeartCurtainDirection == null &&
         settings.onboardingCompleted &&
         !isLocked &&
         !showPairingSuccessScreen &&
@@ -816,12 +821,25 @@ fun BaynanaRootApp(
                         BackHandler {}
                         PairingSuccessHeartsScreen(
                             strings = strings,
-                            partnerName = formatNameWithNickname(
-                                settings.partnerName,
-                                settings.partnerNickname,
-                                p2pState.connectedPeerLabel ?: ""
+                            myName = formatNameWithNickname(
+                                settings.myDisplayName,
+                                settings.myNickname,
+                                if (isArabic) "أنا" else "Me"
                             ),
-                            onFinished = { showPairingSuccessScreen = false }
+                            myAvatarPath = settings.myAvatarPath,
+                            partnerName = settings.partnerCustomNickname.ifBlank {
+                                formatNameWithNickname(
+                                    settings.partnerName,
+                                    settings.partnerNickname,
+                                    p2pState.connectedPeerLabel ?: ""
+                                )
+                            },
+                            partnerAvatarPath = settings.partnerAvatarPath,
+                            onFinished = {
+                                if (pairingHeartCurtainDirection == null) {
+                                    pairingHeartCurtainDirection = "PAIRING_TO_HOME"
+                                }
+                            }
                         )
                     }
                     mustPairNow -> {
@@ -958,7 +976,7 @@ fun BaynanaRootApp(
                                 !(isHomeShowcaseMode && currentRoute == ROUTE_HOME)
 
                             Scaffold(
-                                contentWindowInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout),
+                                contentWindowInsets = WindowInsets.navigationBars,
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 bottomBar = {
                                     if (!useRail && showNavChrome && !(currentRoute == ROUTE_CHAT && imeVisible)) {
@@ -1198,6 +1216,7 @@ fun BaynanaRootApp(
                                                 onRecallMessage = vm::recallMessageForBoth,
                                                 onDeleteLocal = vm::deleteMessageLocally,
                                                 onToggleFavorite = vm::toggleMessageFavorite,
+                                                onSetMessagesFavorite = vm::setMessagesFavorite,
                                                 onUpdateChatToggles = vm::setChatToggles,
                                                 onToggleStickerPack = vm::toggleStickerPack,
                                                 onTypingChanged = vm::sendTyping,
@@ -1213,7 +1232,16 @@ fun BaynanaRootApp(
                                                 albums = albums,
                                                 notes = notes,
                                                 onAddMemoryMedia = vm::addMemoryMedia,
-                                                onAddMemoriesBatch = vm::addMemoriesBatch,
+                                                onAddMemoriesBatch = { uris, editedPathsByIndex, album, caption, epochDay ->
+                                                    vm.addMemoriesBatch(
+                                                        uris = uris,
+                                                        editedPath = null,
+                                                        albumName = album,
+                                                        caption = caption,
+                                                        storyEpochDay = epochDay,
+                                                        editedPathsByIndex = editedPathsByIndex
+                                                    )
+                                                },
                                                 onToggleMemoryFavorite = vm::toggleMemoryFavorite,
                                                 onUpdateMemoryMeta = vm::updateMemoryMeta,
                                                 onDeleteMemory = vm::deleteMemory,
@@ -1507,6 +1535,18 @@ fun BaynanaRootApp(
                         introHeartCurtainDirection = null
                     },
                     testTag = "intro_heart_curtain_overlay"
+                )
+
+                // Heart Curtain Transition right after Pairing Success ('تم الربط') to reveal the Home screen
+                HeartCurtainTransitionOverlay(
+                    direction = pairingHeartCurtainDirection,
+                    onHalfway = {
+                        showPairingSuccessScreen = false
+                    },
+                    onFinished = {
+                        pairingHeartCurtainDirection = null
+                    },
+                    testTag = "pairing_heart_curtain_overlay"
                 )
 
                 // Full-screen encrypted voice & video call overlay (when handled in-app)

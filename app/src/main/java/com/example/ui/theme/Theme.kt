@@ -15,6 +15,7 @@ enum class ThemeMode {
     AUTO,
     LIGHT,
     DARK,
+    ROMANTIC_AUTO,
     ROMANTIC_DAY,
     BURGUNDY
 }
@@ -138,6 +139,7 @@ fun BaynanaTheme(
         ThemeMode.AUTO -> if (systemDark) AppThemeVariant.DARK else AppThemeVariant.LIGHT
         ThemeMode.LIGHT -> AppThemeVariant.LIGHT
         ThemeMode.DARK -> AppThemeVariant.DARK
+        ThemeMode.ROMANTIC_AUTO -> if (systemDark) AppThemeVariant.BURGUNDY else AppThemeVariant.ROMANTIC_DAY
         ThemeMode.ROMANTIC_DAY -> AppThemeVariant.ROMANTIC_DAY
         ThemeMode.BURGUNDY -> AppThemeVariant.BURGUNDY
     }

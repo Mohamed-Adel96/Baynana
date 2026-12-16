@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -147,17 +148,21 @@ fun MemoriesAndNotesScreen(
     notes: List<SharedNoteEntity>,
     albums: List<AlbumEntity> = emptyList(),
     onAddMemoryMedia: (uri: Uri?, editedPath: String?, isVideo: Boolean, album: String, caption: String, epochDay: Long) -> Unit,
-    onAddMemoriesBatch: (uris: List<Uri>, editedPath: String?, album: String, caption: String, epochDay: Long) -> Unit = { uris, editedPath, album, caption, epochDay ->
-        if (editedPath != null) {
-            onAddMemoryMedia(null, editedPath, false, album, caption, epochDay)
-        } else {
-            uris.forEach { u ->
-                onAddMemoryMedia(u, null, false, album, caption, epochDay)
-            }
+    onAddMemoriesBatch: (uris: List<Uri>, editedPathsByIndex: Map<Int, String>, album: String, caption: String, epochDay: Long) -> Unit = { uris, editedPathsByIndex, album, caption, epochDay ->
+        uris.forEachIndexed { idx, u ->
+            val editedPath = editedPathsByIndex[idx]
+            onAddMemoryMedia(
+                if (editedPath != null) null else u,
+                editedPath,
+                false,
+                album,
+                caption,
+                epochDay
+            )
         }
     },
     onToggleMemoryFavorite: (MemoryPhotoEntity) -> Unit,
-    onUpdateMemoryMeta: (String, String, String, Long) -> Unit,
+    onUpdateMemoryMeta: (String, String, String, Long, String?) -> Unit,
     onDeleteMemory: (String) -> Unit,
     onDownloadAllPhotos: () -> Unit,
     onSaveNote: (id: String?, title: String, content: String, mode: String, epochDay: Long, isDraft: Boolean) -> Unit,
@@ -178,10 +183,12 @@ fun MemoriesAndNotesScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var isGridView by remember { mutableStateOf(false) }
     var targetStoryEpochDay by remember { mutableLongStateOf(EpochDayUtils.localTodayEpochDay()) }
-    var pendingSinglePhotoChoiceUri by remember { mutableStateOf<Uri?>(null) }
     var pendingBatchUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var pendingEditedPhotoPath by remember { mutableStateOf<String?>(null) }
-    var showPhotoEditorUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingEditedPathsByIndex by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var editorTargetUri by remember { mutableStateOf<Uri?>(null) }
+    var editorPendingBatchIndex by remember { mutableStateOf<Int?>(null) }
+    var editorForEditingMemoryId by remember { mutableStateOf<String?>(null) }
+    var editingMemoryNewPath by remember { mutableStateOf<String?>(null) }
 
     var editingMemory by remember { mutableStateOf<MemoryPhotoEntity?>(null) }
     var selectedAlbumFilter by remember { mutableStateOf<String?>(null) }
@@ -232,12 +239,8 @@ fun MemoriesAndNotesScreen(
         ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        pendingEditedPhotoPath = null
-        if (uris.size == 1 && !isVideoUri(context, uris.first())) {
-            pendingSinglePhotoChoiceUri = uris.first()
-        } else {
-            pendingBatchUris = uris
-        }
+        pendingEditedPathsByIndex = emptyMap()
+        pendingBatchUris = uris
     }
 
     Scaffold(
@@ -1185,70 +1188,236 @@ fun MemoriesAndNotesScreen(
         }
     }
 
-    // Single photo prompt: edit first or add without editing
-    pendingSinglePhotoChoiceUri?.let { chosenUri ->
-        AlertDialog(
-            onDismissRequest = { pendingSinglePhotoChoiceUri = null },
-            title = { Text(strings.editOrAddPhotoTitle) },
-            text = { Text(strings.editOrAddPhotoBody) },
-            confirmButton = {
-                EqualWidthDialogActionRow(
-                    cancelText = strings.addWithoutEditBtn,
-                    confirmText = strings.editPhotoChoiceBtn,
-                    onCancel = {
-                        pendingSinglePhotoChoiceUri = null
-                        pendingEditedPhotoPath = null
-                        pendingBatchUris = listOf(chosenUri)
-                    },
-                    onConfirm = {
-                        pendingSinglePhotoChoiceUri = null
-                        showPhotoEditorUri = chosenUri
-                    },
-                    cancelTag = "add_photo_without_edit_btn",
-                    confirmTag = "edit_photo_choice_btn"
-                )
-            }
-        )
-    }
-
-    // Batch / Single Media Metadata (Date + Caption + Optional Album) before adding to Photos & Videos
+    // Batch / Single Media Preview, Selection & Metadata (Date + Caption) before adding to Photos & Videos
     if (pendingBatchUris.isNotEmpty()) {
         val currentAlbumFilter = selectedAlbumFilter
-        var albumName by remember(pendingBatchUris) {
-            mutableStateOf(
-                if (currentAlbumFilter != null && !currentAlbumFilter.startsWith("__")) currentAlbumFilter
-                else ""
-            )
+        val preservedAlbum = remember(currentAlbumFilter) {
+            if (currentAlbumFilter != null && !currentAlbumFilter.startsWith("__")) currentAlbumFilter else ""
         }
-        var caption by remember(pendingBatchUris) { mutableStateOf("") }
+        var caption by remember(pendingBatchUris.size) { mutableStateOf("") }
         var showUploadDatePicker by remember { mutableStateOf(false) }
-        val singleImage = pendingBatchUris.size == 1 && !isVideoUri(context, pendingBatchUris.first())
+        var isPendingSelectMode by remember { mutableStateOf(false) }
+        var selectedPendingIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+
+        val videoFlags = remember(pendingBatchUris) { pendingBatchUris.map { isVideoUri(context, it) } }
+        val allVideos = remember(videoFlags) { videoFlags.isNotEmpty() && videoFlags.all { it } }
+        val allPhotos = remember(videoFlags) { videoFlags.isNotEmpty() && videoFlags.all { !it } }
+        val baseTitle = when {
+            allVideos -> strings.addVideosTitle
+            allPhotos -> strings.addPhotosTitle
+            else -> strings.addPhotosAndVideosTitle
+        }
+        val modalTitle = if (pendingBatchUris.size > 1) "$baseTitle (${pendingBatchUris.size})" else baseTitle
+
         AlertDialog(
             onDismissRequest = {
                 pendingBatchUris = emptyList()
-                pendingEditedPhotoPath = null
+                pendingEditedPathsByIndex = emptyMap()
             },
-            title = {
-                Text(
-                    if (pendingBatchUris.size > 1) "${strings.pickMediaBtn} (${pendingBatchUris.size})"
-                    else strings.pickMediaBtn
-                )
-            },
+            title = { Text(modalTitle) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (singleImage) {
-                        OutlinedButton(
-                            onClick = { showPhotoEditorUri = pendingBatchUris.first() },
-                            modifier = Modifier.fillMaxWidth()
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isPendingSelectMode) {
+                        val allSelected = pendingBatchUris.isNotEmpty() && selectedPendingIndices.size == pendingBatchUris.size
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Brush, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (pendingEditedPhotoPath != null) (if (isArabic) "تم تعديل الصورة ✓" else "Photo Edited ✓")
-                                else strings.editPhotoChoiceBtn
-                            )
+                            OutlinedButton(
+                                onClick = {
+                                    selectedPendingIndices = if (allSelected) emptySet()
+                                    else pendingBatchUris.indices.toSet()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pending_media_select_all_btn")
+                            ) {
+                                Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (allSelected) strings.clearSelectionBtn else strings.selectAllBtn,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                enabled = selectedPendingIndices.isNotEmpty(),
+                                onClick = {
+                                    val remainingPairs = pendingBatchUris.mapIndexedNotNull { idx, uri ->
+                                        if (idx in selectedPendingIndices) null else idx to uri
+                                    }
+                                    val remappedEdits = mutableMapOf<Int, String>()
+                                    remainingPairs.forEachIndexed { newIdx, (oldIdx, _) ->
+                                        pendingEditedPathsByIndex[oldIdx]?.let { remappedEdits[newIdx] = it }
+                                    }
+                                    pendingEditedPathsByIndex = remappedEdits
+                                    pendingBatchUris = remainingPairs.map { it.second }
+                                    selectedPendingIndices = emptySet()
+                                    isPendingSelectMode = false
+                                },
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selectedPendingIndices.isNotEmpty()) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pending_media_delete_selected_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = if (selectedPendingIndices.isNotEmpty()) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "${strings.deleteBtn} (${selectedPendingIndices.size})",
+                                    color = if (selectedPendingIndices.isNotEmpty()) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = if (isArabic) {
+                                if (allVideos) "اضغط مطولاً على أي فيديو لتحديده أو إزالته"
+                                else "اضغط على أي صورة لتعديلها، أو اضغط مطولاً للتحديد"
+                            } else {
+                                if (allVideos) "Long press any video to select or remove it"
+                                else "Tap a photo to edit, or long press to select items"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 96.dp, max = 210.dp)
+                            .testTag("pending_media_grid")
+                    ) {
+                        items(pendingBatchUris.size) { idx ->
+                            val uri = pendingBatchUris[idx]
+                            val isVid = videoFlags.getOrElse(idx) { false }
+                            val editedPath = pendingEditedPathsByIndex[idx]
+                            val isSelected = idx in selectedPendingIndices
+                            val model: Any = editedPath?.let { File(it) } ?: uri
+
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isPendingSelectMode) {
+                                                selectedPendingIndices = if (isSelected) {
+                                                    selectedPendingIndices - idx
+                                                } else {
+                                                    selectedPendingIndices + idx
+                                                }
+                                            } else if (!isVid) {
+                                                editorPendingBatchIndex = idx
+                                                editorForEditingMemoryId = null
+                                                editorTargetUri = editedPath?.let { Uri.fromFile(File(it)) } ?: uri
+                                            }
+                                        },
+                                        onLongClick = {
+                                            isPendingSelectMode = true
+                                            selectedPendingIndices = selectedPendingIndices + idx
+                                        }
+                                    )
+                                    .testTag("pending_media_item_$idx")
+                            ) {
+                                AsyncImage(
+                                    model = model,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isVid) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.25f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.PlayCircle,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                } else if (!isPendingSelectMode) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (editedPath != null) MaterialTheme.colorScheme.primary
+                                        else Color.Black.copy(alpha = 0.62f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(5.dp)
+                                            .size(24.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (editedPath != null) Icons.Default.Check else Icons.Default.Brush,
+                                                contentDescription = strings.editPhotoChoiceBtn,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isPendingSelectMode) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else Color.Black.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.5.dp, Color.White),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(5.dp)
+                                            .size(22.dp)
+                                    ) {
+                                        if (isSelected) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+
                     OutlinedButton(
                         onClick = { showUploadDatePicker = true },
                         modifier = Modifier
@@ -1266,13 +1435,6 @@ fun MemoriesAndNotesScreen(
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = albumName,
-                        onValueChange = { albumName = it },
-                        label = { Text(strings.albumNameHint) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             },
             confirmButton = {
@@ -1281,18 +1443,18 @@ fun MemoriesAndNotesScreen(
                     confirmText = strings.saveBtn,
                     onCancel = {
                         pendingBatchUris = emptyList()
-                        pendingEditedPhotoPath = null
+                        pendingEditedPathsByIndex = emptyMap()
                     },
                     onConfirm = {
                         onAddMemoriesBatch(
                             pendingBatchUris,
-                            pendingEditedPhotoPath,
-                            albumName.trim(),
+                            pendingEditedPathsByIndex,
+                            preservedAlbum,
                             caption,
                             targetStoryEpochDay
                         )
                         pendingBatchUris = emptyList()
-                        pendingEditedPhotoPath = null
+                        pendingEditedPathsByIndex = emptyMap()
                     }
                 )
             }
@@ -1324,41 +1486,61 @@ fun MemoriesAndNotesScreen(
         }
     }
 
-    showPhotoEditorUri?.let { editUri ->
+    editorTargetUri?.let { editUri ->
         PhotoEditorDialog(
             imageUri = editUri,
             isArabic = isArabic,
             saveText = strings.saveBtn,
             cancelText = strings.cancelBtn,
             onSavedEditedPath = { editedPath ->
-                pendingEditedPhotoPath = editedPath
-                if (pendingBatchUris.isEmpty()) {
-                    pendingBatchUris = listOf(editUri)
+                val batchIdx = editorPendingBatchIndex
+                val editMemId = editorForEditingMemoryId
+                when {
+                    batchIdx != null -> {
+                        pendingEditedPathsByIndex = pendingEditedPathsByIndex + (batchIdx to editedPath)
+                    }
+                    editMemId != null -> {
+                        editingMemoryNewPath = editedPath
+                    }
                 }
             },
-            onDismiss = { showPhotoEditorUri = null }
+            onDismiss = {
+                editorTargetUri = null
+                editorPendingBatchIndex = null
+                editorForEditingMemoryId = null
+            }
         )
     }
 
     // Edit Uploaded Photo & Memo Dialog
     editingMemory?.let { mem ->
-        var albumName by remember { mutableStateOf(mem.albumName) }
-        var caption by remember { mutableStateOf(mem.caption) }
-        var epochDay by remember { mutableLongStateOf(mem.storyDateEpochDay) }
+        var caption by remember(mem.id) { mutableStateOf(mem.caption) }
+        var epochDay by remember(mem.id) { mutableLongStateOf(mem.storyDateEpochDay) }
         var showDateDialog by remember { mutableStateOf(false) }
+        val isPhotoMem = !mem.localImagePath.endsWith(".mp4", ignoreCase = true) &&
+            !mem.localImagePath.endsWith(".mov", ignoreCase = true) &&
+            !mem.localImagePath.endsWith(".webm", ignoreCase = true)
+        val previewPath = editingMemoryNewPath ?: mem.localImagePath
 
         AlertDialog(
-            onDismissRequest = { editingMemory = null },
+            onDismissRequest = {
+                editingMemory = null
+                editingMemoryNewPath = null
+            },
             title = { Text(strings.editMemoryTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = albumName,
-                        onValueChange = { albumName = it },
-                        label = { Text(strings.albumNameHint) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (isPhotoMem && previewPath.isNotBlank()) {
+                        AsyncImage(
+                            model = File(previewPath),
+                            contentDescription = mem.caption.ifBlank { strings.editMemoryTitle },
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(136.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                    }
                     OutlinedTextField(
                         value = caption,
                         onValueChange = { caption = it },
@@ -1374,16 +1556,97 @@ fun MemoriesAndNotesScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("${strings.changeMemoryDateBtn}: ${EpochDayUtils.formatEpochDayUtc(epochDay)}")
                     }
-                    TextButton(
-                        onClick = {
-                            pendingDeleteMemoryIds = listOf(mem.id)
-                            editingMemory = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.deleteBtn, color = MaterialTheme.colorScheme.error)
+                    if (isPhotoMem) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val editPhotoBtn: @Composable (Modifier) -> Unit = { mod ->
+                                OutlinedButton(
+                                    onClick = {
+                                        val srcFile = File(previewPath)
+                                        if (srcFile.exists()) {
+                                            editorForEditingMemoryId = mem.id
+                                            editorPendingBatchIndex = null
+                                            editorTargetUri = Uri.fromFile(srcFile)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = mod
+                                        .height(44.dp)
+                                        .testTag("edit_memory_photo_btn")
+                                ) {
+                                    Icon(Icons.Default.Brush, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = strings.editPhotoChoiceBtn,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            val deleteBtn: @Composable (Modifier) -> Unit = { mod ->
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingDeleteMemoryIds = listOf(mem.id)
+                                        editingMemory = null
+                                        editingMemoryNewPath = null
+                                    },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.78f)),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = mod
+                                        .height(44.dp)
+                                        .testTag("edit_memory_delete_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = strings.deleteBtn,
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isArabic) {
+                                // In RTL, index 0 is rendered on the Right, index 1 on the Left
+                                editPhotoBtn(Modifier.weight(1f))
+                                deleteBtn(Modifier.weight(1f))
+                            } else {
+                                // In LTR, index 0 is on the Left, index 1 on the Right
+                                deleteBtn(Modifier.weight(1f))
+                                editPhotoBtn(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                pendingDeleteMemoryIds = listOf(mem.id)
+                                editingMemory = null
+                                editingMemoryNewPath = null
+                            },
+                            shape = CircleShape,
+                            border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.78f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .testTag("edit_memory_delete_btn")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.deleteBtn, color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             },
@@ -1391,15 +1654,19 @@ fun MemoriesAndNotesScreen(
                 CircularConfirmButton(
                     text = strings.saveBtn,
                     onClick = {
-                        onUpdateMemoryMeta(mem.id, caption, albumName, epochDay)
+                        onUpdateMemoryMeta(mem.id, caption, mem.albumName, epochDay, editingMemoryNewPath)
                         editingMemory = null
+                        editingMemoryNewPath = null
                     }
                 )
             },
             dismissButton = {
                 CircularCancelButton(
                     text = strings.cancelBtn,
-                    onClick = { editingMemory = null }
+                    onClick = {
+                        editingMemory = null
+                        editingMemoryNewPath = null
+                    }
                 )
             }
         )

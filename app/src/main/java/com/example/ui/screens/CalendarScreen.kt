@@ -69,6 +69,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -133,7 +134,8 @@ fun CalendarScreen(
     var displayedMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH)) }
     var selectedEpochFilter by remember { mutableStateOf<Long?>(null) }
 
-    val monthHolidays = remember(displayedYear, displayedMonth, holidayCountries) {
+    val holidayRefreshTick by HolidayCatalog.holidayUpdateVersion.collectAsState()
+    val monthHolidays = remember(displayedYear, displayedMonth, holidayCountries, holidayRefreshTick) {
         HolidayCatalog.holidaysForMonth(displayedYear, displayedMonth, holidayCountries)
     }
     val visibleHolidays = remember(monthHolidays, selectedEpochFilter) {

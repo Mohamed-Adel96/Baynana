@@ -402,6 +402,24 @@ interface AppStrings {
     val openExternalLinkTitle: String
     val openExternalLinkWarning: String
     val openInBrowserBtn: String
+    val themeCalmGroup: String
+    val themeRomanticGroup: String
+    val themeSubAuto: String
+    val themeSubLight: String
+    val themeSubDark: String
+    val themeRomanticAuto: String
+    val familyResourcesTitle: String
+    val familyResourcesSubtitle: String
+    val mawaddaTitle: String
+    val mawaddaSubtitle: String
+    val almentorTitle: String
+    val almentorSubtitle: String
+    val addPhotosTitle: String
+    val addVideosTitle: String
+    val addPhotosAndVideosTitle: String
+    val textBorderFrameLabel: String
+    val textBorderColorLabel: String
+    val manageBrowserSessionsTitle: String
 }
 
 object EgyptianArabicStrings : AppStrings {
@@ -793,6 +811,24 @@ object EgyptianArabicStrings : AppStrings {
     override val openExternalLinkTitle = "تنبيه قبل فتح الرابط"
     override val openExternalLinkWarning = "الرابط ده هيخرجك بره التطبيق لمتصفح الهاتف. خلي بالك ومتفتحش روابط مش موثوقة عشان تحمي نفسك من مواقع التصيد والاختراق. متأكد إنك عايز تفتح الرابط؟"
     override val openInBrowserBtn = "فتح الرابط"
+    override val themeCalmGroup = "هادئ ومريح"
+    override val themeRomanticGroup = "رومانسي"
+    override val themeSubAuto = "تلقائي"
+    override val themeSubLight = "فاتح"
+    override val themeSubDark = "غامق"
+    override val themeRomanticAuto = "تلقائي (رومانسي)"
+    override val familyResourcesTitle = "موارد لبناء الاسرة المصرية"
+    override val familyResourcesSubtitle = "منصات موثوقة لبناء وتنمية الأسرة المصرية"
+    override val mawaddaTitle = "مبادرة مودة"
+    override val mawaddaSubtitle = "الموقع الرسمي لمبادرة مودة للوعي الأسري"
+    override val almentorTitle = "المنتور"
+    override val almentorSubtitle = "دورات ومحتوى العلاقات الأسرية على المنتور"
+    override val addPhotosTitle = "صور"
+    override val addVideosTitle = "فيديوهات"
+    override val addPhotosAndVideosTitle = "صور وفيديوهات"
+    override val textBorderFrameLabel = "إطار دائرى للنص"
+    override val textBorderColorLabel = "لون الإطار"
+    override val manageBrowserSessionsTitle = "إدارة جلسات المتصفح"
 }
 
 object EnglishStrings : AppStrings {
@@ -1184,4 +1220,22 @@ object EnglishStrings : AppStrings {
     override val openExternalLinkTitle = "External Link Warning"
     override val openExternalLinkWarning = "This link will open in your phone's browser. Avoid untrusted or suspicious links to stay safe from phishing sites. Continue?"
     override val openInBrowserBtn = "Open Link"
+    override val themeCalmGroup = "Calm & Comfortable"
+    override val themeRomanticGroup = "Romantic"
+    override val themeSubAuto = "Auto"
+    override val themeSubLight = "Light"
+    override val themeSubDark = "Dark"
+    override val themeRomanticAuto = "Auto (Romantic)"
+    override val familyResourcesTitle = "Egyptian Family Resources"
+    override val familyResourcesSubtitle = "Trusted guides for Egyptian family wellbeing"
+    override val mawaddaTitle = "Mawadda Initiative"
+    override val mawaddaSubtitle = "Official Mawadda family awareness platform"
+    override val almentorTitle = "Almentor"
+    override val almentorSubtitle = "Family & relationships courses on Almentor"
+    override val addPhotosTitle = "Photos"
+    override val addVideosTitle = "Videos"
+    override val addPhotosAndVideosTitle = "Photos & Videos"
+    override val textBorderFrameLabel = "Rounded Border Frame"
+    override val textBorderColorLabel = "Border Color"
+    override val manageBrowserSessionsTitle = "Manage Browser Sessions"
 }

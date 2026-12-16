@@ -627,6 +627,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         container.toggleMessageFavorite(msg)
     }
 
+    fun setMessagesFavorite(ids: Collection<String>, favorite: Boolean) {
+        container.setMessagesFavorite(ids, favorite)
+    }
+
     fun setChatToggles(walkieTalkie: Boolean, stickerSuggestions: Boolean) {
         container.appScope.launch {
             prefsStore.setChatToggles(walkieTalkie, stickerSuggestions)
@@ -709,8 +713,14 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         container.toggleMemoryFavorite(memory)
     }
 
-    fun updateMemoryMeta(id: String, caption: String, albumName: String, epochDay: Long) {
-        container.updateMemoryMeta(id, caption, albumName, epochDay)
+    fun updateMemoryMeta(
+        id: String,
+        caption: String,
+        albumName: String,
+        epochDay: Long,
+        editedImagePath: String? = null
+    ) {
+        container.updateMemoryMeta(id, caption, albumName, epochDay, editedImagePath)
     }
 
     fun deleteMemory(id: String) {
@@ -726,9 +736,10 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         editedPath: String?,
         albumName: String,
         caption: String,
-        storyEpochDay: Long
+        storyEpochDay: Long,
+        editedPathsByIndex: Map<Int, String> = emptyMap()
     ) {
-        container.addMemoriesBatch(uris, editedPath, albumName, caption, storyEpochDay)
+        container.addMemoriesBatch(uris, editedPath, albumName, caption, storyEpochDay, editedPathsByIndex)
     }
 
     fun assignMemoriesToAlbum(ids: Collection<String>, albumName: String) {

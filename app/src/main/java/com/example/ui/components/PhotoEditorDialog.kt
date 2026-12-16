@@ -36,15 +36,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -520,6 +528,10 @@ private data class TextStickerItem(
     val color: Color = Color.White,
     val outlineColor: Color = Color.Black,
     val hasOutline: Boolean = true,
+    val hasBorderFrame: Boolean = false,
+    val borderFrameColor: Color = Color.White,
+    val boxWidthScale: Float = 1f,
+    val boxHeightScale: Float = 1f,
     val fontStyle: EditorFontStyle = EditorFontStyle.BOLD
 )
 
@@ -741,8 +753,12 @@ fun PhotoEditorDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ImmersiveDialogWindowEffect()
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = Color(0xFF141113)
@@ -750,6 +766,8 @@ fun PhotoEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                    .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1144,6 +1162,24 @@ fun PhotoEditorDialog(
                                                 normY = (cur.normY + dy / boxH).coerceIn(0.06f, 1.35f),
                                                 scale = (cur.scale * zoom).coerceIn(0.45f, 3.8f),
                                                 rotation = cur.rotation + rotationDelta
+                                            )
+                                        },
+                                        onResizeWidth = { deltaRatio ->
+                                            val cur = textStickers.getOrNull(idx) ?: return@DraggableStickerContainer
+                                            textStickers[idx] = cur.copy(
+                                                boxWidthScale = (cur.boxWidthScale + deltaRatio).coerceIn(0.55f, 2.6f)
+                                            )
+                                        },
+                                        onResizeHeight = { deltaRatio ->
+                                            val cur = textStickers.getOrNull(idx) ?: return@DraggableStickerContainer
+                                            textStickers[idx] = cur.copy(
+                                                boxHeightScale = (cur.boxHeightScale + deltaRatio).coerceIn(0.65f, 2.8f)
+                                            )
+                                        },
+                                        onResizeUniform = { deltaRatio ->
+                                            val cur = textStickers.getOrNull(idx) ?: return@DraggableStickerContainer
+                                            textStickers[idx] = cur.copy(
+                                                scale = (cur.scale + deltaRatio).coerceIn(0.45f, 3.8f)
                                             )
                                         },
                                         onDragStateChange = { dragging, winPos ->
@@ -1584,7 +1620,7 @@ fun PhotoEditorDialog(
         }
     }
 
-    // Rich Social-Media Text Composer Dialog (font style, size slider, color, outline toggle + color)
+    // Rich Social-Media Text Composer Dialog (font style, size slider, color, outline & rounded border frame)
     if (showTextComposer) {
         val editing = editingTextItem
         var tempText by remember(editing) { mutableStateOf(editing?.text ?: "") }
@@ -1592,6 +1628,8 @@ fun PhotoEditorDialog(
         var tempTextColor by remember(editing) { mutableStateOf(editing?.color ?: EditorColors[0]) }
         var tempHasOutline by remember(editing) { mutableStateOf(editing?.hasOutline ?: true) }
         var tempOutlineColor by remember(editing) { mutableStateOf(editing?.outlineColor ?: EditorColors[1]) }
+        var tempHasBorderFrame by remember(editing) { mutableStateOf(editing?.hasBorderFrame ?: false) }
+        var tempBorderFrameColor by remember(editing) { mutableStateOf(editing?.borderFrameColor ?: EditorColors[0]) }
         var tempFontStyle by remember(editing) { mutableStateOf(editing?.fontStyle ?: EditorFontStyle.BOLD) }
 
         AlertDialog(
@@ -1627,6 +1665,10 @@ fun PhotoEditorDialog(
                                     color = tempTextColor,
                                     outlineColor = tempOutlineColor,
                                     hasOutline = tempHasOutline,
+                                    hasBorderFrame = tempHasBorderFrame,
+                                    borderFrameColor = tempBorderFrameColor,
+                                    boxWidthScale = editing?.boxWidthScale ?: 1f,
+                                    boxHeightScale = editing?.boxHeightScale ?: 1f,
                                     fontStyle = tempFontStyle
                                 )
                             )
@@ -1696,7 +1738,7 @@ fun PhotoEditorDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isArabic) "إطار خارجي للنص" else "Text Outline / Border",
+                            text = if (isArabic) "إطار خارجي للنص" else "Text Outline",
                             style = MaterialTheme.typography.labelMedium
                         )
                         Switch(checked = tempHasOutline, onCheckedChange = { tempHasOutline = it })
@@ -1720,6 +1762,44 @@ fun PhotoEditorDialog(
                             }
                         }
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isArabic) "إطار دائري حول النص" else "Rounded Box Frame",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Switch(
+                            checked = tempHasBorderFrame,
+                            onCheckedChange = { tempHasBorderFrame = it }
+                        )
+                    }
+
+                    if (tempHasBorderFrame) {
+                        Text(
+                            text = if (isArabic) "لون الإطار الدائري" else "Frame Border Color",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(EditorColors) { col ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(col)
+                                        .border(
+                                            width = if (tempBorderFrameColor == col) 3.dp else 1.dp,
+                                            color = if (tempBorderFrameColor == col) MaterialTheme.colorScheme.primary else Color.Gray,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { tempBorderFrameColor = col }
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1737,6 +1817,8 @@ fun PhotoEditorDialog(
                                     color = tempTextColor,
                                     outlineColor = tempOutlineColor,
                                     hasOutline = tempHasOutline,
+                                    hasBorderFrame = tempHasBorderFrame,
+                                    borderFrameColor = tempBorderFrameColor,
                                     fontStyle = tempFontStyle
                                 )
                                 selectedStickerId = editing.id
@@ -1748,6 +1830,8 @@ fun PhotoEditorDialog(
                                 color = tempTextColor,
                                 outlineColor = tempOutlineColor,
                                 hasOutline = tempHasOutline,
+                                hasBorderFrame = tempHasBorderFrame,
+                                borderFrameColor = tempBorderFrameColor,
                                 fontStyle = tempFontStyle
                             )
                             textStickers.add(created)
@@ -1922,6 +2006,9 @@ private fun DraggableStickerContainer(
     onTransform: (dx: Float, dy: Float, zoom: Float, rotationDelta: Float) -> Unit,
     onDragStateChange: (Boolean, Offset) -> Unit,
     onDragEnd: (Offset) -> Unit,
+    onResizeWidth: ((deltaRatio: Float) -> Unit)? = null,
+    onResizeHeight: ((deltaRatio: Float) -> Unit)? = null,
+    onResizeUniform: ((deltaRatio: Float) -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     var selfSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2002,11 +2089,80 @@ private fun DraggableStickerContainer(
                     if (isSelected) {
                         Modifier
                             .border(1.5.dp, Color(0xFFFFB3C1), RoundedCornerShape(12.dp))
-                            .padding(4.dp)
+                            .padding(8.dp)
                     } else Modifier
                 )
         ) {
             content()
+            if (isSelected && onResizeWidth != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset(x = 12.dp)
+                        .size(26.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                onResizeWidth(dragAmount.x / 180f)
+                            }
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 6.dp, height = 18.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.5.dp, Color(0xFFFF4D6D), CircleShape)
+                    )
+                }
+            }
+            if (isSelected && onResizeHeight != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(y = 12.dp)
+                        .size(26.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                onResizeHeight(dragAmount.y / 140f)
+                            }
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 18.dp, height = 6.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.5.dp, Color(0xFFFF4D6D), CircleShape)
+                    )
+                }
+            }
+            if (isSelected && onResizeUniform != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 12.dp, y = 12.dp)
+                        .size(26.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                onResizeUniform((dragAmount.x + dragAmount.y) / 220f)
+                            }
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF4D6D))
+                            .border(2.dp, Color.White, CircleShape)
+                    )
+                }
+            }
         }
     }
 }
@@ -2031,21 +2187,72 @@ private fun StyledSocialTextBadge(item: TextStickerItem) {
         fontWeight = weight,
         textAlign = TextAlign.Center
     )
+    val padH = (12f * item.scale * item.boxWidthScale).coerceAtLeast(8f).dp
+    val padV = (6f * item.scale * item.boxHeightScale).coerceAtLeast(4f).dp
+    val boxSizeMod = Modifier
+        .then(
+            if (item.boxWidthScale < 0.98f) {
+                Modifier.widthIn(max = (220f * item.scale * item.boxWidthScale).coerceAtLeast(72f).dp)
+            } else if (item.boxWidthScale > 1.02f) {
+                Modifier.defaultMinSize(minWidth = (128f * item.scale * item.boxWidthScale).dp)
+            } else {
+                Modifier
+            }
+        )
+        .then(
+            if (item.boxHeightScale > 1.02f) {
+                Modifier.defaultMinSize(minHeight = (38f * item.scale * item.boxHeightScale).dp)
+            } else {
+                Modifier
+            }
+        )
 
-    if (item.fontStyle == EditorFontStyle.HIGHLIGHT) {
+    val frameShape = if (item.hasBorderFrame) CircleShape else RoundedCornerShape(12.dp)
+    val frameBorder = if (item.hasBorderFrame) {
+        BorderStroke(
+            width = (2.2f * item.scale).coerceIn(1.5f, 6f).dp,
+            color = item.borderFrameColor
+        )
+    } else null
+
+    val containerColor = if (item.fontStyle == EditorFontStyle.HIGHLIGHT) {
+        if (item.hasOutline) item.outlineColor.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.65f)
+    } else {
+        Color.Transparent
+    }
+
+    if (item.fontStyle == EditorFontStyle.HIGHLIGHT || item.hasBorderFrame) {
         Surface(
-            color = if (item.hasOutline) item.outlineColor.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.65f),
-            shape = RoundedCornerShape(12.dp)
+            color = containerColor,
+            shape = frameShape,
+            border = frameBorder,
+            modifier = boxSizeMod
         ) {
-            Text(
-                text = item.text,
-                color = item.color,
-                style = baseStyle,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = padH, vertical = padV)
+            ) {
+                if (item.hasOutline && item.fontStyle != EditorFontStyle.HIGHLIGHT) {
+                    Text(
+                        text = item.text,
+                        color = item.outlineColor,
+                        style = baseStyle.copy(
+                            drawStyle = Stroke(width = (item.fontSizeSp * item.scale * 0.22f).coerceAtLeast(3f), join = StrokeJoin.Round)
+                        )
+                    )
+                }
+                Text(
+                    text = item.text,
+                    color = item.color,
+                    style = baseStyle
+                )
+            }
         }
     } else {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = boxSizeMod.padding(horizontal = padH, vertical = padV)
+        ) {
             if (item.hasOutline) {
                 Text(
                     text = item.text,
@@ -2295,35 +2502,68 @@ private fun renderAndSaveEditedBitmap(
                 EditorFontStyle.CLASSIC -> Typeface.DEFAULT
             }
 
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val fillPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = item.color.toArgb()
                 textSize = pxSize
                 typeface = tf
                 textAlign = Paint.Align.CENTER
             }
 
-            val lines = item.text.lines()
+            val rawLines = item.text.lines()
+            val wrapWidthPx = if (item.boxWidthScale < 0.98f) {
+                (outBmp.width * 0.45f * item.scale * item.boxWidthScale).coerceAtLeast(pxSize * 2.4f).roundToInt()
+            } else {
+                Int.MAX_VALUE
+            }
+            val lines = if (wrapWidthPx < Int.MAX_VALUE) {
+                val wrapped = mutableListOf<String>()
+                rawLines.forEach { para ->
+                    if (fillPaint.measureText(para) <= wrapWidthPx) {
+                        wrapped.add(para)
+                    } else {
+                        var current = StringBuilder()
+                        para.split(" ").forEach { word ->
+                            val candidate = if (current.isEmpty()) word else "$current $word"
+                            if (fillPaint.measureText(candidate) <= wrapWidthPx) {
+                                current = StringBuilder(candidate)
+                            } else {
+                                if (current.isNotEmpty()) wrapped.add(current.toString())
+                                current = StringBuilder(word)
+                            }
+                        }
+                        if (current.isNotEmpty()) wrapped.add(current.toString())
+                    }
+                }
+                wrapped.ifEmpty { rawLines }
+            } else {
+                rawLines
+            }
+
             val lineHeight = pxSize * 1.25f
             val totalHeight = lines.size * lineHeight
+            val maxLineWidth = lines.maxOfOrNull { fillPaint.measureText(it) } ?: 0f
+            val padH = pxSize * 0.5f * item.boxWidthScale
+            val padV = pxSize * 0.35f * item.boxHeightScale
+            val boxW = maxOf(
+                maxLineWidth + padH * 2f,
+                if (item.boxWidthScale > 1.02f) pxSize * 3.8f * item.boxWidthScale else 0f
+            )
+            val boxH = maxOf(
+                totalHeight + padV * 2f,
+                if (item.boxHeightScale > 1.02f) pxSize * 1.6f * item.boxHeightScale else 0f
+            )
+            val rect = RectF(cx - boxW / 2f, cy - boxH / 2f, cx + boxW / 2f, cy + boxH / 2f)
+            val cornerRadius = if (item.hasBorderFrame) minOf(rect.width(), rect.height()) / 2f else pxSize * 0.45f
 
             canvas.save()
             try {
                 canvas.rotate(item.rotation, cx, cy)
                 if (item.fontStyle == EditorFontStyle.HIGHLIGHT) {
-                    val maxWidth = lines.maxOfOrNull { fillPaint.measureText(it) } ?: 0f
-                    val padH = pxSize * 0.5f
-                    val padV = pxSize * 0.35f
-                    val rect = RectF(
-                        cx - maxWidth / 2f - padH,
-                        cy - totalHeight / 2f - padV,
-                        cx + maxWidth / 2f + padH,
-                        cy + totalHeight / 2f + padV
-                    )
                     val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = if (item.hasOutline) item.outlineColor.toArgb()
                         else android.graphics.Color.argb(180, 0, 0, 0)
                     }
-                    canvas.drawRoundRect(rect, pxSize * 0.45f, pxSize * 0.45f, pillPaint)
+                    canvas.drawRoundRect(rect, cornerRadius, cornerRadius, pillPaint)
                 }
 
                 lines.forEachIndexed { i, line ->
@@ -2339,6 +2579,15 @@ private fun renderAndSaveEditedBitmap(
                         canvas.drawText(line, cx, baseline, outPaint)
                     }
                     canvas.drawText(line, cx, baseline, fillPaint)
+                }
+
+                if (item.hasBorderFrame) {
+                    val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = item.borderFrameColor.toArgb()
+                        style = Paint.Style.STROKE
+                        strokeWidth = (pxSize * 0.10f).coerceIn(4f, 16f)
+                    }
+                    canvas.drawRoundRect(rect, cornerRadius, cornerRadius, framePaint)
                 }
             } finally {
                 canvas.restore()

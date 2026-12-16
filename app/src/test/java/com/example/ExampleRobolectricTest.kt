@@ -730,5 +730,34 @@ class ExampleRobolectricTest {
       com.example.ui.screens.normalizeExternalChatUrl("http://plain.example.org")
     )
   }
+
+  @Test
+  fun `egyptian holidays include both valentine dates and ics parser extracts vevents`() {
+    val eg = HolidayCatalog.holidaysForYear(2026, setOf("EG"))
+    assertTrue("EG holidays must include Feb 14 Valentine", eg.any { it.titleAr.contains("عيد الحب العالمي") })
+    assertTrue("EG holidays must include Nov 4 Egyptian Valentine", eg.any { it.titleAr.contains("عيد الحب المصري") })
+
+    val sampleIcs = """
+      BEGIN:VCALENDAR
+      VERSION:2.0
+      BEGIN:VEVENT
+      DTSTART;VALUE=DATE:20260723
+      SUMMARY:عيد ثورة 23 يوليو
+      END:VEVENT
+      END:VCALENDAR
+    """.trimIndent()
+    val parsed = HolidayCatalog.parseGoogleCalendarIcs(sampleIcs)
+    assertEquals(1, parsed.size)
+    assertEquals("عيد ثورة 23 يوليو", parsed.first().second)
+  }
+
+  @Test
+  fun `preferences store roundtrips Romantic Auto theme mode`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = AppPreferencesStore(context)
+    prefs.clearAllData()
+    prefs.setThemeMode(com.example.ui.theme.ThemeMode.ROMANTIC_AUTO)
+    assertEquals(com.example.ui.theme.ThemeMode.ROMANTIC_AUTO, prefs.settingsFlow.first().themeMode)
+  }
 }
 

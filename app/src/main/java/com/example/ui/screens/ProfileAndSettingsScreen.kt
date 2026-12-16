@@ -36,16 +36,21 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -178,6 +183,7 @@ private enum class SettingsDestination {
     ALERTS,
     WEB_ACCESS,
     BACKUP_UNPAIR,
+    FAMILY_RESOURCES,
     ABOUT
 }
 
@@ -379,7 +385,9 @@ fun ProfileAndSettingsScreen(
                     }
 
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top)),
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -613,11 +621,12 @@ fun ProfileAndSettingsScreen(
                             icon = Icons.Default.DarkMode,
                             title = strings.themeModeTitle,
                             subtitle = when (settings.themeMode) {
-                                ThemeMode.AUTO -> strings.themeAuto
-                                ThemeMode.LIGHT -> strings.themeLight
-                                ThemeMode.DARK -> strings.themeDark
-                                ThemeMode.ROMANTIC_DAY -> strings.themeRomanticDay
-                                ThemeMode.BURGUNDY -> strings.themeBurgundy
+                                ThemeMode.AUTO -> "${strings.themeCalmGroup} • ${strings.themeSubAuto}"
+                                ThemeMode.LIGHT -> "${strings.themeCalmGroup} • ${strings.themeSubLight}"
+                                ThemeMode.DARK -> "${strings.themeCalmGroup} • ${strings.themeSubDark}"
+                                ThemeMode.ROMANTIC_AUTO -> "${strings.themeRomanticGroup} • ${strings.themeSubAuto}"
+                                ThemeMode.ROMANTIC_DAY -> "${strings.themeRomanticGroup} • ${strings.themeSubLight}"
+                                ThemeMode.BURGUNDY -> "${strings.themeRomanticGroup} • ${strings.themeSubDark}"
                             },
                             onClick = {
                                 playSound(AppSoundEffect.TAP)
@@ -690,6 +699,16 @@ fun ProfileAndSettingsScreen(
                             modifier = Modifier.testTag("settings_cat_backup")
                         )
                         SettingsCategoryPillButton(
+                            icon = Icons.Default.Public,
+                            title = strings.familyResourcesTitle,
+                            subtitle = strings.familyResourcesSubtitle,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                navigateTo(SettingsDestination.FAMILY_RESOURCES, forward = true)
+                            },
+                            modifier = Modifier.testTag("settings_cat_family_resources")
+                        )
+                        SettingsCategoryPillButton(
                             icon = Icons.Default.Info,
                             title = strings.aboutAppTitle,
                             subtitle = strings.aboutAppSubtitle,
@@ -703,6 +722,22 @@ fun ProfileAndSettingsScreen(
                 }
 
                 SettingsDestination.APPEARANCE -> {
+                    var activeThemeGroupDialog by remember { mutableStateOf<String?>(null) }
+                    val isCalmGroup = settings.themeMode in listOf(
+                        ThemeMode.AUTO,
+                        ThemeMode.LIGHT,
+                        ThemeMode.DARK
+                    )
+                    val isRomanticGroup = settings.themeMode in listOf(
+                        ThemeMode.ROMANTIC_AUTO,
+                        ThemeMode.ROMANTIC_DAY,
+                        ThemeMode.BURGUNDY
+                    )
+                    val activeSubLabel = when (settings.themeMode) {
+                        ThemeMode.AUTO, ThemeMode.ROMANTIC_AUTO -> strings.themeSubAuto
+                        ThemeMode.LIGHT, ThemeMode.ROMANTIC_DAY -> strings.themeSubLight
+                        ThemeMode.DARK, ThemeMode.BURGUNDY -> strings.themeSubDark
+                    }
                     SettingsSubScreenScaffold(
                         title = strings.themeModeTitle,
                         backContentDescription = strings.closeBtn,
@@ -712,34 +747,76 @@ fun ProfileAndSettingsScreen(
                         }
                     ) {
                         SettingsRadioPillOption(
-                            label = strings.themeAuto,
-                            selected = settings.themeMode == ThemeMode.AUTO,
-                            onClick = { onSelectThemeMode(ThemeMode.AUTO) },
-                            modifier = Modifier.testTag("settings_theme_auto")
+                            label = if (isCalmGroup) "${strings.themeCalmGroup} ($activeSubLabel)" else strings.themeCalmGroup,
+                            selected = isCalmGroup,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                activeThemeGroupDialog = "CALM"
+                            },
+                            modifier = Modifier.testTag("settings_theme_group_calm")
                         )
                         SettingsRadioPillOption(
-                            label = strings.themeLight,
-                            selected = settings.themeMode == ThemeMode.LIGHT,
-                            onClick = { onSelectThemeMode(ThemeMode.LIGHT) },
-                            modifier = Modifier.testTag("settings_theme_light")
+                            label = if (isRomanticGroup) "${strings.themeRomanticGroup} ($activeSubLabel)" else strings.themeRomanticGroup,
+                            selected = isRomanticGroup,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                activeThemeGroupDialog = "ROMANTIC"
+                            },
+                            modifier = Modifier.testTag("settings_theme_group_romantic")
                         )
-                        SettingsRadioPillOption(
-                            label = strings.themeDark,
-                            selected = settings.themeMode == ThemeMode.DARK,
-                            onClick = { onSelectThemeMode(ThemeMode.DARK) },
-                            modifier = Modifier.testTag("settings_theme_dark")
-                        )
-                        SettingsRadioPillOption(
-                            label = strings.themeRomanticDay,
-                            selected = settings.themeMode == ThemeMode.ROMANTIC_DAY,
-                            onClick = { onSelectThemeMode(ThemeMode.ROMANTIC_DAY) },
-                            modifier = Modifier.testTag("settings_theme_romantic_day")
-                        )
-                        SettingsRadioPillOption(
-                            label = strings.themeBurgundy,
-                            selected = settings.themeMode == ThemeMode.BURGUNDY,
-                            onClick = { onSelectThemeMode(ThemeMode.BURGUNDY) },
-                            modifier = Modifier.testTag("settings_theme_burgundy")
+                    }
+
+                    activeThemeGroupDialog?.let { groupKey ->
+                        val isCalm = groupKey == "CALM"
+                        val autoMode = if (isCalm) ThemeMode.AUTO else ThemeMode.ROMANTIC_AUTO
+                        val lightMode = if (isCalm) ThemeMode.LIGHT else ThemeMode.ROMANTIC_DAY
+                        val darkMode = if (isCalm) ThemeMode.DARK else ThemeMode.BURGUNDY
+                        AlertDialog(
+                            onDismissRequest = { activeThemeGroupDialog = null },
+                            title = {
+                                Text(if (isCalm) strings.themeCalmGroup else strings.themeRomanticGroup)
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SettingsRadioPillOption(
+                                        label = strings.themeSubAuto,
+                                        selected = settings.themeMode == autoMode,
+                                        onClick = {
+                                            playSound(AppSoundEffect.TAP)
+                                            onSelectThemeMode(autoMode)
+                                            activeThemeGroupDialog = null
+                                        },
+                                        modifier = Modifier.testTag("settings_theme_sub_auto")
+                                    )
+                                    SettingsRadioPillOption(
+                                        label = strings.themeSubLight,
+                                        selected = settings.themeMode == lightMode,
+                                        onClick = {
+                                            playSound(AppSoundEffect.TAP)
+                                            onSelectThemeMode(lightMode)
+                                            activeThemeGroupDialog = null
+                                        },
+                                        modifier = Modifier.testTag("settings_theme_sub_light")
+                                    )
+                                    SettingsRadioPillOption(
+                                        label = strings.themeSubDark,
+                                        selected = settings.themeMode == darkMode,
+                                        onClick = {
+                                            playSound(AppSoundEffect.TAP)
+                                            onSelectThemeMode(darkMode)
+                                            activeThemeGroupDialog = null
+                                        },
+                                        modifier = Modifier.testTag("settings_theme_sub_dark")
+                                    )
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = {
+                                CircularCancelButton(
+                                    text = strings.closeBtn,
+                                    onClick = { activeThemeGroupDialog = null }
+                                )
+                            }
                         )
                     }
                 }
@@ -1266,6 +1343,53 @@ fun ProfileAndSettingsScreen(
                     }
                 }
 
+                SettingsDestination.FAMILY_RESOURCES -> {
+                    SettingsSubScreenScaffold(
+                        title = strings.familyResourcesTitle,
+                        backContentDescription = strings.closeBtn,
+                        onBack = {
+                            playSound(AppSoundEffect.TAP)
+                            navigateTo(SettingsDestination.HUB, forward = false)
+                        }
+                    ) {
+                        SettingsCategoryPillButton(
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            title = strings.mawaddaTitle,
+                            subtitle = strings.mawaddaSubtitle,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, "https://mawadda-eg.com".toUri()).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("family_resource_mawadda_btn")
+                        )
+                        SettingsCategoryPillButton(
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            title = strings.almentorTitle,
+                            subtitle = strings.almentorSubtitle,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            "https://app.almentor.net/categories/family-relationships".toUri()
+                                        ).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("family_resource_almentor_btn")
+                        )
+                    }
+                }
+
                 SettingsDestination.ABOUT -> {
                     val appVersion = remember(context) {
                         runCatching {
@@ -1277,6 +1401,7 @@ fun ProfileAndSettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                             .padding(16.dp)
                     ) {
                         Row(
@@ -1760,6 +1885,7 @@ private fun SettingsSubScreenScaffold(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

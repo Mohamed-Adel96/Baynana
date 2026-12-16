@@ -10,8 +10,12 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.view.Surface as AndroidSurface
 import android.view.TextureView
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -181,10 +185,7 @@ fun ZoomableImageDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.setDimAmount(0f)
-        }
+        ImmersiveDialogWindowEffect()
 
         Box(
             modifier = Modifier
@@ -417,10 +418,7 @@ fun VideoPlayerDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.setDimAmount(0f)
-        }
+        ImmersiveDialogWindowEffect()
 
         Box(
             modifier = Modifier
@@ -666,28 +664,40 @@ fun VideoPlayerDialog(
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            val target = (currentMs - 10_000).coerceAtLeast(0)
-                                            currentMs = target
-                                            runCatching { mediaPlayer?.seekTo(target) }
-                                        }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        border = BorderStroke(1.25.dp, Color.White.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(42.dp)
+                                            .clickable(role = Role.Button) {
+                                                val target = (currentMs - 10_000).coerceAtLeast(0)
+                                                currentMs = target
+                                                runCatching { mediaPlayer?.seekTo(target) }
+                                            }
+                                            .testTag("video_player_replay10_btn")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Replay10,
-                                            contentDescription = "Replay 10s",
-                                            tint = Color.White
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Replay10,
+                                                contentDescription = "Replay 10s",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                     Surface(
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primary,
+                                        border = BorderStroke(1.25.dp, Color.White.copy(alpha = 0.85f)),
                                         modifier = Modifier
-                                            .size(44.dp)
-                                            .clickable(enabled = isPrepared) {
+                                            .minimumInteractiveComponentSize()
+                                            .size(42.dp)
+                                            .clickable(enabled = isPrepared, role = Role.Button) {
                                                 playSound(AppSoundEffect.TAP)
                                                 val mp = mediaPlayer ?: return@clickable
                                                 if (mp.isPlaying) {
@@ -705,47 +715,71 @@ fun VideoPlayerDialog(
                                             Icon(
                                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                                tint = Color.White
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         }
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            val target = (currentMs + 10_000).coerceAtMost(durationMs)
-                                            currentMs = target
-                                            runCatching { mediaPlayer?.seekTo(target) }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        border = BorderStroke(1.25.dp, Color.White.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(42.dp)
+                                            .clickable(role = Role.Button) {
+                                                val target = (currentMs + 10_000).coerceAtMost(durationMs)
+                                                currentMs = target
+                                                runCatching { mediaPlayer?.seekTo(target) }
+                                            }
+                                            .testTag("video_player_forward10_btn")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Forward10,
+                                                contentDescription = "Forward 10s",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Forward10,
-                                            contentDescription = "Forward 10s",
-                                            tint = Color.White
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val nextMuted = !isMuted
-                                            isMuted = nextMuted
-                                            val vol = if (nextMuted) 0f else 1f
-                                            runCatching { mediaPlayer?.setVolume(vol, vol) }
-                                        },
-                                        modifier = Modifier.testTag("video_player_mute_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                            contentDescription = "Mute",
-                                            tint = Color.White
-                                        )
                                     }
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (isLooping) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                        color = if (isMuted) Color(0xFFFFB3C1).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
                                         border = BorderStroke(
-                                            1.dp,
-                                            if (isLooping) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.45f)
+                                            1.25.dp,
+                                            if (isMuted) Color(0xFFFFB3C1) else Color.White.copy(alpha = 0.45f)
                                         ),
                                         modifier = Modifier
-                                            .size(38.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .size(42.dp)
+                                            .clickable(role = Role.Switch) {
+                                                val nextMuted = !isMuted
+                                                isMuted = nextMuted
+                                                val vol = if (nextMuted) 0f else 1f
+                                                runCatching { mediaPlayer?.setVolume(vol, vol) }
+                                            }
+                                            .testTag("video_player_mute_btn")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                                contentDescription = "Mute",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isLooping) Color(0xFFFFB3C1).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                                        border = BorderStroke(
+                                            1.25.dp,
+                                            if (isLooping) Color(0xFFFFB3C1) else Color.White.copy(alpha = 0.45f)
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(42.dp)
                                             .clickable(role = Role.Switch) {
                                                 val nextLoop = !isLooping
                                                 isLooping = nextLoop
@@ -758,27 +792,32 @@ fun VideoPlayerDialog(
                                                 imageVector = Icons.Default.Repeat,
                                                 contentDescription = "Loop",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
                                     Box {
                                         Surface(
                                             shape = CircleShape,
-                                            color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                            color = if (playbackSpeed != 1.0f) Color(0xFFFFB3C1).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                                            border = BorderStroke(
+                                                1.25.dp,
+                                                if (playbackSpeed != 1.0f) Color(0xFFFFB3C1) else Color.White.copy(alpha = 0.45f)
+                                            ),
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
+                                                .size(width = 52.dp, height = 42.dp)
                                                 .clickable(role = Role.Button) { showSpeedMenu = true }
                                                 .testTag("video_player_speed_btn")
                                         ) {
-                                            Text(
-                                                text = "${formatSpeedLabel(playbackSpeed)}x",
-                                                color = Color.White,
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                maxLines = 1,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                            )
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "${formatSpeedLabel(playbackSpeed)}x",
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                         DropdownMenu(
                                             expanded = showSpeedMenu,
@@ -1066,4 +1105,34 @@ private fun saveImageModelToGallery(context: Context, imageModel: Any): Boolean 
             true
         }
     }.getOrDefault(false)
+}
+
+@Composable
+fun ImmersiveDialogWindowEffect() {
+    val view = LocalView.current
+    val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+    SideEffect {
+        val win = dialogWindow ?: return@SideEffect
+        win.setDimAmount(0f)
+        win.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            win.attributes = win.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        WindowCompat.setDecorFitsSystemWindows(win, false)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 35) {
+            win.statusBarColor = android.graphics.Color.TRANSPARENT
+            win.navigationBarColor = android.graphics.Color.TRANSPARENT
+        }
+        val ctrl = WindowCompat.getInsetsController(win, view)
+        ctrl.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        ctrl.hide(WindowInsetsCompat.Type.statusBars())
+    }
 }

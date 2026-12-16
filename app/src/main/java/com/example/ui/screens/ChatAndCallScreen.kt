@@ -41,17 +41,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -87,6 +91,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Videocam
@@ -221,6 +227,7 @@ fun ChatScreen(
     onRecallMessage: (String) -> Unit,
     onDeleteLocal: (String) -> Unit,
     onToggleFavorite: (ChatMessageEntity) -> Unit,
+    onSetMessagesFavorite: (Collection<String>, Boolean) -> Unit = { _, _ -> },
     onUpdateChatToggles: (Boolean, Boolean) -> Unit,
     onToggleStickerPack: (String) -> Unit,
     onTypingChanged: (Boolean) -> Unit = {},
@@ -424,6 +431,7 @@ fun ChatScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -454,6 +462,23 @@ fun ChatScreen(
                         Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(strings.selectAllAction)
+                    }
+                    val allSelectedFav = selectedMsgIds.isNotEmpty() &&
+                        filteredMessages.filter { it.id in selectedMsgIds }.all { it.isFavorite }
+                    IconButton(
+                        enabled = selectedMsgIds.isNotEmpty(),
+                        onClick = {
+                            onSetMessagesFavorite(selectedMsgIds, !allSelectedFav)
+                            isSelectionMode = false
+                            selectedMsgIds = emptySet()
+                        },
+                        modifier = Modifier.testTag("chat_favorite_selected_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (allSelectedFav) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (allSelectedFav) strings.removeFavorite else strings.saveFavorite,
+                            tint = if (allSelectedFav) HeartGlow else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     IconButton(
                         enabled = selectedMsgIds.isNotEmpty(),
@@ -496,6 +521,7 @@ fun ChatScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2164,6 +2190,19 @@ private fun ChatBubbleRow(
                 modifier = Modifier.padding(end = 4.dp)
             )
         }
+        if (isMe && !isSelectionMode && !msg.recalled) {
+            IconButton(
+                onClick = onOpenMenu,
+                modifier = Modifier.testTag("chat_bubble_menu_btn_${msg.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Menu",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         Column(horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
             val sticker = RomanticStickerCatalog.findById(msg.stickerId)
             if (!msg.recalled && (msg.msgType == "STICKER" || msg.msgType == "ANIMATED_EMOJI" || msg.msgType == "HEART_BURST") && sticker != null) {
@@ -2511,6 +2550,19 @@ private fun ChatBubbleRow(
             }
             if (isMe && !msg.recalled) {
                 MessageStatusHearts(status = msg.status)
+            }
+        }
+        if (!isMe && !isSelectionMode && !msg.recalled) {
+            IconButton(
+                onClick = onOpenMenu,
+                modifier = Modifier.testTag("chat_bubble_menu_btn_${msg.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Menu",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
         if (isSelectionMode && isMe) {

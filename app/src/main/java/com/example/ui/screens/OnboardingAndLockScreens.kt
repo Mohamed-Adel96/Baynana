@@ -136,12 +136,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -162,7 +164,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -194,8 +195,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
-import kotlin.math.PI
-import kotlin.math.sin
 
 internal const val INTRO_PLAYBACK_SPEED = 1.50f
 
@@ -1575,50 +1574,46 @@ fun PairingFullScreen(
 @Composable
 fun PairingSuccessHeartsScreen(
     strings: AppStrings,
+    myName: String? = null,
+    myAvatarPath: String? = null,
     partnerName: String?,
+    partnerAvatarPath: String? = null,
     onFinished: () -> Unit
 ) {
     val scaleAnim = remember { Animatable(0.45f) }
     val alphaAnim = remember { Animatable(0f) }
-    val heartsProgress = remember { Animatable(0f) }
+    val latestOnFinished by rememberUpdatedState(onFinished)
 
     val pulseTransition = rememberInfiniteTransition(label = "paired_pulse")
     val heartBeat by pulseTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.08f,
+        initialValue = 0.90f,
+        targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
-            animation = tween(750, easing = FastOutSlowInEasing),
+            animation = tween(720, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "paired_heartbeat"
     )
 
-    val floatingHearts = remember {
-        val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷")
-        List(28) { idx ->
-            Triple(
-                0.08f + ((idx * 37) % 84) / 100f,
-                emojis[idx % emojis.size],
-                22f + ((idx * 11) % 22)
-            ) to Pair((idx % 9) * 0.05f, 0.78f + ((idx * 17) % 40) / 100f)
-        }
+    val myAvatarFile = remember(myAvatarPath) {
+        myAvatarPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+    }
+    val partnerAvatarFile = remember(partnerAvatarPath) {
+        partnerAvatarPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
     }
 
     LaunchedEffect(Unit) {
         launch {
-            alphaAnim.animateTo(1f, tween(320))
+            alphaAnim.animateTo(1f, tween(340))
         }
         launch {
-            scaleAnim.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 280f))
+            scaleAnim.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 280f))
         }
-        launch {
-            heartsProgress.animateTo(1f, tween(2200, easing = FastOutSlowInEasing))
-        }
-        delay(2400)
-        onFinished()
+        delay(2100)
+        latestOnFinished()
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -1632,33 +1627,6 @@ fun PairingSuccessHeartsScreen(
             )
             .testTag("pairing_success_hearts_screen")
     ) {
-        val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-
-        floatingHearts.forEachIndexed { idx, (spec, timing) ->
-            val (xFraction, emoji, sizeSp) = spec
-            val (delayFraction, speedMult) = timing
-            val localT = ((heartsProgress.value - delayFraction) / (1f - delayFraction)).coerceIn(0f, 1f)
-            if (localT > 0f) {
-                val travel = (localT * speedMult).coerceIn(0f, 1f)
-                val yPx = heightPx * (0.94f - travel * 1.05f)
-                val sway = sin(travel * 3f * PI.toFloat() + idx * 0.6f) * 24f
-                val xPx = widthPx * xFraction + sway
-                val pAlpha = when {
-                    travel < 0.14f -> travel / 0.14f
-                    travel > 0.76f -> (1f - travel) / 0.24f
-                    else -> 1f
-                }.coerceIn(0f, 1f)
-                Text(
-                    text = emoji,
-                    fontSize = sizeSp.sp,
-                    modifier = Modifier
-                        .offset { IntOffset(xPx.toInt(), yPx.toInt()) }
-                        .alpha(pAlpha)
-                )
-            }
-        }
-
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -1668,30 +1636,55 @@ fun PairingSuccessHeartsScreen(
                 .scale(scaleAnim.value)
                 .alpha(alphaAnim.value)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(126.dp)
-                    .scale(heartBeat)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                HeartGlow.copy(alpha = 0.28f),
-                                MaterialTheme.colorScheme.primaryContainer
-                            )
-                        )
+            // Forced physical LTR order: Partner photo on the Left, Heart in Center, My photo on the Right
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.testTag("pairing_success_couple_row")
+                ) {
+                    PairingSuccessAvatarBadge(
+                        name = partnerName,
+                        avatarFile = partnerAvatarFile,
+                        contentDesc = partnerName ?: strings.pairedSuccessTitle,
+                        modifier = Modifier.testTag("pairing_success_partner_avatar")
                     )
-                    .border(3.dp, HeartGlow, CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = strings.pairedSuccessTitle,
-                    tint = HeartGlow,
-                    modifier = Modifier.size(64.dp)
-                )
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .scale(heartBeat)
+                            .shadow(6.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        HeartGlow.copy(alpha = 0.28f),
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                )
+                            )
+                            .border(2.dp, HeartGlow, CircleShape)
+                            .testTag("pairing_success_center_heart")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = strings.pairedSuccessTitle,
+                            tint = HeartGlow,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    PairingSuccessAvatarBadge(
+                        name = myName,
+                        avatarFile = myAvatarFile,
+                        contentDesc = myName ?: strings.pairedSuccessTitle,
+                        modifier = Modifier.testTag("pairing_success_my_avatar")
+                    )
+                }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(26.dp))
             Text(
                 text = strings.pairedSuccessTitle,
                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
@@ -1714,6 +1707,49 @@ fun PairingSuccessHeartsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+@Composable
+private fun PairingSuccessAvatarBadge(
+    name: String?,
+    avatarFile: File?,
+    contentDesc: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(96.dp)
+            .shadow(8.dp, CircleShape)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .border(3.dp, HeartGlow, CircleShape)
+    ) {
+        if (avatarFile != null) {
+            AsyncImage(
+                model = avatarFile,
+                contentDescription = contentDesc,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val initial = name?.trim()?.take(1)?.uppercase().orEmpty()
+            if (initial.isNotEmpty()) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = contentDesc,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(44.dp)
+                )
+            }
         }
     }
 }

@@ -32,6 +32,7 @@ import com.example.core.p2p.P2pSessionManager
 import com.example.core.p2p.ProfileSyncPayload
 import com.example.core.p2p.VoiceCallStatus
 import com.example.core.time.EpochDayUtils
+import com.example.core.time.HolidayCatalog
 import com.example.core.weather.EgyptWeatherService
 import com.example.core.web.LocalWebPortalServer
 import com.example.data.backup.BackupAndTransferManager
@@ -472,11 +473,16 @@ class BaynanaAppContainer(application: Application) {
         onAssignMemoriesToAlbum = { ids, albumName -> assignMemoriesToAlbum(ids, albumName) },
         onRemoveMemoriesFromAlbum = { ids -> removeMemoriesFromAlbum(ids) },
         onSetMemoriesFavorite = { ids, favorite -> setMemoriesFavorite(ids, favorite) },
-        onUpdateMemoriesCaption = { ids, caption -> updateMemoriesCaption(ids, caption) }
+        onUpdateMemoriesCaption = { ids, caption -> updateMemoriesCaption(ids, caption) },
+        onSetChatMessagesFavorite = { ids, favorite -> setMessagesFavorite(ids, favorite) },
+        onUpdateMemoryMetaWithImage = { id, caption, albumName, epochDay, editedImagePath ->
+            updateMemoryMeta(id, caption, albumName, epochDay, editedImagePath)
+        }
     )
 
     init {
         p2p.voiceCallEngine.customRingtonePathProvider = { settingsSnapshot.customRingtonePath }
+        HolidayCatalog.syncEgyptHolidaysFromGoogleAsync(appContext, appScope)
         appScope.launch(Dispatchers.IO) {
             runCatching {
                 com.example.ui.stickers.RomanticStickerCatalog.ensureLoaded(appContext)
@@ -957,6 +963,14 @@ class BaynanaAppContainer(application: Application) {
         }
     }
 
+    fun setMessagesFavorite(ids: Collection<String>, favorite: Boolean) {
+        val cleanIds = ids.distinct()
+        if (cleanIds.isEmpty()) return
+        appScope.launch(Dispatchers.IO) {
+            db.chatDao().setFavoriteByIds(cleanIds, favorite)
+        }
+    }
+
     fun copyMediaDraftSync(uri: Uri, isVideo: Boolean): String? {
         val ext = if (isVideo) "mp4" else "jpg"
         return copyUriToInternalFile(uri, "chat_draft_${UUID.randomUUID()}.$ext")
@@ -1248,9 +1262,45 @@ class BaynanaAppContainer(application: Application) {
         }
     }
 
-    fun updateMemoryMeta(id: String, caption: String, albumName: String, epochDay: Long) {
+    fun updateMemoryMeta(
+        id: String,
+        caption: String,
+        albumName: String,
+        epochDay: Long,
+        editedImagePath: String? = null
+    ) {
         appScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
+            val cleanEdited = editedImagePath?.takeIf { it.isNotBlank() && File(it).exists() }
+            if (cleanEdited != null) {
+                val finalPath = applyPhotoUploadQuality(cleanEdited, settingsSnapshot.photoUploadQuality)
+                val existing = db.memoryPhotoDao().getAllMemories().firstOrNull { it.id == id }
+                val effectiveAlbum = albumName.ifBlank { existing?.albumName.orEmpty() }
+                db.memoryPhotoDao().updateMetaAndImage(id, caption, effectiveAlbum, epochDay, finalPath, now)
+                val memFile = File(finalPath)
+                if (memFile.exists() && memFile.length() in 1L..(20L * 1024 * 1024)) {
+                    val bytes = runCatching { memFile.readBytes() }.getOrNull()
+                    if (bytes != null && bytes.size <= 20 * 1024 * 1024) {
+                        p2p.sendEncryptedAction(
+                            P2pSessionManager.ACTION_MEMORY,
+                            id,
+                            memoryPayloadAdapter.toJson(
+                                MemorySyncPayload(
+                                    id = id,
+                                    storyDateEpochDay = epochDay,
+                                    albumName = effectiveAlbum,
+                                    caption = caption,
+                                    imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                                    createdAt = existing?.createdAt ?: now,
+                                    updatedAt = now,
+                                    mediaName = memFile.name
+                                )
+                            )
+                        )
+                        return@launch
+                    }
+                }
+            }
             db.memoryPhotoDao().updateMeta(id, caption, albumName, epochDay, now)
             p2p.sendEncryptedAction(
                 P2pSessionManager.ACTION_MEMORY_UPDATE,
@@ -1292,11 +1342,12 @@ class BaynanaAppContainer(application: Application) {
         editedPath: String?,
         albumName: String,
         caption: String,
-        storyEpochDay: Long
+        storyEpochDay: Long,
+        editedPathsByIndex: Map<Int, String> = emptyMap()
     ) {
         appScope.launch(Dispatchers.IO) {
             val cleanCaption = caption.trim()
-            if (editedPath != null && uris.size <= 1) {
+            if (editedPath != null && uris.size <= 1 && editedPathsByIndex.isEmpty()) {
                 val id = UUID.randomUUID().toString()
                 val now = System.currentTimeMillis()
                 val finalAlbum = albumName.ifBlank { "Photos" }
@@ -1335,7 +1386,7 @@ class BaynanaAppContainer(application: Application) {
                 return@launch
             }
 
-            uris.forEach { uri ->
+            uris.forEachIndexed { index, uri ->
                 val mime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull().orEmpty()
                 val rawStr = uri.toString()
                 val isVid = mime.startsWith("video/", ignoreCase = true) ||
@@ -1345,7 +1396,9 @@ class BaynanaAppContainer(application: Application) {
                     rawStr.endsWith(".webm", ignoreCase = true)
                 val id = UUID.randomUUID().toString()
                 val ext = if (isVid) "mp4" else "jpg"
-                val rawPath = copyUriToInternalFile(uri, "memory_${id}.$ext") ?: return@forEach
+                val editedItemPath = editedPathsByIndex[index]?.takeIf { !isVid && File(it).exists() }
+                    ?: if (!isVid && uris.size == 1 && editedPath != null && File(editedPath).exists()) editedPath else null
+                val rawPath = editedItemPath ?: (copyUriToInternalFile(uri, "memory_${id}.$ext") ?: return@forEachIndexed)
                 val path = if (!isVid) {
                     applyPhotoUploadQuality(rawPath, settingsSnapshot.photoUploadQuality)
                 } else {

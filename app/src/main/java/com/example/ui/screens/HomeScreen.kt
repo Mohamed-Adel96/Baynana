@@ -1981,7 +1981,7 @@ internal fun HeartCurtainTransitionOverlay(
             CurtainHeartSpec(
                 xFraction = ((col * 0.125f) + ((row % 3) * 0.032f)).coerceIn(0.02f, 0.96f),
                 yOffsetFraction = (row / 8f) * 0.95f,
-                radiusDp = 7.5f + ((idx * 3) % 5),
+                radiusDp = 24f + ((idx * 5) % 24),
                 color = palette[idx % palette.size],
                 speedMult = 1.10f + (idx % 4) * 0.16f,
                 swayPx = 12f + (idx % 5) * 4f
