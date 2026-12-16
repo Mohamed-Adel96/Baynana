@@ -15,12 +15,14 @@ enum class ThemeMode {
     AUTO,
     LIGHT,
     DARK,
+    ROMANTIC_DAY,
     BURGUNDY
 }
 
 enum class AppThemeVariant {
     LIGHT,
     DARK,
+    ROMANTIC_DAY,
     BURGUNDY
 }
 
@@ -47,6 +49,29 @@ private val LightColorScheme = lightColorScheme(
     onSurfaceVariant = OnCreamSurfaceVariantLight,
     outline = CreamOutlineLight,
     outlineVariant = CreamOutlineVariantLight
+)
+
+private val RomanticDayColorScheme = lightColorScheme(
+    primary = RosePrimaryRomanticDay,
+    onPrimary = OnRosePrimaryRomanticDay,
+    primaryContainer = RosePrimaryContainerRomanticDay,
+    onPrimaryContainer = OnRosePrimaryContainerRomanticDay,
+    secondary = WoodSecondaryRomanticDay,
+    onSecondary = OnWoodSecondaryRomanticDay,
+    secondaryContainer = WoodSecondaryContainerRomanticDay,
+    onSecondaryContainer = OnWoodSecondaryContainerRomanticDay,
+    tertiary = BlushTertiaryRomanticDay,
+    onTertiary = OnBlushTertiaryRomanticDay,
+    tertiaryContainer = BlushTertiaryContainerRomanticDay,
+    onTertiaryContainer = OnBlushTertiaryContainerRomanticDay,
+    background = BlushBackgroundRomanticDay,
+    onBackground = OnBlushBackgroundRomanticDay,
+    surface = BlushSurfaceRomanticDay,
+    onSurface = OnBlushBackgroundRomanticDay,
+    surfaceVariant = BlushSurfaceVariantRomanticDay,
+    onSurfaceVariant = OnBlushSurfaceVariantRomanticDay,
+    outline = BlushOutlineRomanticDay,
+    outlineVariant = BlushOutlineVariantRomanticDay
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -113,12 +138,14 @@ fun BaynanaTheme(
         ThemeMode.AUTO -> if (systemDark) AppThemeVariant.DARK else AppThemeVariant.LIGHT
         ThemeMode.LIGHT -> AppThemeVariant.LIGHT
         ThemeMode.DARK -> AppThemeVariant.DARK
+        ThemeMode.ROMANTIC_DAY -> AppThemeVariant.ROMANTIC_DAY
         ThemeMode.BURGUNDY -> AppThemeVariant.BURGUNDY
     }
 
     val colorScheme = when (themeVariant) {
         AppThemeVariant.LIGHT -> LightColorScheme
         AppThemeVariant.DARK -> DarkColorScheme
+        AppThemeVariant.ROMANTIC_DAY -> RomanticDayColorScheme
         AppThemeVariant.BURGUNDY -> BurgundyColorScheme
     }
 

@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
@@ -175,8 +176,9 @@ private enum class SettingsDestination {
     DISPLAY_SOUND,
     SECURITY,
     ALERTS,
+    WEB_ACCESS,
     BACKUP_UNPAIR,
-    WEB_ACCESS
+    ABOUT
 }
 
 private data class SocialPlatformSpec(
@@ -614,6 +616,7 @@ fun ProfileAndSettingsScreen(
                                 ThemeMode.AUTO -> strings.themeAuto
                                 ThemeMode.LIGHT -> strings.themeLight
                                 ThemeMode.DARK -> strings.themeDark
+                                ThemeMode.ROMANTIC_DAY -> strings.themeRomanticDay
                                 ThemeMode.BURGUNDY -> strings.themeBurgundy
                             },
                             onClick = {
@@ -667,6 +670,16 @@ fun ProfileAndSettingsScreen(
                             modifier = Modifier.testTag("settings_cat_alerts")
                         )
                         SettingsCategoryPillButton(
+                            icon = Icons.Default.Devices,
+                            title = strings.webAccessTitle,
+                            subtitle = if (settings.webAccessEnabled) "${strings.webAccessActiveSessionsPrefix} $webSessionCount" else null,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                navigateTo(SettingsDestination.WEB_ACCESS, forward = true)
+                            },
+                            modifier = Modifier.testTag("settings_cat_web")
+                        )
+                        SettingsCategoryPillButton(
                             icon = Icons.Default.Backup,
                             title = strings.backupRestoreTitle,
                             subtitle = strings.chatBackupTitle,
@@ -677,14 +690,14 @@ fun ProfileAndSettingsScreen(
                             modifier = Modifier.testTag("settings_cat_backup")
                         )
                         SettingsCategoryPillButton(
-                            icon = Icons.Default.Devices,
-                            title = strings.webAccessTitle,
-                            subtitle = if (settings.webAccessEnabled) "${strings.webAccessActiveSessionsPrefix} $webSessionCount" else null,
+                            icon = Icons.Default.Info,
+                            title = strings.aboutAppTitle,
+                            subtitle = strings.aboutAppSubtitle,
                             onClick = {
                                 playSound(AppSoundEffect.TAP)
-                                navigateTo(SettingsDestination.WEB_ACCESS, forward = true)
+                                navigateTo(SettingsDestination.ABOUT, forward = true)
                             },
-                            modifier = Modifier.testTag("settings_cat_web")
+                            modifier = Modifier.testTag("settings_cat_about")
                         )
                     }
                 }
@@ -715,6 +728,12 @@ fun ProfileAndSettingsScreen(
                             selected = settings.themeMode == ThemeMode.DARK,
                             onClick = { onSelectThemeMode(ThemeMode.DARK) },
                             modifier = Modifier.testTag("settings_theme_dark")
+                        )
+                        SettingsRadioPillOption(
+                            label = strings.themeRomanticDay,
+                            selected = settings.themeMode == ThemeMode.ROMANTIC_DAY,
+                            onClick = { onSelectThemeMode(ThemeMode.ROMANTIC_DAY) },
+                            modifier = Modifier.testTag("settings_theme_romantic_day")
                         )
                         SettingsRadioPillOption(
                             label = strings.themeBurgundy,
@@ -1242,6 +1261,97 @@ fun ProfileAndSettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                SettingsDestination.ABOUT -> {
+                    val appVersion = remember(context) {
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            context.packageManager.getPackageInfo(context.packageName, 0)?.versionName
+                        }.getOrNull().orEmpty().ifBlank { "1.0" }
+                    }
+                    val primaryHeartColor = MaterialTheme.colorScheme.primary
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    playSound(AppSoundEffect.TAP)
+                                    navigateTo(SettingsDestination.HUB, forward = false)
+                                },
+                                modifier = Modifier.testTag("settings_about_back_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.closeBtn)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = strings.aboutAppTitle,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .size(124.dp)
+                                        .testTag("about_app_logo")
+                                ) {
+                                    val sx = size.width / 108f
+                                    val sy = size.height / 108f
+                                    val leftHeart = Path().apply {
+                                        moveTo(45f * sx, 81f * sy)
+                                        cubicTo(45f * sx, 81f * sy, 19f * sx, 63f * sy, 19f * sx, 44f * sy)
+                                        cubicTo(19f * sx, 34.4f * sy, 26.5f * sx, 27.5f * sy, 35.1f * sx, 27.5f * sy)
+                                        cubicTo(40.3f * sx, 27.5f * sy, 44.5f * sx, 30.2f * sy, 46.9f * sx, 34f * sy)
+                                        cubicTo(49.4f * sx, 30.2f * sy, 53.6f * sx, 27.5f * sy, 58.8f * sx, 27.5f * sy)
+                                        cubicTo(67.4f * sx, 27.5f * sy, 74.9f * sx, 34.4f * sy, 74.9f * sx, 44f * sy)
+                                        cubicTo(74.9f * sx, 63f * sy, 49f * sx, 81f * sy, 45f * sx, 81f * sy)
+                                        close()
+                                    }
+                                    val rightHeart = Path().apply {
+                                        moveTo(64f * sx, 84f * sy)
+                                        cubicTo(64f * sx, 84f * sy, 44f * sx, 70f * sy, 44f * sx, 55.2f * sy)
+                                        cubicTo(44f * sx, 47.6f * sy, 49.9f * sx, 42.1f * sy, 56.7f * sx, 42.1f * sy)
+                                        cubicTo(60.8f * sx, 42.1f * sy, 64.1f * sx, 44.3f * sy, 66f * sx, 47.2f * sy)
+                                        cubicTo(67.9f * sx, 44.3f * sy, 71.2f * sx, 42.1f * sy, 75.3f * sx, 42.1f * sy)
+                                        cubicTo(82.1f * sx, 42.1f * sy, 88f * sx, 47.6f * sy, 88f * sx, 55.2f * sy)
+                                        cubicTo(88f * sx, 70f * sy, 68f * sx, 84f * sy, 64f * sx, 84f * sy)
+                                        close()
+                                    }
+                                    drawPath(path = leftHeart, color = primaryHeartColor)
+                                    drawPath(path = rightHeart, color = HeartGlow.copy(alpha = 0.90f))
+                                }
+                                Text(
+                                    text = strings.appName,
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "${strings.versionLabel}: $appVersion",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("about_app_version_text")
+                                )
                             }
                         }
                     }
@@ -2175,16 +2285,6 @@ fun EditProfileDialog(
                         singleLine = true,
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = partnerCustomNick,
-                        onValueChange = { partnerCustomNick = it },
-                        label = { Text(strings.partnerCustomNicknameLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("edit_profile_partner_custom_nickname_input")
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),

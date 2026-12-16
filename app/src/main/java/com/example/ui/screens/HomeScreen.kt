@@ -41,16 +41,21 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -137,6 +142,7 @@ import com.example.data.prefs.HomeCoverEntry
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
+import com.example.ui.components.EqualWidthDialogActionRow
 import com.example.ui.components.HeartViewerOverlayControls
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZodiacThemeIcon
@@ -607,6 +613,18 @@ fun HomeScreen(
             OneShotFloatingHeartsBurst(trigger = oneShotBurstTrigger)
         }
 
+        // Animated heart curtain rendered under HUD buttons when entering or exiting Showcase mode
+        HeartCurtainTransitionOverlay(
+            direction = heartCurtainDirection,
+            backdropAlpha = 0.25f,
+            onHalfway = {
+                onSetShowcaseMode(heartCurtainDirection == "ENTER")
+            },
+            onFinished = {
+                heartCurtainDirection = null
+            }
+        )
+
         AnimatedVisibility(
             visible = !isShowcaseMode,
             enter = fadeIn(tween(220)),
@@ -650,6 +668,7 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Row(
@@ -896,17 +915,6 @@ fun HomeScreen(
                 saveTestTag = "home_showcase_download_button"
             )
         }
-
-        // 1-second animated heart curtain when entering or exiting Showcase mode
-        HeartCurtainTransitionOverlay(
-            direction = heartCurtainDirection,
-            onHalfway = {
-                onSetShowcaseMode(heartCurtainDirection == "ENTER")
-            },
-            onFinished = {
-                heartCurtainDirection = null
-            }
-        )
     }
 
     // Zoomable Image Dialog (rendered BEFORE MiniProfilePopupDialog so clicking Owner stacks popup cleanly on top)
@@ -1442,24 +1450,20 @@ fun HomeScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteBatchConfirmBody) },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.deleteBtn,
-                    colors = ButtonDefaults.buttonColors(
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.deleteBtn,
+                    confirmColors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    onClick = {
+                    onCancel = { pendingBatchDeleteCoverIds = emptyList() },
+                    onConfirm = {
                         onRemoveCoverPhotos(pendingBatchDeleteCoverIds)
                         selectedCoverIds = emptySet()
                         isCoverSelectionMode = false
                         pendingBatchDeleteCoverIds = emptyList()
                     }
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { pendingBatchDeleteCoverIds = emptyList() }
                 )
             }
         )
@@ -1471,22 +1475,18 @@ fun HomeScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteCoverConfirmBody) },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.deleteBtn,
-                    colors = ButtonDefaults.buttonColors(
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.deleteBtn,
+                    confirmColors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    onClick = {
+                    onCancel = { pendingDeleteCoverId = null },
+                    onConfirm = {
                         onRemoveCoverPhoto(coverId)
                         pendingDeleteCoverId = null
                     }
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { pendingDeleteCoverId = null }
                 )
             }
         )
@@ -1498,23 +1498,19 @@ fun HomeScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.resetCoverConfirmBody) },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.deleteBtn,
-                    colors = ButtonDefaults.buttonColors(
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.deleteBtn,
+                    confirmColors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    onClick = {
+                    onCancel = { showConfirmResetCover = false },
+                    onConfirm = {
                         onResetCover()
                         showConfirmResetCover = false
                         showDecorateDialog = false
                     }
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { showConfirmResetCover = false }
                 )
             }
         )
@@ -1856,11 +1852,11 @@ private fun ContinuousHomeFloatingHeartsOverlay() {
             Color(0xFFE11D48),
             Color(0xFFF43F5E)
         )
-        List(18) { i ->
+        List(20) { i ->
             CurtainHeartSpec(
                 xFraction = ((i * 0.137f + 0.08f) % 0.90f) + 0.05f,
                 yOffsetFraction = (i * 0.19f) % 1.0f,
-                radiusDp = 12f + ((i * 7) % 12),
+                radiusDp = 6.5f + ((i * 2) % 4),
                 color = palette[i % palette.size],
                 speedMult = 1f,
                 swayPx = 10f + (i % 4) * 5f
@@ -1905,11 +1901,11 @@ private fun OneShotFloatingHeartsBurst(trigger: Int) {
     if (progress.value >= 1f) return
     val specs = remember {
         val palette = listOf(Color(0xFFFF6B95), Color(0xFFFF93B2), Color(0xFFE11D48), Color(0xFFF43F5E))
-        List(16) { i ->
+        List(18) { i ->
             CurtainHeartSpec(
-                xFraction = 0.12f + (i / 15f) * 0.76f,
+                xFraction = 0.12f + (i / 17f) * 0.76f,
                 yOffsetFraction = (i % 4) * 0.08f,
-                radiusDp = 14f + (i % 5) * 4f,
+                radiusDp = 6.5f + (i % 4) * 1.0f,
                 color = palette[i % palette.size],
                 speedMult = 1.05f + (i % 3) * 0.14f,
                 swayPx = 14f
@@ -1965,6 +1961,7 @@ internal fun HeartCurtainTransitionOverlay(
     direction: String?,
     onHalfway: () -> Unit,
     onFinished: () -> Unit,
+    backdropAlpha: Float = 0.96f,
     testTag: String = "home_heart_curtain_overlay"
 ) {
     if (direction == null) return
@@ -1984,7 +1981,7 @@ internal fun HeartCurtainTransitionOverlay(
             CurtainHeartSpec(
                 xFraction = ((col * 0.125f) + ((row % 3) * 0.032f)).coerceIn(0.02f, 0.96f),
                 yOffsetFraction = (row / 8f) * 0.95f,
-                radiusDp = 24f + ((idx * 11) % 28),
+                radiusDp = 7.5f + ((idx * 3) % 5),
                 color = palette[idx % palette.size],
                 speedMult = 1.10f + (idx % 4) * 0.16f,
                 swayPx = 12f + (idx % 5) * 4f
@@ -2026,7 +2023,7 @@ internal fun HeartCurtainTransitionOverlay(
                 else -> 1f
             }.coerceIn(0f, 1f)
 
-            drawRect(color = Color(0xFFD83B66).copy(alpha = 0.96f * curtainAlpha))
+            drawRect(color = Color(0xFFD83B66).copy(alpha = backdropAlpha * curtainAlpha))
 
             val wPx = size.width.coerceAtLeast(1f)
             val hPx = size.height.coerceAtLeast(1f)

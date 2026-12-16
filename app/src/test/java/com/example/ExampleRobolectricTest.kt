@@ -705,5 +705,30 @@ class ExampleRobolectricTest {
     assertTrue(com.example.ui.stickers.RomanticStickerCatalog.PACK_BAYNANA_STATIC in enabled)
     assertTrue("hearts" in enabled)
   }
+
+  @Test
+  fun `preferences store roundtrips Romantic Day theme mode and zodiac count matches 4 variants`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = AppPreferencesStore(context)
+    prefs.clearAllData()
+    prefs.setThemeMode(com.example.ui.theme.ThemeMode.ROMANTIC_DAY)
+    assertEquals(com.example.ui.theme.ThemeMode.ROMANTIC_DAY, prefs.settingsFlow.first().themeMode)
+    assertEquals(4, com.example.ui.theme.AppThemeVariant.entries.size)
+  }
+
+  @Test
+  fun `chat url extractor detects http and www links and strips trailing punctuation`() {
+    val text = "شوف الرابط ده https://example.com/path?a=1! وكمان www.baynana.app/hello)."
+    val ranges = com.example.ui.screens.extractChatUrlRanges(text)
+    assertEquals(2, ranges.size)
+    assertEquals("https://example.com/path?a=1", ranges[0].second)
+    assertEquals("https://example.com/path?a=1", ranges[0].third)
+    assertEquals("www.baynana.app/hello", ranges[1].second)
+    assertEquals("https://www.baynana.app/hello", ranges[1].third)
+    assertEquals(
+      "http://plain.example.org",
+      com.example.ui.screens.normalizeExternalChatUrl("http://plain.example.org")
+    )
+  }
 }
 

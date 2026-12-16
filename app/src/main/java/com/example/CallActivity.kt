@@ -202,8 +202,10 @@ class CallActivity : FragmentActivity() {
                             ctrl.systemBarsBehavior =
                                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                             ctrl.hide(WindowInsetsCompat.Type.statusBars())
-                            ctrl.isAppearanceLightStatusBars = (activeThemeVariant == AppThemeVariant.LIGHT)
-                            ctrl.isAppearanceLightNavigationBars = (activeThemeVariant == AppThemeVariant.LIGHT)
+                            val isLightVariant = activeThemeVariant == AppThemeVariant.LIGHT ||
+                                activeThemeVariant == AppThemeVariant.ROMANTIC_DAY
+                            ctrl.isAppearanceLightStatusBars = isLightVariant
+                            ctrl.isAppearanceLightNavigationBars = isLightVariant
                         }
                     }
 

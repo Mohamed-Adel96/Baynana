@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -374,6 +375,7 @@ fun BaynanaRootApp(
     var activeHeartBurstId by remember { mutableLongStateOf(0L) }
     var queuedHeartBurstId by remember { mutableLongStateOf(0L) }
     var homeOneShotBurstSeq by remember { mutableLongStateOf(0L) }
+    var activeMainRoute by remember { mutableStateOf(ROUTE_HOME) }
     var isActivityResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
@@ -660,7 +662,9 @@ fun BaynanaRootApp(
         BaynanaTheme(themeMode = settings.themeMode, isArabic = isArabic) {
             val hostView = LocalView.current
             val activeThemeVariant = LocalAppThemeVariant.current
-            val lightStatusIcons = !showSplash && !isHomeShowcaseMode && activeThemeVariant == AppThemeVariant.LIGHT
+            val isLightVariant = activeThemeVariant == AppThemeVariant.LIGHT ||
+                activeThemeVariant == AppThemeVariant.ROMANTIC_DAY
+            val lightStatusIcons = !showSplash && !isHomeShowcaseMode && isLightVariant
             if (!hostView.isInEditMode) {
                 SideEffect {
                     val win = (hostView.context as? Activity)?.window ?: return@SideEffect
@@ -669,7 +673,7 @@ fun BaynanaRootApp(
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     ctrl.hide(WindowInsetsCompat.Type.statusBars())
                     ctrl.isAppearanceLightStatusBars = lightStatusIcons
-                    ctrl.isAppearanceLightNavigationBars = (activeThemeVariant == AppThemeVariant.LIGHT)
+                    ctrl.isAppearanceLightNavigationBars = isLightVariant
                 }
             }
             Box(
@@ -845,6 +849,7 @@ fun BaynanaRootApp(
                         val navForwardState = remember { mutableStateOf(true) }
 
                         LaunchedEffect(currentRoute) {
+                            activeMainRoute = currentRoute
                             if (currentRoute != ROUTE_HOME) {
                                 isHomeShowcaseMode = false
                             }
@@ -867,7 +872,7 @@ fun BaynanaRootApp(
 
                         val navigateToTab: (String) -> Unit = { route ->
                             if (currentRoute != route) {
-                                navForwardState.value = true
+                                navForwardState.value = (route != ROUTE_HOME)
                                 vm.playSound(AppSoundEffect.TAB_SWITCH)
                                 navController.navigate(route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
@@ -988,6 +993,17 @@ fun BaynanaRootApp(
                                 val contentModifier = when {
                                     currentRoute == ROUTE_HOME && isHomeShowcaseMode -> {
                                         Modifier.fillMaxSize()
+                                    }
+                                    currentRoute == ROUTE_HOME -> {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(
+                                                PaddingValues(
+                                                    start = innerPadding.calculateStartPadding(layoutDirection),
+                                                    end = innerPadding.calculateEndPadding(layoutDirection),
+                                                    bottom = innerPadding.calculateBottomPadding()
+                                                )
+                                            )
                                     }
                                     currentRoute == ROUTE_CHAT -> {
                                         Modifier
@@ -1197,6 +1213,7 @@ fun BaynanaRootApp(
                                                 albums = albums,
                                                 notes = notes,
                                                 onAddMemoryMedia = vm::addMemoryMedia,
+                                                onAddMemoriesBatch = vm::addMemoriesBatch,
                                                 onToggleMemoryFavorite = vm::toggleMemoryFavorite,
                                                 onUpdateMemoryMeta = vm::updateMemoryMeta,
                                                 onDeleteMemory = vm::deleteMemory,
@@ -1213,7 +1230,11 @@ fun BaynanaRootApp(
                                                 onCreateAlbum = vm::createCustomAlbum,
                                                 onUpdateAlbum = vm::updateCustomAlbum,
                                                 onDeleteAlbum = vm::deleteCustomAlbum,
-                                                onDeleteAlbums = vm::deleteCustomAlbums
+                                                onDeleteAlbums = vm::deleteCustomAlbums,
+                                                onAssignMemoriesToAlbum = vm::assignMemoriesToAlbum,
+                                                onRemoveMemoriesFromAlbum = vm::removeMemoriesFromAlbum,
+                                                onSetMemoriesFavorite = vm::setMemoriesFavorite,
+                                                onUpdateMemoriesCaption = vm::updateMemoriesCaption
                                             )
                                         }
 
@@ -1530,7 +1551,8 @@ fun BaynanaRootApp(
                 if (isMainAppContentVisible) {
                     HeartBurstOverlay(
                         burstId = activeHeartBurstId,
-                        loveText = strings.loveYouLotsBtn
+                        loveText = strings.loveYouLotsBtn,
+                        showRisingParticles = (activeMainRoute != ROUTE_HOME)
                     )
                 }
 
@@ -1769,7 +1791,8 @@ fun BaynanaRootApp(
 @Composable
 private fun HeartBurstOverlay(
     burstId: Long,
-    loveText: String
+    loveText: String,
+    showRisingParticles: Boolean = true
 ) {
     var visible by remember { mutableStateOf(false) }
     val wordScale = remember { Animatable(0.5f) }
@@ -1778,14 +1801,14 @@ private fun HeartBurstOverlay(
 
     val particles = remember {
         val emojis = listOf("💗", "💖", "💞", "❤️", "💕", "🩷")
-        List(30) { idx ->
+        List(24) { idx ->
             SkyHeartParticle(
                 xFraction = 0.06f + ((idx * 37) % 88) / 100f,
                 emoji = emojis[idx % emojis.size],
-                sizeSp = 24f + ((idx * 13) % 22),
+                sizeSp = 11f + (idx % 4) * 1.2f,
                 speedMult = 0.78f + ((idx * 19) % 45) / 100f,
                 delayFraction = (idx % 10) * 0.045f,
-                swayAmplitude = 18f + (idx % 5) * 9f,
+                swayAmplitude = 14f + (idx % 5) * 6f,
                 phaseOffset = (idx * 0.7f)
             )
         }
@@ -1838,7 +1861,7 @@ private fun HeartBurstOverlay(
                 }
             }
 
-            if (progress.value > 0f) {
+            if (showRisingParticles && progress.value > 0f) {
                 particles.forEach { p ->
                     val localT = ((progress.value - p.delayFraction) / (1f - p.delayFraction)).coerceIn(0f, 1f)
                     if (localT > 0f) {

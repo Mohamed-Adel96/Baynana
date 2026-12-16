@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +47,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -80,6 +89,7 @@ import com.example.data.db.CalendarItemEntity
 import com.example.ui.components.BaynanaTabRow
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
+import com.example.ui.components.EqualWidthDialogActionRow
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import java.text.SimpleDateFormat
@@ -164,11 +174,27 @@ fun CalendarScreen(
                 tabTestTags = listOf("calendar_tab_events", "calendar_tab_special_days")
             )
 
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val forward = targetState >= initialState
+                    (slideInHorizontally(
+                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                        initialOffsetX = { w -> if (forward) -w else w }
+                    ) + fadeIn(tween(180))) togetherWith (slideOutHorizontally(
+                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                        targetOffsetX = { w -> if (forward) w else -w }
+                    ) + fadeOut(tween(180)))
+                },
+                label = "calendar_tab_transition",
+                modifier = Modifier.weight(1f)
+            ) { currentTab ->
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
-                if (selectedTab == 0) {
+                if (currentTab == 0) {
                     item(key = "monthly_grid") {
                         MonthlyCalendarGridCard(
                             year = displayedYear,
@@ -383,6 +409,7 @@ fun CalendarScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -529,22 +556,18 @@ fun CalendarScreen(
                 }
             },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.saveBtn,
-                    enabled = title.isNotBlank(),
-                    onClick = {
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.saveBtn,
+                    confirmEnabled = title.isNotBlank(),
+                    onCancel = { showEditor = false },
+                    onConfirm = {
                         onSaveItem(
                             ex?.id, kind, title, notes, epochDay,
                             timeMinutes, alertMinutes, countDayOne, repeatAnnual, showOnHome, "rose"
                         )
                         showEditor = false
                     }
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { showEditor = false }
                 )
             }
         )
@@ -639,19 +662,16 @@ fun CalendarScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteCalendarItemConfirmBody) },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.deleteBtn,
-                    onClick = {
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.deleteBtn,
+                    confirmColors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onCancel = { pendingDeleteItemId = null },
+                    onConfirm = {
                         onDeleteItem(targetId)
                         pendingDeleteItemId = null
                     },
-                    modifier = Modifier.testTag("calendar_confirm_delete_btn")
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { pendingDeleteItemId = null }
+                    confirmTag = "calendar_confirm_delete_btn"
                 )
             }
         )

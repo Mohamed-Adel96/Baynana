@@ -47,10 +47,13 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -330,6 +333,12 @@ fun VideoPlayerDialog(
     var isPlaying by remember { mutableStateOf(true) }
     var isPrepared by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
+    var isLooping by remember { mutableStateOf(true) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var showSpeedMenu by remember { mutableStateOf(false) }
+    val speedOptions = remember {
+        listOf(0.25f, 0.50f, 0.75f, 1.0f, 1.25f, 1.50f, 1.75f, 2.0f, 2.25f, 2.50f, 2.75f, 3.0f)
+    }
     var currentMs by remember { mutableIntStateOf(0) }
     var durationMs by remember { mutableIntStateOf(1) }
     var isSeeking by remember { mutableStateOf(false) }
@@ -340,6 +349,26 @@ fun VideoPlayerDialog(
     var offset by remember { mutableStateOf(Offset.Zero) }
     var curtainDirection by remember { mutableStateOf<String?>("ENTER") }
     var isContentRevealed by remember { mutableStateOf(false) }
+
+    fun formatSpeedLabel(s: Float): String = when (s) {
+        1.0f -> "1"
+        2.0f -> "2"
+        3.0f -> "3"
+        else -> String.format(Locale.US, "%.2f", s)
+    }
+
+    fun applyPlaybackSpeed(mp: MediaPlayer?, speed: Float) {
+        if (mp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val wasPlaying = mp.isPlaying
+                mp.playbackParams = mp.playbackParams.setSpeed(speed)
+                if (!wasPlaying && mp.isPlaying) {
+                    mp.pause()
+                    isPlaying = false
+                }
+            }
+        }
+    }
 
     val triggerCloseCurtain: () -> Unit = {
         if (curtainDirection != "EXIT") {
@@ -462,20 +491,28 @@ fun VideoPlayerDialog(
                                     val surf = AndroidSurface(surfaceTexture)
                                     attachedSurface = surf
                                     val mp = MediaPlayer().apply {
-                                        isLooping = true
+                                        this.isLooping = isLooping
                                         setSurface(surf)
                                         setOnVideoSizeChangedListener { _, vw, vh ->
                                             if (vw > 0 && vh > 0) {
                                                 videoAspectRatio = vw.toFloat() / vh.toFloat()
                                             }
                                         }
+                                        setOnCompletionListener {
+                                            if (!isLooping) {
+                                                isPlaying = false
+                                                currentMs = 0
+                                            }
+                                        }
                                         setOnPreparedListener { player ->
                                             isPrepared = true
                                             durationMs = player.duration.coerceAtLeast(1)
+                                            player.isLooping = isLooping
                                             player.setVolume(
                                                 if (isMuted) 0f else 1f,
                                                 if (isMuted) 0f else 1f
                                             )
+                                            applyPlaybackSpeed(player, playbackSpeed)
                                             if (curtainDirection != "EXIT") {
                                                 player.start()
                                                 isPlaying = true
@@ -584,51 +621,53 @@ fun VideoPlayerDialog(
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = formatDurationMs(currentMs),
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Slider(
-                                    value = currentMs.toFloat(),
-                                    onValueChange = { next ->
-                                        isSeeking = true
-                                        currentMs = next.toInt()
-                                    },
-                                    onValueChangeFinished = {
-                                        runCatching { mediaPlayer?.seekTo(currentMs) }
-                                        isSeeking = false
-                                    },
-                                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.30f)
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = formatDurationMs(durationMs),
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = formatDurationMs(currentMs),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                    Slider(
+                                        value = currentMs.toFloat(),
+                                        onValueChange = { next ->
+                                            isSeeking = true
+                                            currentMs = next.toInt()
+                                        },
+                                        onValueChangeFinished = {
+                                            runCatching { mediaPlayer?.seekTo(currentMs) }
+                                            isSeeking = false
+                                        },
+                                        valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color.White,
+                                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.30f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("video_player_seekbar")
+                                    )
+                                    Text(
+                                        text = formatDurationMs(durationMs),
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     IconButton(
                                         onClick = {
@@ -656,6 +695,7 @@ fun VideoPlayerDialog(
                                                     isPlaying = false
                                                 } else {
                                                     mp.start()
+                                                    applyPlaybackSpeed(mp, playbackSpeed)
                                                     isPlaying = true
                                                 }
                                             }
@@ -697,45 +737,110 @@ fun VideoPlayerDialog(
                                             tint = Color.White
                                         )
                                     }
-                                }
-
-                                if (!ownerName.isNullOrBlank()) {
                                     Surface(
-                                        color = Color.White.copy(alpha = 0.14f),
                                         shape = CircleShape,
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                        color = if (isLooping) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isLooping) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.45f)
+                                        ),
                                         modifier = Modifier
-                                            .then(
-                                                if (onOwnerClick != null) {
-                                                    Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .clickable(role = Role.Button) {
-                                                            playSound(AppSoundEffect.TAP)
-                                                            onOwnerClick()
-                                                        }
-                                                } else Modifier
-                                            )
-                                            .testTag("video_player_owner_badge")
+                                            .size(38.dp)
+                                            .clickable(role = Role.Switch) {
+                                                val nextLoop = !isLooping
+                                                isLooping = nextLoop
+                                                runCatching { mediaPlayer?.isLooping = nextLoop }
+                                            }
+                                            .testTag("video_player_loop_btn")
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
+                                        Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Default.Person,
-                                                contentDescription = null,
+                                                imageVector = Icons.Default.Repeat,
+                                                contentDescription = "Loop",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = ownerName,
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
+                                    }
+                                    Box {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clickable(role = Role.Button) { showSpeedMenu = true }
+                                                .testTag("video_player_speed_btn")
+                                        ) {
+                                            Text(
+                                                text = "${formatSpeedLabel(playbackSpeed)}x",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showSpeedMenu,
+                                            onDismissRequest = { showSpeedMenu = false }
+                                        ) {
+                                            speedOptions.forEach { spd ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "${formatSpeedLabel(spd)}x",
+                                                            fontWeight = if (spd == playbackSpeed) FontWeight.Bold else FontWeight.Normal,
+                                                            color = if (spd == playbackSpeed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        playbackSpeed = spd
+                                                        applyPlaybackSpeed(mediaPlayer, spd)
+                                                        showSpeedMenu = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!ownerName.isNullOrBlank()) {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .then(
+                                            if (onOwnerClick != null) {
+                                                Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable(role = Role.Button) {
+                                                        playSound(AppSoundEffect.TAP)
+                                                        onOwnerClick()
+                                                    }
+                                            } else Modifier
+                                        )
+                                        .testTag("video_player_owner_badge")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = ownerName,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
                                     }
                                 }
                             }

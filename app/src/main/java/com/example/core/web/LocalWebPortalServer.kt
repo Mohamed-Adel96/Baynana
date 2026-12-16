@@ -177,7 +177,20 @@ class LocalWebPortalServer(
     private val onDeleteLoveLetters: (List<String>) -> Unit = {},
     private val onDeleteNotifications: (List<String>) -> Unit = {},
     private val onRemoveHomeCover: (String) -> Unit = {},
-    private val onUpdateStickerSuggestions: (Boolean) -> Unit = {}
+    private val onUpdateStickerSuggestions: (Boolean) -> Unit = {},
+    private val onAddMemoryWithDate: (
+        filePath: String,
+        isVideo: Boolean,
+        albumName: String,
+        caption: String,
+        storyEpochDay: Long
+    ) -> Unit = { filePath, isVideo, albumName, caption, _ ->
+        onAddMemoryFromFile(filePath, isVideo, albumName, caption)
+    },
+    private val onAssignMemoriesToAlbum: (List<String>, String) -> Unit = { _, _ -> },
+    private val onRemoveMemoriesFromAlbum: (List<String>) -> Unit = {},
+    private val onSetMemoriesFavorite: (List<String>, Boolean) -> Unit = { _, _ -> },
+    private val onUpdateMemoriesCaption: (List<String>, String) -> Unit = { _, _ -> }
 ) {
     private val random = SecureRandom()
     private val pendingQueue = ConcurrentHashMap<String, WebApprovalRequest>()
@@ -832,6 +845,7 @@ class LocalWebPortalServer(
         val variant = when (parts[0].lowercase(Locale.US)) {
             "dark" -> AppThemeVariant.DARK
             "burgundy" -> AppThemeVariant.BURGUNDY
+            "romantic_day" -> AppThemeVariant.ROMANTIC_DAY
             else -> AppThemeVariant.LIGHT
         }
         val signId = parts[1].removeSuffix(".png").lowercase(Locale.US)
@@ -1099,20 +1113,36 @@ class LocalWebPortalServer(
             val memsJson = JSONArray()
             for (mem in memories) {
                 val isVid = mem.localImagePath.endsWith(".mp4", ignoreCase = true)
+                val normAlbum = mem.albumName.trim().ifBlank { if (isVid) "Videos" else "Photos" }
+                val hasAlbumAssignTime = mem.updatedAt > mem.createdAt + 2_000L &&
+                    !normAlbum.equals("Photos", ignoreCase = true) &&
+                    !normAlbum.equals("Videos", ignoreCase = true)
                 memsJson.put(
                     JSONObject()
                         .put("id", mem.id)
                         .put("albumName", mem.albumName)
                         .put("caption", mem.caption)
                         .put("dateText", EpochDayUtils.formatEpochDayUtc(mem.storyDateEpochDay))
+                        .put("storyDateEpochDay", mem.storyDateEpochDay)
+                        .put("createdAt", mem.createdAt)
+                        .put("updatedAt", mem.updatedAt)
+                        .put(
+                            "addedToAlbumText",
+                            if (hasAlbumAssignTime) EpochDayUtils.formatDateTime12h(mem.updatedAt, isAr) else ""
+                        )
                         .put("isVideo", isVid)
                         .put("isFavorite", mem.isFavorite)
                         .put("mediaUrl", "/api/media?type=memory&id=${mem.id}")
                 )
             }
 
+            val smartFolderNames = setOf(
+                "favorites", "المفضلة", "videos", "الفيديوهات",
+                "notes", "الملاحظات", "photos", "الصور", "story", "القصة"
+            )
             val albumsJson = JSONArray()
             for (al in db.albumDao().getAllAlbums()) {
+                if (al.name.trim().lowercase(Locale.US) in smartFolderNames) continue
                 val matching = memories.filter {
                     it.albumName.ifBlank { "Photos" }.equals(al.name, ignoreCase = true)
                 }
@@ -1260,9 +1290,14 @@ class LocalWebPortalServer(
                 isArabic = isAr
             )
 
+            val appVersion = runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0)?.versionName
+            }.getOrNull().orEmpty().ifBlank { "1.0" }
+
             JSONObject()
                 .put("isArabic", isAr)
                 .put("appTitle", if (isAr) "بيننا" else "Baynana")
+                .put("appVersion", appVersion)
                 .put("isDaytime", isDaytime)
                 .put("partnerOnline", isPartnerOnlineProvider())
                 .put("partnerTyping", isPartnerTypingProvider())
@@ -1616,6 +1651,13 @@ class LocalWebPortalServer(
         val mime = json?.optString("mimeType", "").orEmpty().lowercase(Locale.US)
         val albumName = json?.optString("albumName", "")?.trim().orEmpty()
         val caption = json?.optString("caption", "")?.trim().orEmpty().take(300)
+        val storyDateStr = json?.optString("storyDate", "")?.trim().orEmpty()
+        val rawEpoch = json?.optLong("storyEpochDay", 0L) ?: 0L
+        val storyEpochDay = when {
+            rawEpoch > 0L -> rawEpoch
+            storyDateStr.isNotBlank() -> parseYmdOrToday(storyDateStr)
+            else -> EpochDayUtils.localTodayEpochDay()
+        }
         val b64Raw = json?.optString("base64", "").orEmpty().substringAfter("base64,", json?.optString("base64", "").orEmpty())
         val bytes = runCatching { Base64.decode(b64Raw, Base64.DEFAULT) }.getOrNull()
         if (bytes == null || bytes.isEmpty() || bytes.size > 10 * 1024 * 1024) {
@@ -1631,7 +1673,7 @@ class LocalWebPortalServer(
             return
         }
         destFile.writeBytes(bytes)
-        onAddMemoryFromFile(destFile.absolutePath, isVideo, albumName, caption)
+        onAddMemoryWithDate(destFile.absolutePath, isVideo, albumName, caption, storyEpochDay)
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
@@ -1659,6 +1701,23 @@ class LocalWebPortalServer(
         }
         when (action) {
             "favorite" -> ids.forEach { onToggleMemoryFavorite(it) }
+            "set_favorite" -> {
+                val fav = json?.optBoolean("favorite", true) ?: true
+                onSetMemoriesFavorite(ids, fav)
+            }
+            "assign_album" -> {
+                val albumName = json?.optString("albumName", "")?.trim().orEmpty().take(80)
+                if (albumName.isBlank()) {
+                    writeJsonResponse(out, 400, JSONObject().put("error", "Album name required"))
+                    return
+                }
+                onAssignMemoriesToAlbum(ids, albumName)
+            }
+            "remove_from_album" -> onRemoveMemoriesFromAlbum(ids)
+            "comment" -> {
+                val caption = json?.optString("caption", "")?.trim().orEmpty().take(300)
+                onUpdateMemoriesCaption(ids, caption)
+            }
             "delete" -> onDeleteMemories(ids)
             else -> {
                 writeJsonResponse(out, 400, JSONObject().put("error", "Unknown action"))
@@ -2186,7 +2245,6 @@ class LocalWebPortalServer(
   .avatar.partner-ring-online { border: 3px solid var(--online); }
   .avatar.partner-ring-offline { border: 3px solid #F472B6; }
   .workspace { display: block; }
-  .sidebar-nav { display: none; }
   .tabs { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
   .tab-btn { background: var(--surface); border: 1.5px solid var(--border); color: var(--text); padding: 9px 14px; border-radius: 999px; font-weight: 700; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.25; vertical-align: middle; min-height: 40px; transition: all .15s; }
   .tab-btn::before { content: '♥'; font-size: 11px; color: var(--muted); opacity: 0.55; }
@@ -2303,7 +2361,6 @@ class LocalWebPortalServer(
   .web-sticker-tile span { font-size: 11px; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
-  .home-desktop-dock { display: none; margin-top: 16px; }
   .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000; overflow: hidden; }
   .lightbox-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; touch-action: none; }
   .lightbox img, .lightbox video { max-width: 96vw; max-height: 82vh; width: auto; height: auto; border-radius: 14px; object-fit: contain; transition: transform .14s ease; cursor: zoom-in; touch-action: none; user-select: none; }
@@ -2333,26 +2390,10 @@ class LocalWebPortalServer(
   .emoji-cell:hover { background: var(--surface-var); }
   .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 
-  /* Computer / Desktop Mode (وضع الكمبيوتر) */
-  body.desktop-mode { overflow-x: auto; }
-  body.desktop-mode .shell { max-width: 1480px; min-width: 980px; padding: 20px 26px; }
-  body.desktop-mode .topbar { margin-bottom: 18px; }
-  body.desktop-mode .tabs { display: none; }
-  body.desktop-mode .workspace { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 18px; align-items: start; }
-  body.desktop-mode .sidebar-nav { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 18px; }
-  body.desktop-mode .side-btn { width: 100%; text-align: start; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 16px; border-radius: 999px; font-size: 15px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
-  body.desktop-mode .side-btn:hover { background: var(--surface-var); }
-  body.desktop-mode .side-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-  body.desktop-mode .chat-box { max-height: calc(100vh - 280px); min-height: 480px; }
-  body.desktop-mode .mem-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; }
-  body.desktop-mode .mem-card img { height: 185px; }
-  body.desktop-mode .split-2col { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 18px; align-items: start; }
-  body.desktop-mode .split-2col > * + * { margin-top: 0; }
-  body.desktop-mode .home-desktop-dock { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.9fr); gap: 16px; }
-
   /* ===== Baynana site look (matches the website served at "/") ===== */
   :root { --bg: #FFF6F7; --surface: #FFFFFF; --surface-var: #FBEAEE; --primary: #B8485F; --primary-dark: #3A1520; --text: #3A1520; --muted: #85626D; --border: #EBCFD6; --me-bubble: #F8DDE3; --btn-ink: #FFF6F7; --shadow-soft: 0 10px 30px rgba(114,47,61,0.08); }
   body.theme-dark { --bg: #150F14; --surface: #251A23; --surface-var: #1D141B; --primary: #E8A0AC; --primary-dark: #F7E9ED; --text: #F7E9ED; --muted: #BFA2AC; --border: #3B2A38; --me-bubble: #5A2A38; --btn-ink: #3A1520; --shadow-soft: 0 10px 30px rgba(0,0,0,0.3); }
+  body.theme-romantic-day { --bg: #FFF5F7; --surface: #FFFFFF; --surface-var: #FDE4EA; --primary: #D1476B; --primary-dark: #4A1525; --text: #2F151D; --muted: #7B505C; --border: #F2C8D3; --me-bubble: #FAD4DF; --btn-ink: #FFFFFF; --shadow-soft: 0 10px 30px rgba(209,71,107,0.10); }
   body.theme-burgundy { --bg: #1E0D14; --surface: #2B131C; --surface-var: #451F2D; --primary: #E8A0AC; --primary-dark: #FBE3E8; --text: #FCEEF2; --muted: #DFBDC6; --border: #6E2D3E; --me-bubble: #6E2D3E; --btn-ink: #3A1520; --shadow-soft: 0 10px 30px rgba(0,0,0,0.35); }
   * { font-family: "Segoe UI", Tahoma, system-ui, -apple-system, Roboto, sans-serif; }
   body { line-height: 1.6; }
@@ -2366,9 +2407,6 @@ class LocalWebPortalServer(
   .tab-btn::before { content: none; }
   .tab-btn:hover { color: var(--text); background: var(--surface); border-color: var(--border); }
   .tab-btn.active { background: var(--primary); color: var(--btn-ink); border-color: var(--primary); box-shadow: none; }
-  body.desktop-mode .side-btn { background: transparent; color: var(--muted); border: 1px solid transparent; font-weight: 600; }
-  body.desktop-mode .side-btn:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
-  body.desktop-mode .side-btn.active { background: var(--primary); color: var(--btn-ink); border-color: var(--primary); }
   .topbar { position: sticky; top: 8px; z-index: 30; backdrop-filter: blur(10px); }
   .btn-editor-pill.active, .settings-pill-btn.primary, .batch-select-badge, .lightbox-close, .heart-toast { color: var(--btn-ink); }
   .site-logo { width: 44px; height: 44px; border-radius: 50%; display: block; flex-shrink: 0; }
@@ -2399,7 +2437,6 @@ class LocalWebPortalServer(
   #chatSearchInput:focus { border-color: var(--primary); }
   #tabChat .sel-bar { margin: 0; border-radius: 0; }
   #tabChat .chat-box { border: none; border-radius: 0; max-height: none; height: 58vh; min-height: 340px; padding: 16px 14px; gap: 6px; background-color: var(--bg); background-image: radial-gradient(var(--border) 1px, transparent 1.6px); background-size: 24px 24px; }
-  body.desktop-mode #tabChat .chat-box { height: calc(100vh - 330px); min-height: 440px; max-height: none; }
   #tabChat .bubble { max-width: 74%; padding: 8px 12px 6px; border-radius: 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
   #tabChat .bubble.me { align-self: flex-end; background: var(--me-bubble); color: var(--text); border-bottom-right-radius: 5px; }
   #tabChat .bubble.partner { align-self: flex-start; background: var(--surface); border: none; border-bottom-left-radius: 5px; }
@@ -2456,8 +2493,6 @@ class LocalWebPortalServer(
   .site-bar .couple-pill { flex: 1 1 auto; min-width: 0; }
   .site-bar .row-wrap { flex: 0 1 auto; }
   .site-bar .tabs { order: 3; flex: 0 0 100%; position: static; margin: 0; padding: 8px 0; background: none; backdrop-filter: none; border: none; border-top: 1px solid var(--border); }
-  body.desktop-mode .site-bar .tabs { display: none; }
-  body.desktop-mode .site-bar { padding-bottom: 10px; }
   @media (max-width: 760px) {
     .site-bar { position: sticky; top: 0; padding-top: 8px; border-radius: 0; }
     .site-bar .couple-pill, .site-bar .row-wrap { width: 100%; flex: 0 0 100%; }
@@ -2470,33 +2505,44 @@ class LocalWebPortalServer(
   .wa-status-msg { color: var(--primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #onlineStatus { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
   /* ---- v12: SVG hearts, slower motion, equal-size buttons ---- */
-  .fheart { width: 20px; height: 20px; color: var(--primary); }
+  #homeFloatingHearts { z-index: 1; }
+  #tabHome > .card, #tabHome > #homeCardsGrid { position: relative; z-index: 3; }
+  .fheart { width: 11px; height: 11px; color: var(--primary); }
   .fheart svg, .typing-heart svg, .heart-puff-item svg { width: 100%; height: 100%; display: block; fill: currentColor; }
   @keyframes slowHeartFloat {
     0% { transform: translateY(0) scale(0.8); opacity: 0; }
     20% { opacity: var(--fh-op, 0.55); }
     80% { opacity: calc(var(--fh-op, 0.55) * 0.8); }
-    100% { transform: translateY(-560px) scale(1.1); opacity: 0; }
+    100% { transform: translateY(-560px) scale(1.05); opacity: 0; }
   }
   .typing-heart { width: 13px; height: 13px; color: var(--primary); vertical-align: middle; margin-inline-end: 2px; animation-duration: 2.2s; }
   .ico-heart { width: 16px; height: 16px; flex: 0 0 auto; fill: currentColor; animation: pulseBeat 3.6s infinite ease-in-out; }
   .home-empty-hearts { animation-duration: 4.2s; }
   .heart-puff { position: fixed; left: 50%; top: 50%; width: 0; height: 0; z-index: 9999; pointer-events: none; }
-  .heart-puff-item { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; color: var(--primary); opacity: 0; animation: heartPuffRise 1.3s ease-out forwards; }
+  .heart-puff-item { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; color: var(--primary); opacity: 0; animation: heartPuffRise 1.3s ease-out forwards; }
   @keyframes heartPuffRise {
     0% { transform: translate(0, 0) scale(0.5); opacity: 0; }
     25% { opacity: 0.85; }
-    100% { transform: translate(var(--dx, 0), var(--dy, -80px)) scale(1.05); opacity: 0; }
+    100% { transform: translate(var(--dx, 0), var(--dy, -80px)) scale(1.0); opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) { .fheart, .ico-heart, .typing-heart, .home-empty-hearts { animation: none; } .fheart { opacity: 0.25; } }
 
   /* Cancel / confirm / danger buttons share the exact same box as their neighbours */
-  .btn, .btn-outline, .btn-cancel-pill, .btn-danger-pill { box-sizing: border-box; min-height: 44px; border-width: 1.5px; border-style: solid; font-size: 14px; padding: 10px 22px; line-height: 1.25; }
+  .btn, .btn-outline, .btn-cancel-pill, .btn-danger-pill { box-sizing: border-box; min-height: 44px; border-width: 1.5px; border-style: solid; font-size: 14px; padding: 10px 20px; line-height: 1.25; white-space: nowrap; }
   .btn-danger-pill { border-color: #DC2626; }
   .btn-sm, .btn-outline.btn-sm, .btn-cancel-pill.btn-sm, .btn-danger-pill.btn-sm, .btn.btn-sm { min-height: 36px; font-size: 12px; padding: 6px 14px; }
-  .modal-footer-spaced > .btn, .modal-footer-spaced > .btn-outline, .modal-footer-spaced > .btn-cancel-pill, .modal-footer-spaced > .btn-danger-pill { flex: 1 1 0; min-width: 110px; }
+  .modal-footer-spaced > .btn, .modal-footer-spaced > .btn-outline, .modal-footer-spaced > .btn-cancel-pill, .modal-footer-spaced > .btn-danger-pill { flex: 1 1 0; min-width: 110px; text-align: center; }
   .auth-mode-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 14px 0 4px; }
   .auth-mode-row > button { flex: 1 1 150px; }
+  .about-center-card { min-height: 300px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; padding: 28px 18px; }
+  .about-dual-hearts { width: 104px; height: 92px; display: block; background: transparent; }
+  .chat-ext-link { color: var(--primary-dark); text-decoration: underline; font-weight: 700; cursor: pointer; word-break: break-all; }
+  .pick-story-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; max-height: 52vh; overflow-y: auto; margin: 10px 0; }
+  .pick-story-tile { position: relative; border-radius: 14px; overflow: hidden; height: 124px; border: 2px solid var(--border); background: #140B0E; cursor: pointer; }
+  .pick-story-tile.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary); }
+  .pick-story-tile img, .pick-story-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mem-meta-preview { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0; }
+  .mem-meta-thumb { width: 72px; height: 72px; border-radius: 12px; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; background: #140B0E; }
 </style>
 </head>
 <body>
@@ -2548,7 +2594,6 @@ class LocalWebPortalServer(
     </div>
     <div class="row-wrap">
       <button id="homePhotosTopBtn" class="btn-outline" type="button">🖼️ صور الشاشة الرئيسية</button>
-      <button id="layoutToggleBtn" class="btn-outline" type="button">🖥️ وضع الكمبيوتر</button>
       <button id="pulseBtn" class="btn" type="button"><svg class="ico-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg><span id="pulseBtnTxt">بحبك موت</span></button>
       <button id="notifTopBtn" class="btn-outline" type="button">🔔 الإشعارات (<span id="notifBadge">0</span>)</button>
     </div>
@@ -2567,19 +2612,6 @@ class LocalWebPortalServer(
 
 
   <div class="workspace">
-    <aside class="card sidebar-nav" id="desktopSidebar">
-      <div style="font-weight:700;font-size:14px;color:var(--primary-dark);padding:4px 6px;" id="sideHeading">القائمة</div>
-      <button class="side-btn active" data-tab="home" id="sideBtnHome" type="button"><span>🏠 الرئيسية</span></button>
-      <button class="side-btn" data-tab="chat" id="sideBtnChat" type="button"><span>💬 الشات</span></button>
-      <button class="side-btn" data-tab="calls" id="sideBtnCalls" type="button"><span>📞 سجل المكالمات</span></button>
-      <button class="side-btn" data-tab="memories" id="sideBtnMemories" type="button"><span>📸 الذكريات والألبومات</span></button>
-      <button class="side-btn" data-tab="notes" id="sideBtnNotes" type="button"><span>📝 الملاحظات</span></button>
-      <button class="side-btn" data-tab="calendar" id="sideBtnCalendar" type="button"><span>📅 التقويم</span></button>
-      <button class="side-btn" data-tab="letters" id="sideBtnLetters" type="button"><span>💌 جوابات الحب</span></button>
-      <button class="side-btn" data-tab="notifications" id="sideBtnNotifications" type="button"><span>🔔 الإشعارات</span></button>
-      <button class="side-btn" data-tab="profile" id="sideBtnProfile" type="button"><span>👤 حسابي والإعدادات</span></button>
-    </aside>
-
     <main class="main-pane">
       <div id="tabHome" class="stack" style="position:relative;">
         <div id="homeFloatingHearts" class="floating-hearts-layer hidden" aria-hidden="true"></div>
@@ -2630,20 +2662,6 @@ class LocalWebPortalServer(
           <div id="webEmojiDrawer" class="emoji-drawer hidden">
             <div id="webEmojiCats" class="emoji-cats"></div>
             <div id="webEmojiGrid" class="emoji-grid"></div>
-          </div>
-        </div>
-        <div id="homeDesktopDock" class="home-desktop-dock">
-          <div class="card">
-            <h3 id="dockChatTitle">الشات السريع</h3>
-            <div id="dockChatPreview" class="chat-box" style="min-height:220px;max-height:260px;"></div>
-            <form id="dockChatForm" class="chat-form">
-              <input id="dockChatInput" class="input-field" placeholder="اكتب رسالة للشريك...">
-              <button type="submit" class="btn" id="dockSendBtn">إرسال</button>
-            </form>
-          </div>
-          <div class="card">
-            <h3 id="dockEventsTitle">المواعيد والملاحظات</h3>
-            <div id="dockEventsList" class="stack"></div>
           </div>
         </div>
       </div>
@@ -2738,29 +2756,41 @@ class LocalWebPortalServer(
       <div id="tabMemories" class="stack hidden">
         <div class="card row-wrap" style="justify-content:space-between;">
           <div class="chip-row">
-            <button id="memSubStoryBtn" class="btn btn-sm" type="button">القصة</button>
+            <button id="memSubStoryBtn" class="btn btn-sm" type="button">الصور والفيديوهات</button>
             <button id="memSubAlbumsBtn" class="btn-outline btn-sm" type="button">الألبومات</button>
             <button id="memViewModeBtn" class="btn-outline btn-sm" type="button">شبكة / قائمة</button>
             <button id="memSelectModeBtn" class="btn-outline btn-sm" type="button">☑️ تحديد</button>
           </div>
           <form id="memUploadForm" class="row-wrap">
-            <input id="memFileInput" type="file" accept="image/*,video/*" class="hidden">
+            <input id="memFileInput" type="file" multiple accept="image/*,video/*" class="hidden">
             <input id="memCaptionInput" class="input-field" placeholder="تعليق على الصورة أو الفيديو..." style="max-width:210px;">
             <input id="memAlbumInput" class="input-field" placeholder="اسم الألبوم (اختياري)" style="max-width:160px;">
             <button id="memPickFileBtn" class="btn" type="button">📸 إضافة صورة / فيديو</button>
           </form>
         </div>
+        <div id="memAlbumHeaderBar" class="card row-wrap hidden" style="justify-content:space-between;">
+          <div class="row-wrap">
+            <button id="memAlbumBackBtn" class="btn-cancel-pill btn-sm" type="button">← الألبومات</button>
+            <h3 id="memAlbumOpenedTitle" style="margin:0;"></h3>
+          </div>
+          <button id="memAlbumOpenedAddBtn" class="btn btn-sm hidden" type="button">➕ إضافة من الصور والفيديوهات</button>
+        </div>
         <div id="memSelectionBar" class="sel-bar hidden">
           <span id="memSelectedCount" style="font-weight:700;font-size:13px;">0 محدد</span>
           <button id="memSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+          <button id="memAssignAlbumBtn" class="btn-outline btn-sm" type="button">📁 إضافة لألبوم</button>
+          <button id="memFavSelectedBtn" class="btn-outline btn-sm" type="button">❤️ مفضلة</button>
+          <button id="memCommentSelectedBtn" class="btn-outline btn-sm" type="button">💬 تعليق</button>
+          <button id="memRemoveFromAlbumBtn" class="btn-outline btn-sm hidden" type="button">📤 إزالة من الألبوم</button>
           <button id="memDeleteSelectedBtn" class="btn-danger-pill btn-sm" type="button">🗑️ حذف المحدد</button>
           <button id="memCancelSelectBtn" class="btn-cancel-pill btn-sm" type="button">إلغاء</button>
         </div>
-        <div id="memAlbumCreateBar" class="card hidden">
-          <form id="albumCreateForm" class="row-wrap">
+        <div id="memAlbumCreateBar" class="card row-wrap hidden" style="justify-content:space-between;">
+          <form id="albumCreateForm" class="row-wrap" style="flex:1;min-width:220px;">
             <input id="newAlbumNameInput" class="input-field" placeholder="اسم الألبوم الجديد...">
             <button type="submit" class="btn" id="createAlbumWebBtn">إنشاء ألبوم</button>
           </form>
+          <button id="memAlbumsAddBtn" class="btn" type="button">➕ إضافة ذكرى لألبوم</button>
         </div>
         <div id="memContentArea"></div>
       </div>
@@ -2884,13 +2914,12 @@ class LocalWebPortalServer(
                 <input id="profNameInput" class="input-field" placeholder="اسمك">
                 <input id="profNickInput" class="input-field" placeholder="اسم الدلع (اختياري)">
               </div>
-              <div class="grid2">
-                <select id="profGenderSelect" class="input-field">
+              <div>
+                <select id="profGenderSelect" class="input-field" style="width:100%;">
                   <option value="">الجنس: غير محدد</option>
                   <option value="MALE">ذكر</option>
                   <option value="FEMALE">أنثى</option>
                 </select>
-                <input id="profPartnerNickInput" class="input-field" placeholder="اسم دلع شريكك (يظهر لك)">
               </div>
               <div class="grid2">
                 <select id="profGovSelect" class="input-field"></select>
@@ -2911,8 +2940,9 @@ class LocalWebPortalServer(
           <button class="settings-pill-btn" data-sub="display" id="hubBtnDisplay" type="button"><span>🎵 العرض والصوت</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="security" id="hubBtnSecurity" type="button"><span>🔒 الأمان والخصوصية</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="alerts" id="hubBtnAlerts" type="button"><span>🔔 التنبيهات والطقس</span><span>‹</span></button>
-          <button class="settings-pill-btn" data-sub="backup" id="hubBtnBackup" type="button"><span>📱 الجلسة والمعلومات</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="web" id="hubBtnWeb" type="button"><span>🌐 جلسات المتصفح المتصلة</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="backup" id="hubBtnBackup" type="button"><span>📱 الجلسة والمعلومات</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="about" id="hubBtnAbout" type="button"><span>ℹ️ عن التطبيق</span><span>‹</span></button>
         </div>
 
         <div id="profileSubAppearance" class="card stack hidden">
@@ -2923,7 +2953,8 @@ class LocalWebPortalServer(
           <button class="settings-radio-pill web-theme-opt" data-theme="AUTO" type="button"><span id="themeOptAutoLbl">تلقائي</span><span></span></button>
           <button class="settings-radio-pill web-theme-opt" data-theme="LIGHT" type="button"><span id="themeOptLightLbl">نهاري هادئ</span><span></span></button>
           <button class="settings-radio-pill web-theme-opt" data-theme="DARK" type="button"><span id="themeOptDarkLbl">ليلي مريح</span><span></span></button>
-          <button class="settings-radio-pill web-theme-opt" data-theme="BURGUNDY" type="button"><span id="themeOptBurgundyLbl">عنابي رومانسي</span><span></span></button>
+          <button class="settings-radio-pill web-theme-opt" data-theme="ROMANTIC_DAY" type="button"><span id="themeOptRomanticDayLbl">نهاري رومانسي</span><span></span></button>
+          <button class="settings-radio-pill web-theme-opt" data-theme="BURGUNDY" type="button"><span id="themeOptBurgundyLbl">ليلي رومانسي</span><span></span></button>
         </div>
 
         <div id="profileSubLanguage" class="card stack hidden">
@@ -2996,6 +3027,22 @@ class LocalWebPortalServer(
           <div id="webDevicesList" class="stack"></div>
           <button id="revokeAllWebBtn" class="btn-danger-pill" type="button">إنهاء جميع جلسات المتصفح</button>
         </div>
+
+        <div id="profileSubAbout" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="subAboutHeading" style="margin:0;">ℹ️ عن التطبيق</h3>
+          </div>
+          <div class="about-center-card">
+            <svg class="about-dual-hearts" viewBox="0 0 110 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path fill="#C84B6E" d="M44,76 C44,76 14,57 14,36 C14,24 23,16 33,16 C39,16 43.2,19.2 45,23.5 C46.8,19.2 51,16 57,16 C67,16 76,24 76,36 C76,57 44,76 44,76 Z"/>
+              <path fill="#F472B6" fill-opacity="0.90" d="M67,78 C67,78 43,63 43,46 C43,36.5 50,30 58.2,30 C62.9,30 66.2,32.5 67.5,35.8 C68.8,32.5 72.1,30 76.8,30 C85,30 92,36.5 92,46 C92,63 67,78 67,78 Z"/>
+            </svg>
+            <h2 id="aboutAppNameTxt" style="margin:2px 0 0;">بيننا</h2>
+            <p id="aboutAppSubTxt" style="margin:0;">مساحة خاصة تجمعكما معاً</p>
+            <span id="aboutAppVersionTxt" class="pill">الإصدار 1.0</span>
+          </div>
+        </div>
       </div>
     </main>
   </div>
@@ -3011,13 +3058,30 @@ class LocalWebPortalServer(
     </div>
   </div>
   <button id="lightboxNextBtn" class="lightbox-nav lightbox-next lightbox-hud hidden" type="button" aria-label="Next">›</button>
-  <div id="lightboxVideoHud" class="lightbox-video-hud lightbox-hud hidden">
-    <input id="lightboxVidSeek" class="lightbox-seek" type="range" min="0" max="1000" value="0">
-    <div class="lightbox-video-controls">
+  <div id="lightboxVideoHud" class="lightbox-video-hud lightbox-hud hidden" dir="ltr">
+    <div dir="ltr" style="width:100%;">
+      <input id="lightboxVidSeek" class="lightbox-seek" dir="ltr" type="range" min="0" max="1000" value="0">
+    </div>
+    <div class="lightbox-video-controls" style="flex-wrap:wrap;justify-content:center;gap:8px;">
       <button id="lightboxVidRewindBtn" class="lightbox-hud-btn" type="button">-10s</button>
       <button id="lightboxVidPlayBtn" class="lightbox-hud-btn primary" type="button">▶</button>
       <button id="lightboxVidForwardBtn" class="lightbox-hud-btn" type="button">+10s</button>
       <button id="lightboxVidMuteBtn" class="lightbox-hud-btn" type="button">🔊</button>
+      <select id="lightboxVidSpeedSelect" class="lightbox-hud-btn" style="min-width:74px;">
+        <option value="0.25">0.25x</option>
+        <option value="0.5">0.50x</option>
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.50x</option>
+        <option value="1.75">1.75x</option>
+        <option value="2">2x</option>
+        <option value="2.25">2.25x</option>
+        <option value="2.5">2.50x</option>
+        <option value="2.75">2.75x</option>
+        <option value="3">3x</option>
+      </select>
+      <button id="lightboxVidLoopBtn" class="lightbox-hud-btn" type="button">🔁</button>
       <span id="lightboxVidTime" style="font-size:12px;font-weight:700;min-width:86px;text-align:center;">0:00 / 0:00</span>
     </div>
   </div>
@@ -3132,6 +3196,72 @@ class LocalWebPortalServer(
   </div>
 </div>
 
+<div id="memSinglePhotoChoiceModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card" style="max-width:440px;">
+    <h3 id="memChoiceTitle">🖼️ الصورة المختارة</h3>
+    <p id="memChoiceBody">تحب تعدل الصورة ولا تضيفها على طول بدون تعديل؟</p>
+    <div class="modal-footer-spaced">
+      <button id="memChoiceCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="memChoiceEditBtn" class="btn-outline" type="button">🎨 تعديلها</button>
+      <button id="memChoiceAsIsBtn" class="btn" type="button">✓ إضافة بدون تعديل</button>
+    </div>
+  </div>
+</div>
+
+<div id="memUploadMetaModal" class="web-modal-backdrop hidden">
+  <div class="web-modal-card" style="max-width:520px;">
+    <h3 id="memMetaTitle">📸 تفاصيل الذكرى قبل الإضافة</h3>
+    <p id="memMetaCount" style="font-weight:700;color:var(--primary);"></p>
+    <div id="memMetaPreview" class="mem-meta-preview"></div>
+    <div class="stack" style="margin-top:10px;">
+      <label id="memMetaDateLbl" for="memMetaDateInput" style="font-size:13px;font-weight:700;">تاريخ الإضافة:</label>
+      <input id="memMetaDateInput" class="input-field" type="date">
+      <input id="memMetaCaptionInput" class="input-field" placeholder="تعليق على الصورة أو الصور/الفيديوهات...">
+      <select id="memMetaAlbumSelect" class="input-field"></select>
+    </div>
+    <div class="modal-footer-spaced">
+      <button id="memMetaCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="memMetaConfirmBtn" class="btn" type="button">✓ إضافة الذكرى</button>
+    </div>
+  </div>
+</div>
+
+<div id="memChooseAlbumModal" class="web-modal-backdrop hidden">
+  <div class="web-modal-card" style="max-width:460px;">
+    <h3 id="memChooseAlbumTitle">📁 اختر ألبوماً</h3>
+    <div id="memChooseAlbumList" class="stack" style="margin-top:10px;max-height:50vh;overflow-y:auto;"></div>
+    <div class="modal-footer-spaced">
+      <button id="memChooseAlbumCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="memPickFromStoryModal" class="web-modal-backdrop hidden">
+  <div class="web-modal-card" style="max-width:700px;">
+    <div class="row-wrap" style="justify-content:space-between;">
+      <h3 id="memPickStoryTitle" style="margin:0;">🖼️ اختر من الصور والفيديوهات</h3>
+      <button id="memPickStorySelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
+    </div>
+    <p id="memPickStoryCount" style="margin-top:6px;font-size:13px;font-weight:700;"></p>
+    <div id="memPickStoryGrid" class="pick-story-grid"></div>
+    <div class="modal-footer-spaced">
+      <button id="memPickStoryCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="memPickStoryConfirmBtn" class="btn" type="button">✓ إضافة للألبوم</button>
+    </div>
+  </div>
+</div>
+
+<div id="memBatchCommentModal" class="web-modal-backdrop hidden">
+  <div class="web-modal-card" style="max-width:440px;">
+    <h3 id="memBatchCommentTitle">💬 تعليق على الذكرى</h3>
+    <input id="memBatchCommentInput" class="input-field" style="width:100%;margin-top:10px;" placeholder="اكتب التعليق هنا...">
+    <div class="modal-footer-spaced">
+      <button id="memBatchCommentCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="memBatchCommentConfirmBtn" class="btn" type="button">حفظ</button>
+    </div>
+  </div>
+</div>
+
 <div id="webConfirmModal" class="web-modal-backdrop confirm-modal hidden">
   <div class="web-modal-card" style="max-width:420px;">
     <h3 id="confirmModalTitle">تأكيد الحذف</h3>
@@ -3155,8 +3285,9 @@ class LocalWebPortalServer(
   let activeTab = 'home';
   const navTabOrder = ['home', 'chat', 'calls', 'memories', 'notes', 'calendar', 'letters', 'notifications', 'profile'];
   let settingsSubView = 'account';
-  const settingsOrder = ['account', 'hub', 'appearance', 'language', 'display', 'security', 'alerts', 'backup', 'web'];
+  const settingsOrder = ['account', 'hub', 'appearance', 'language', 'display', 'security', 'alerts', 'web', 'backup', 'about'];
   let memSubTab = 'story';
+  let openedAlbum = null;
   let memGrid = true;
   let chatFavOnly = false;
   let selectMode = false;
@@ -3167,6 +3298,11 @@ class LocalWebPortalServer(
   let memSelectMode = false;
   const selectedMemoryIds = new Set();
   const selectedAlbumIds = new Set();
+  let pendingMemUploads = [];
+  let editorContext = 'chat';
+  let pickStoryTargetAlbum = '';
+  const selectedPickStoryIds = new Set();
+  let chooseAlbumCallback = null;
   let notesSelectMode = false;
   const selectedNoteIds = new Set();
   let lettersSelectMode = false;
@@ -3188,7 +3324,6 @@ class LocalWebPortalServer(
   let requireAppPin = false;
   const blobCache = new Map();
   let isArabic = ${if (arabicDefault) "true" else "false"};
-  let isDesktopMode = window.innerWidth >= 900;
   let activeThemeVariant = 'light';
   let webStickersCache = [];
   let activeStickerFilter = 'static';
@@ -3234,7 +3369,6 @@ class LocalWebPortalServer(
   const verifyBtn = document.getElementById('verifyBtn');
   const retryReqBtn = document.getElementById('retryReqBtn');
   const authError = document.getElementById('authError');
-  const layoutToggleBtn = document.getElementById('layoutToggleBtn');
   const lightbox = document.getElementById('lightbox');
   const lightboxImg = document.getElementById('lightboxImg');
   const lightboxVideoWrap = document.getElementById('lightboxVideoWrap');
@@ -3245,6 +3379,8 @@ class LocalWebPortalServer(
   const lightboxVidRewindBtn = document.getElementById('lightboxVidRewindBtn');
   const lightboxVidForwardBtn = document.getElementById('lightboxVidForwardBtn');
   const lightboxVidMuteBtn = document.getElementById('lightboxVidMuteBtn');
+  const lightboxVidSpeedSelect = document.getElementById('lightboxVidSpeedSelect');
+  const lightboxVidLoopBtn = document.getElementById('lightboxVidLoopBtn');
   const lightboxVidTime = document.getElementById('lightboxVidTime');
   const lightboxPrevBtn = document.getElementById('lightboxPrevBtn');
   const lightboxNextBtn = document.getElementById('lightboxNextBtn');
@@ -3257,6 +3393,11 @@ class LocalWebPortalServer(
   const webEditorTextModal = document.getElementById('webEditorTextModal');
   const webEditorStickerModal = document.getElementById('webEditorStickerModal');
   const batchMediaModal = document.getElementById('batchMediaModal');
+  const memSinglePhotoChoiceModal = document.getElementById('memSinglePhotoChoiceModal');
+  const memUploadMetaModal = document.getElementById('memUploadMetaModal');
+  const memChooseAlbumModal = document.getElementById('memChooseAlbumModal');
+  const memPickFromStoryModal = document.getElementById('memPickFromStoryModal');
+  const memBatchCommentModal = document.getElementById('memBatchCommentModal');
   const webConfirmModal = document.getElementById('webConfirmModal');
   const heartToast = document.getElementById('heartToast');
   const webEmojiDrawer = document.getElementById('webEmojiDrawer');
@@ -3266,7 +3407,9 @@ class LocalWebPortalServer(
     document.getElementById('confirmModalTitle').textContent = (opts && opts.title) || (isArabic ? 'تأكيد الحذف' : 'Confirm Delete');
     document.getElementById('confirmModalBody').textContent = (opts && opts.body) || (isArabic ? 'هل أنت متأكد أنك تريد الحذف؟' : 'Are you sure you want to delete this?');
     document.getElementById('confirmModalCancelBtn').textContent = (opts && opts.cancelLabel) || (isArabic ? 'إلغاء' : 'Cancel');
-    document.getElementById('confirmModalConfirmBtn').textContent = (opts && opts.confirmLabel) || (isArabic ? 'حذف' : 'Delete');
+    const cBtn = document.getElementById('confirmModalConfirmBtn');
+    cBtn.textContent = (opts && opts.confirmLabel) || (isArabic ? 'حذف' : 'Delete');
+    cBtn.className = (opts && opts.safeConfirm) ? 'btn' : 'btn-danger-pill';
     activeConfirmHandler = (opts && opts.onConfirm) || null;
     playWebSound('tap');
     webConfirmModal.classList.remove('hidden');
@@ -3329,20 +3472,15 @@ class LocalWebPortalServer(
     setTimeout(() => heartToast.classList.add('hidden'), 2600);
   }
 
-  function applyLayoutMode() {
-    document.body.classList.toggle('desktop-mode', isDesktopMode);
-    layoutToggleBtn.textContent = isDesktopMode
-      ? (isArabic ? '📱 وضع الموبايل' : '📱 Mobile View')
-      : (isArabic ? '🖥️ وضع الكمبيوتر' : '🖥️ Computer Mode');
-  }
-
   function applyTheme(themeMode) {
     const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isRomanticDay = themeMode === 'ROMANTIC_DAY';
     const isBurgundy = themeMode === 'BURGUNDY';
     const useDark = themeMode === 'DARK' || (themeMode === 'AUTO' && prefersDark);
+    document.body.classList.toggle('theme-romantic-day', isRomanticDay);
     document.body.classList.toggle('theme-burgundy', isBurgundy);
-    document.body.classList.toggle('theme-dark', !isBurgundy && useDark);
-    activeThemeVariant = isBurgundy ? 'burgundy' : (useDark ? 'dark' : 'light');
+    document.body.classList.toggle('theme-dark', !isBurgundy && !isRomanticDay && useDark);
+    activeThemeVariant = isBurgundy ? 'burgundy' : (isRomanticDay ? 'romantic_day' : (useDark ? 'dark' : 'light'));
   }
 
   function setLabels(ar) {
@@ -3378,15 +3516,6 @@ class LocalWebPortalServer(
     document.getElementById('tabBtnLetters').textContent = ar ? 'جوابات الحب' : 'Love Letters';
     document.getElementById('tabBtnNotifications').textContent = ar ? 'الإشعارات' : 'Notifications';
     document.getElementById('tabBtnProfile').textContent = ar ? 'حسابي' : 'My Account';
-    document.getElementById('sideBtnHome').firstElementChild.textContent = ar ? '🏠 الرئيسية' : '🏠 Home';
-    document.getElementById('sideBtnChat').firstElementChild.textContent = ar ? '💬 الشات' : '💬 Chat';
-    document.getElementById('sideBtnCalls').firstElementChild.textContent = ar ? '📞 سجل المكالمات' : '📞 Call Logs';
-    document.getElementById('sideBtnMemories').firstElementChild.textContent = ar ? '📸 الذكريات والألبومات' : '📸 Memories';
-    document.getElementById('sideBtnNotes').firstElementChild.textContent = ar ? '📝 الملاحظات' : '📝 Notes';
-    document.getElementById('sideBtnCalendar').firstElementChild.textContent = ar ? '📅 التقويم' : '📅 Calendar';
-    document.getElementById('sideBtnLetters').firstElementChild.textContent = ar ? '💌 جوابات الحب' : '💌 Love Letters';
-    document.getElementById('sideBtnNotifications').firstElementChild.textContent = ar ? '🔔 الإشعارات' : '🔔 Notifications';
-    document.getElementById('sideBtnProfile').firstElementChild.textContent = ar ? '👤 حسابي والإعدادات' : '👤 My Account';
     document.getElementById('notifScreenHeading').textContent = ar ? '🔔 الإشعارات' : '🔔 Notifications';
     document.getElementById('notifSelectModeBtn').textContent = notifSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
     document.getElementById('notifSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
@@ -3404,14 +3533,9 @@ class LocalWebPortalServer(
     document.getElementById('homeCoverDownloadBtn').textContent = ar ? '⬇️ حفظ الصورة' : '⬇️ Save Photo';
     document.getElementById('chatEditSaveBtn').textContent = ar ? 'حفظ' : 'Save';
     document.getElementById('chatEditCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
-    document.getElementById('sideHeading').textContent = ar ? 'وضع الكمبيوتر' : 'Desktop Workspace';
-    document.getElementById('dockChatTitle').textContent = ar ? 'الشات السريع' : 'Quick Chat';
-    document.getElementById('dockEventsTitle').textContent = ar ? 'آخر المواعيد والملاحظات' : 'Upcoming & Notes';
     document.getElementById('pulseBtnTxt').textContent = ar ? 'بحبك موت' : 'Love You Lots';
     document.getElementById('chatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
-    document.getElementById('dockChatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
     document.getElementById('sendChatBtn').textContent = ar ? 'إرسال' : 'Send';
-    document.getElementById('dockSendBtn').textContent = ar ? 'إرسال' : 'Send';
     document.getElementById('webStickerToggleBtn').textContent = ar ? '🎨 الملصقات (120+)' : '🎨 Stickers (120+)';
     document.getElementById('chatAttachBtn').textContent = ar ? '🖼️ إرسال صور / فيديو / ملفات' : '🖼️ Send Photos / Videos / Files';
     document.getElementById('chatSelectModeBtn').textContent = ar ? '☑️ تحديد الرسائل' : '☑️ Select';
@@ -3421,13 +3545,24 @@ class LocalWebPortalServer(
     document.getElementById('chatDeleteMeSelectedBtn').textContent = ar ? 'مسح من عندي' : 'Delete for me';
     document.getElementById('chatRecallBothSelectedBtn').textContent = ar ? 'مسح من عند الطرفين' : 'Recall for both';
     document.getElementById('chatCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
-    document.getElementById('memSubStoryBtn').textContent = ar ? 'القصة' : 'Story';
+    document.getElementById('memSubStoryBtn').textContent = ar ? 'الصور والفيديوهات' : 'Photos & Videos';
     document.getElementById('memSubAlbumsBtn').textContent = ar ? 'الألبومات' : 'Albums';
     document.getElementById('memViewModeBtn').textContent = memGrid ? (ar ? 'عرض قائمة' : 'List View') : (ar ? 'عرض شبكة' : 'Grid View');
     document.getElementById('memSelectModeBtn').textContent = memSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
     document.getElementById('memSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
+    document.getElementById('memAssignAlbumBtn').textContent = ar ? '📁 إضافة لألبوم' : '📁 Add to Album';
+    document.getElementById('memFavSelectedBtn').textContent = ar ? '❤️ مفضلة' : '❤️ Favorite';
+    document.getElementById('memCommentSelectedBtn').textContent = ar ? '💬 تعليق' : '💬 Comment';
+    document.getElementById('memRemoveFromAlbumBtn').textContent = ar ? '📤 إزالة من الألبوم' : '📤 Remove from Album';
     document.getElementById('memDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
     document.getElementById('memCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('memCaptionInput').placeholder = ar ? 'تعليق على الصورة أو الفيديو...' : 'Memory caption...';
+    document.getElementById('memAlbumInput').placeholder = ar ? 'اسم الألبوم (اختياري)' : 'Album name (optional)';
+    document.getElementById('newAlbumNameInput').placeholder = ar ? 'اسم الألبوم الجديد...' : 'New album name...';
+    document.getElementById('createAlbumWebBtn').textContent = ar ? 'إنشاء ألبوم' : 'Create Album';
+    document.getElementById('memAlbumsAddBtn').textContent = ar ? '➕ إضافة ذكرى لألبوم' : '➕ Add to Album';
+    document.getElementById('memAlbumBackBtn').textContent = ar ? '← الألبومات' : '← Albums';
+    document.getElementById('memAlbumOpenedAddBtn').textContent = ar ? '➕ إضافة من الصور والفيديوهات' : '➕ Add from Photos & Videos';
     document.getElementById('memPickFileBtn').textContent = ar ? '📸 إضافة صورة / فيديو' : '📸 Add Photo / Video';
     document.getElementById('notesListHeading').textContent = ar ? '📝 الملاحظات' : '📝 Notes';
     document.getElementById('notesSelectModeBtn').textContent = notesSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
@@ -3449,7 +3584,6 @@ class LocalWebPortalServer(
     document.getElementById('lettersCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('sendLetterWebBtn').textContent = ar ? 'إرسال الجواب' : 'Send Love Letter';
     document.getElementById('profileHeading').textContent = ar ? 'حسابي' : 'My Account';
-    document.getElementById('profPartnerNickInput').placeholder = ar ? 'اسم دلع شريكك (يظهر لك)' : 'Partner nickname (optional)';
     document.getElementById('saveProfileWebBtn').textContent = ar ? 'حفظ ومزامنة' : 'Save & Sync';
     document.getElementById('settingsBackToAccountBtn').textContent = ar ? '← حسابي' : '← My Account';
     document.getElementById('settingsHubHeading').textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
@@ -3459,13 +3593,15 @@ class LocalWebPortalServer(
     document.getElementById('hubBtnDisplay').firstElementChild.textContent = ar ? '🎵 العرض والصوت' : '🎵 Display & Sound';
     document.getElementById('hubBtnSecurity').firstElementChild.textContent = ar ? '🔒 الأمان والخصوصية' : '🔒 Security & Privacy';
     document.getElementById('hubBtnAlerts').firstElementChild.textContent = ar ? '🔔 التنبيهات والطقس' : '🔔 Alerts & Weather';
-    document.getElementById('hubBtnBackup').firstElementChild.textContent = ar ? '📱 الجلسة والمعلومات' : '📱 Device & Session';
     document.getElementById('hubBtnWeb').firstElementChild.textContent = ar ? '🌐 جلسات المتصفح المتصلة' : '🌐 Connected Browsers';
+    document.getElementById('hubBtnBackup').firstElementChild.textContent = ar ? '📱 الجلسة والمعلومات' : '📱 Device & Session';
+    document.getElementById('hubBtnAbout').firstElementChild.textContent = ar ? 'ℹ️ عن التطبيق' : 'ℹ️ About App';
     document.getElementById('subAppearanceHeading').textContent = ar ? '🎨 المظهر والثيم' : '🎨 Theme & Appearance';
     document.getElementById('themeOptAutoLbl').textContent = ar ? 'تلقائي' : 'Auto';
     document.getElementById('themeOptLightLbl').textContent = ar ? 'نهاري هادئ' : 'Calm Light';
     document.getElementById('themeOptDarkLbl').textContent = ar ? 'ليلي مريح' : 'Soft Dark';
-    document.getElementById('themeOptBurgundyLbl').textContent = ar ? 'عنابي رومانسي' : 'Romantic Burgundy';
+    document.getElementById('themeOptRomanticDayLbl').textContent = ar ? 'نهاري رومانسي' : 'Romantic Day';
+    document.getElementById('themeOptBurgundyLbl').textContent = ar ? 'ليلي رومانسي' : 'Romantic Night';
     document.getElementById('subLanguageHeading').textContent = ar ? '🌐 اللغة والمنطقة' : '🌐 Language';
     document.getElementById('subDisplayHeading').textContent = ar ? '🎵 العرض والصوت' : '🎵 Display & Sound';
     document.getElementById('setSoundEffectsLbl').textContent = ar ? 'المؤثرات الصوتية للتطبيق' : 'App sound effects';
@@ -3518,14 +3654,31 @@ class LocalWebPortalServer(
     document.getElementById('batchToggleSelectBtn').textContent = batchSelectMode ? (ar ? 'إلغاء التحديد' : 'Cancel Select') : (ar ? '☑️ تحديد' : '☑️ Select');
     document.getElementById('batchSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('batchDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
-    applyLayoutMode();
+    document.getElementById('subAboutHeading').textContent = ar ? 'ℹ️ عن التطبيق' : 'ℹ️ About App';
+    document.getElementById('aboutAppNameTxt').textContent = ar ? 'بيننا' : 'Baynana';
+    document.getElementById('aboutAppSubTxt').textContent = ar ? 'مساحة خاصة تجمعكما معاً' : 'Your private shared space';
+    document.getElementById('aboutAppVersionTxt').textContent = (ar ? 'الإصدار ' : 'Version ') + ((lastSnapshot && lastSnapshot.appVersion) || '1.0');
+    document.getElementById('memChoiceTitle').textContent = ar ? '🖼️ الصورة المختارة' : '🖼️ Selected Photo';
+    document.getElementById('memChoiceBody').textContent = ar ? 'تحب تعدل الصورة ولا تضيفها على طول بدون تعديل؟' : 'Would you like to edit this photo or add it directly?';
+    document.getElementById('memChoiceCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('memChoiceEditBtn').textContent = ar ? '🎨 تعديلها' : '🎨 Edit Photo';
+    document.getElementById('memChoiceAsIsBtn').textContent = ar ? '✓ إضافة بدون تعديل' : '✓ Add As-Is';
+    document.getElementById('memMetaTitle').textContent = ar ? '📸 تفاصيل الذكرى قبل الإضافة' : '📸 Memory Details';
+    document.getElementById('memMetaDateLbl').textContent = ar ? 'تاريخ الإضافة:' : 'Date Added:';
+    document.getElementById('memMetaCaptionInput').placeholder = ar ? 'تعليق على الصورة أو الصور/الفيديوهات...' : 'Caption for selected items...';
+    document.getElementById('memMetaCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('memMetaConfirmBtn').textContent = ar ? '✓ إضافة الذكرى' : '✓ Add Memory';
+    document.getElementById('memChooseAlbumTitle').textContent = ar ? '📁 اختر ألبوماً' : '📁 Choose Album';
+    document.getElementById('memChooseAlbumCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('memPickStoryTitle').textContent = ar ? '🖼️ اختر من الصور والفيديوهات' : '🖼️ Pick from Photos & Videos';
+    document.getElementById('memPickStoryCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('memPickStoryConfirmBtn').textContent = ar ? '✓ إضافة للألبوم' : '✓ Add to Album';
+    document.getElementById('memBatchCommentTitle').textContent = ar ? '💬 تعليق على الذكرى' : '💬 Memory Caption';
+    document.getElementById('memBatchCommentInput').placeholder = ar ? 'اكتب التعليق هنا...' : 'Write caption here...';
+    document.getElementById('memBatchCommentCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('memBatchCommentConfirmBtn').textContent = ar ? 'حفظ' : 'Save';
   }
   setLabels(isArabic);
-
-  layoutToggleBtn.addEventListener('click', () => {
-    isDesktopMode = !isDesktopMode;
-    applyLayoutMode();
-  });
 
   async function downloadAuthMedia(mediaUrl, fileName) {
     if (!mediaUrl || !sessionToken) return;
@@ -3661,6 +3814,7 @@ class LocalWebPortalServer(
     const dur = isFinite(lightboxVid.duration) ? lightboxVid.duration : 0;
     lightboxVidPlayBtn.textContent = lightboxVid.paused ? '▶' : '⏸';
     lightboxVidMuteBtn.textContent = lightboxVid.muted ? '🔇' : '🔊';
+    lightboxVidLoopBtn.classList.toggle('primary', !!lightboxVid.loop);
     if (dur > 0) {
       lightboxVidSeek.value = String(Math.round((cur / dur) * 1000));
     } else {
@@ -3685,6 +3839,8 @@ class LocalWebPortalServer(
 
     if (isVid) {
       lightboxVid.muted = false;
+      lightboxVid.playbackRate = parseFloat(lightboxVidSpeedSelect.value) || 1;
+      lightboxVidLoopBtn.classList.toggle('primary', !!lightboxVid.loop);
       if (item.url) {
         loadAuthMedia(lightboxVid, item.url, false);
       } else if (item.src) {
@@ -3874,6 +4030,18 @@ class LocalWebPortalServer(
     lightboxVid.muted = !lightboxVid.muted;
     updateVideoHudState();
   });
+  lightboxVidSpeedSelect.addEventListener('change', (e) => {
+    e.stopPropagation();
+    lightboxVid.playbackRate = parseFloat(lightboxVidSpeedSelect.value) || 1;
+    playWebSound('tap');
+  });
+  lightboxVidSpeedSelect.addEventListener('click', (e) => e.stopPropagation());
+  lightboxVidLoopBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playWebSound('tap');
+    lightboxVid.loop = !lightboxVid.loop;
+    lightboxVidLoopBtn.classList.toggle('primary', !!lightboxVid.loop);
+  });
   lightboxVidSeek.addEventListener('input', (e) => {
     e.stopPropagation();
     const dur = isFinite(lightboxVid.duration) ? lightboxVid.duration : 0;
@@ -3898,6 +4066,13 @@ class LocalWebPortalServer(
     if (!webConfirmModal.classList.contains('hidden')) {
       if (e.key === 'Escape') { activeConfirmHandler = null; webConfirmModal.classList.add('hidden'); }
       return;
+    }
+    if (e.key === 'Escape') {
+      if (!memSinglePhotoChoiceModal.classList.contains('hidden')) { memSinglePhotoChoiceModal.classList.add('hidden'); return; }
+      if (!memUploadMetaModal.classList.contains('hidden')) { memUploadMetaModal.classList.add('hidden'); return; }
+      if (!memChooseAlbumModal.classList.contains('hidden')) { memChooseAlbumModal.classList.add('hidden'); return; }
+      if (!memPickFromStoryModal.classList.contains('hidden')) { memPickFromStoryModal.classList.add('hidden'); return; }
+      if (!memBatchCommentModal.classList.contains('hidden')) { memBatchCommentModal.classList.add('hidden'); return; }
     }
     if (!personProfileModal.classList.contains('hidden')) {
       if (e.key === 'Escape') personProfileModal.classList.add('hidden');
@@ -4158,6 +4333,11 @@ class LocalWebPortalServer(
     webEditorTextModal.classList.add('hidden');
     webEditorStickerModal.classList.add('hidden');
     batchMediaModal.classList.add('hidden');
+    memSinglePhotoChoiceModal.classList.add('hidden');
+    memUploadMetaModal.classList.add('hidden');
+    memChooseAlbumModal.classList.add('hidden');
+    memPickFromStoryModal.classList.add('hidden');
+    memBatchCommentModal.classList.add('hidden');
     webConfirmModal.classList.add('hidden');
     appScreen.classList.add('hidden');
     authScreen.classList.remove('hidden');
@@ -4264,7 +4444,8 @@ class LocalWebPortalServer(
       security: 'profileSubSecurity',
       alerts: 'profileSubAlerts',
       backup: 'profileSubBackup',
-      web: 'profileSubWeb'
+      web: 'profileSubWeb',
+      about: 'profileSubAbout'
     };
     const prevIdx = settingsOrder.indexOf(settingsSubView);
     const nextIdx = settingsOrder.indexOf(nextView);
@@ -4346,7 +4527,6 @@ class LocalWebPortalServer(
     document.getElementById('profNameInput').value = d.me.displayName || '';
     document.getElementById('profNickInput').value = d.me.nickname || '';
     document.getElementById('profGenderSelect').value = d.me.gender || '';
-    document.getElementById('profPartnerNickInput').value = (d.partner && d.partner.customNickname) || '';
     document.getElementById('quickStatusInput').value = d.me.statusMessage || '';
     selectedStatusEmoji = d.me.statusEmoji || '';
     quickStatusEmojiBtn.textContent = selectedStatusEmoji || '✨';
@@ -4409,6 +4589,10 @@ class LocalWebPortalServer(
       document.getElementById('deviceInfoRegistered').textContent = (isArabic ? 'تاريخ التسجيل: ' : 'Registered: ') + (d.deviceInfo.registeredText || '—');
       document.getElementById('deviceInfoLastAccess').textContent = (isArabic ? 'آخر دخول: ' : 'Last Access: ') + (d.deviceInfo.lastAccessText || '—');
       document.getElementById('deviceInfoSessions').textContent = (isArabic ? 'جلسات المتصفح النشطة: ' : 'Active Browser Sessions: ') + (d.activeSessions || 0);
+    }
+    const verEl = document.getElementById('aboutAppVersionTxt');
+    if (verEl && d) {
+      verEl.textContent = (isArabic ? 'الإصدار ' : 'Version ') + (d.appVersion || '1.0');
     }
     const zPrev = document.getElementById('profileZodiacPreview');
     if (!zPrev || !d || !d.me) return;
@@ -4534,7 +4718,7 @@ class LocalWebPortalServer(
       const span = document.createElement('span');
       span.className = 'fheart';
       span.appendChild(makeHeartSvg());
-      const size = 16 + (i % 4) * 5;
+      const size = 9 + (i % 4) * 2;
       span.style.width = size + 'px';
       span.style.height = size + 'px';
       span.style.left = ((i * 11 + 5) % 90) + '%';
@@ -4734,16 +4918,6 @@ class LocalWebPortalServer(
     };
     box.appendChild(buildPersonCard(d.me, false));
     box.appendChild(buildPersonCard(d.partner, true));
-
-    renderMessagesInto(document.getElementById('dockChatPreview'), d.messages.slice(-20), false);
-    const dockEv = document.getElementById('dockEventsList');
-    dockEv.textContent = '';
-    for (const c of d.calendar.slice(0, 4)) {
-      dockEv.appendChild(makeInfoCard((c.kind === 'SPECIAL_DAY' ? '💞 ' : '📅 ') + c.title, [c.dateText + ' • ' + c.timeText]));
-    }
-    for (const n of d.notes.slice(0, 3)) {
-      dockEv.appendChild(makeInfoCard('📝 ' + (n.title || '—'), [n.content]));
-    }
   }
 
   function renderNotifications(d) {
@@ -4930,6 +5104,54 @@ class LocalWebPortalServer(
     });
   }
 
+  function appendTextWithLinks(parent, rawText) {
+    const str = String(rawText || '');
+    const urlRe = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+    let lastIdx = 0;
+    let match;
+    while ((match = urlRe.exec(str)) !== null) {
+      if (match.index > lastIdx) {
+        parent.appendChild(document.createTextNode(str.slice(lastIdx, match.index)));
+      }
+      let rawUrl = match[0];
+      let trailing = '';
+      while (rawUrl.length && /[.,;:!?)\]}'"]/.test(rawUrl.slice(-1))) {
+        trailing = rawUrl.slice(-1) + trailing;
+        rawUrl = rawUrl.slice(0, -1);
+      }
+      if (rawUrl) {
+        const href = /^https?:\/\//i.test(rawUrl) ? rawUrl : ('https://' + rawUrl);
+        const a = document.createElement('a');
+        a.href = '#';
+        a.className = 'chat-ext-link';
+        a.textContent = rawUrl;
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (selectMode) return;
+          openConfirmModal({
+            safeConfirm: true,
+            title: isArabic ? '⚠️ تحذير قبل فتح الرابط' : '⚠️ External Link Warning',
+            body: (isArabic
+              ? 'انتبه: الرابط ده خارجي وممكن يكون موقع احتيال أو سرقة بيانات. تأكد من مصدره قبل المتابعة:\n'
+              : 'Caution: This external link could be a phishing or untrusted site. Verify before continuing:\n') + href,
+            cancelLabel: isArabic ? 'إلغاء' : 'Cancel',
+            confirmLabel: isArabic ? 'فتح الرابط' : 'Open Link',
+            onConfirm: () => {
+              window.open(href, '_blank', 'noopener,noreferrer');
+            }
+          });
+        });
+        parent.appendChild(a);
+      }
+      if (trailing) parent.appendChild(document.createTextNode(trailing));
+      lastIdx = urlRe.lastIndex;
+    }
+    if (lastIdx < str.length) {
+      parent.appendChild(document.createTextNode(str.slice(lastIdx)));
+    }
+  }
+
   function renderMessagesInto(box, messages, fullControls) {
     const wasBottom = Math.abs(box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
     box.textContent = '';
@@ -5077,7 +5299,7 @@ class LocalWebPortalServer(
           if (m.text) {
             const cap = document.createElement('div');
             cap.style.marginTop = '6px';
-            cap.textContent = m.text;
+            appendTextWithLinks(cap, m.text);
             div.appendChild(cap);
           }
         } else if ((m.msgType === 'IMAGE' || m.msgType === 'GIF_SELFIE') && m.mediaUrl) {
@@ -5096,7 +5318,7 @@ class LocalWebPortalServer(
           if (m.text && m.msgType !== 'GIF_SELFIE') {
             const cap = document.createElement('div');
             cap.style.marginTop = '6px';
-            cap.textContent = m.text;
+            appendTextWithLinks(cap, m.text);
             div.appendChild(cap);
           }
         } else if (m.msgType === 'VIDEO' && m.mediaUrl) {
@@ -5127,13 +5349,13 @@ class LocalWebPortalServer(
           if (m.text) {
             const cap = document.createElement('div');
             cap.style.marginTop = '6px';
-            cap.textContent = m.text;
+            appendTextWithLinks(cap, m.text);
             div.appendChild(cap);
           }
         } else if (m.msgType === 'AUDIO' && m.mediaUrl) {
           if (m.text) {
             const p = document.createElement('div');
-            p.textContent = m.text;
+            appendTextWithLinks(p, m.text);
             div.appendChild(p);
           }
           const aud = document.createElement('audio');
@@ -5149,7 +5371,7 @@ class LocalWebPortalServer(
           div.appendChild(stkImg);
         } else if (m.text) {
           const p = document.createElement('div');
-          p.textContent = m.text;
+          appendTextWithLinks(p, m.text);
           p.style.cursor = 'pointer';
           p.onclick = () => { if (!selectMode) revealDate(); };
           div.appendChild(p);
@@ -5379,37 +5601,119 @@ class LocalWebPortalServer(
     }
   }
 
+  function isAlbumGridOverview() {
+    return memSubTab === 'albums' && !openedAlbum;
+  }
+
+  function getVisibleMemories(d) {
+    const allMems = (d && d.memories) || [];
+    if (memSubTab !== 'albums' || !openedAlbum) return allMems;
+    if (openedAlbum.kind === 'smart') {
+      if (openedAlbum.key === 'photos') return allMems.filter(m => !m.isVideo);
+      if (openedAlbum.key === 'favorites') return allMems.filter(m => !!m.isFavorite);
+      if (openedAlbum.key === 'videos') return allMems.filter(m => !!m.isVideo);
+      return allMems;
+    }
+    if (openedAlbum.kind === 'custom') {
+      const target = (openedAlbum.name || '').trim().toLowerCase();
+      return allMems.filter(m => (m.albumName || '').trim().toLowerCase() === target);
+    }
+    return allMems;
+  }
+
   function renderMemories(d) {
+    const overview = isAlbumGridOverview();
+    const headerBar = document.getElementById('memAlbumHeaderBar');
+    const headerAddBtn = document.getElementById('memAlbumOpenedAddBtn');
+    const showOpenedHeader = memSubTab === 'albums' && !!openedAlbum;
+    headerBar.classList.toggle('hidden', !showOpenedHeader);
+    if (showOpenedHeader && openedAlbum) {
+      document.getElementById('memAlbumOpenedTitle').textContent = openedAlbum.title || '';
+      headerAddBtn.classList.toggle('hidden', openedAlbum.kind !== 'custom');
+    }
+
     const bar = document.getElementById('memSelectionBar');
     bar.classList.toggle('hidden', !memSelectMode);
-    const activeSelCount = memSubTab === 'albums' ? selectedAlbumIds.size : selectedMemoryIds.size;
+    const activeSelCount = overview ? selectedAlbumIds.size : selectedMemoryIds.size;
     document.getElementById('memSelectedCount').textContent = isArabic
       ? (activeSelCount + ' محدد')
       : (activeSelCount + ' selected');
+    document.getElementById('memAssignAlbumBtn').classList.toggle('hidden', overview);
+    document.getElementById('memFavSelectedBtn').classList.toggle('hidden', overview);
+    document.getElementById('memCommentSelectedBtn').classList.toggle('hidden', overview);
+    document.getElementById('memRemoveFromAlbumBtn').classList.toggle(
+      'hidden',
+      !(memSelectMode && memSubTab === 'albums' && openedAlbum && openedAlbum.kind === 'custom')
+    );
+
     const box = document.getElementById('memContentArea');
     box.textContent = '';
     const createBar = document.getElementById('memAlbumCreateBar');
-    createBar.classList.toggle('hidden', memSubTab !== 'albums');
+    createBar.classList.toggle('hidden', !overview);
 
     const container = document.createElement('div');
     container.className = memGrid ? 'mem-grid' : 'mem-list';
 
-    if (memSubTab === 'albums') {
+    if (overview) {
+      const memsAll = d.memories || [];
       const smartFolders = [
-        { title: isArabic ? '❤️ المفضلة' : '❤️ Favorites', count: (d.memories || []).filter(m => m.isFavorite).length },
-        { title: isArabic ? '🎬 الفيديوهات' : '🎬 Videos', count: (d.memories || []).filter(m => m.isVideo).length },
-        { title: isArabic ? '📝 الملاحظات' : '📝 Notes', count: (d.notes || []).length }
+        { key: 'photos', title: isArabic ? '🖼️ الصور' : '🖼️ Photos', count: memsAll.filter(m => !m.isVideo).length },
+        { key: 'favorites', title: isArabic ? '❤️ المفضلة' : '❤️ Favorites', count: memsAll.filter(m => m.isFavorite).length },
+        { key: 'videos', title: isArabic ? '🎬 الفيديوهات' : '🎬 Videos', count: memsAll.filter(m => m.isVideo).length },
+        { key: 'notes', title: isArabic ? '📝 الملاحظات' : '📝 Notes', count: (d.notes || []).length }
       ];
       for (const sf of smartFolders) {
-        container.appendChild(makeInfoCard(sf.title, [String(sf.count)]));
+        const sfCard = makeInfoCard(sf.title, [String(sf.count)]);
+        sfCard.style.cursor = 'pointer';
+        sfCard.onclick = () => {
+          playWebSound('tap');
+          if (sf.key === 'notes') {
+            selectTab('notes');
+            return;
+          }
+          openedAlbum = { kind: 'smart', key: sf.key, title: sf.title };
+          memSelectMode = false;
+          selectedMemoryIds.clear();
+          renderMemories(d);
+        };
+        container.appendChild(sfCard);
       }
       for (const al of (d.albums || [])) {
         const card = document.createElement('div');
         const isSel = memSelectMode && selectedAlbumIds.has(al.id);
         card.className = 'card mem-card sel-card' + (isSel ? ' selected' : '');
+        let holdTimer = null;
+        let triggeredHold = false;
+        let startX = 0;
+        let startY = 0;
+        card.addEventListener('pointerdown', (e) => {
+          if (memSelectMode) return;
+          startX = e.clientX;
+          startY = e.clientY;
+          triggeredHold = false;
+          holdTimer = setTimeout(() => {
+            triggeredHold = true;
+            memSelectMode = true;
+            selectedAlbumIds.clear();
+            selectedAlbumIds.add(al.id);
+            playWebSound('tap');
+            renderMemories(d);
+          }, 500);
+        });
+        card.addEventListener('pointermove', (e) => {
+          if (holdTimer && Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+        });
+        const clearHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+        card.addEventListener('pointerup', clearHold);
+        card.addEventListener('pointerleave', clearHold);
+        card.addEventListener('pointercancel', clearHold);
+
         if (al.coverUrl) {
           const img = document.createElement('img');
-          loadAuthMedia(img, al.coverUrl, !memSelectMode);
+          loadAuthMedia(img, al.coverUrl, false);
           card.appendChild(img);
         }
         const t = document.createElement('h4');
@@ -5423,16 +5727,27 @@ class LocalWebPortalServer(
           card.appendChild(b);
           card.style.cursor = 'pointer';
           card.onclick = () => {
+            if (triggeredHold) { triggeredHold = false; return; }
             if (selectedAlbumIds.has(al.id)) selectedAlbumIds.delete(al.id);
             else selectedAlbumIds.add(al.id);
             renderMemories(d);
           };
         } else {
+          card.style.cursor = 'pointer';
+          card.onclick = () => {
+            if (triggeredHold) { triggeredHold = false; return; }
+            playWebSound('tap');
+            openedAlbum = { kind: 'custom', id: al.id, name: al.name, title: '📁 ' + al.name };
+            memSelectMode = false;
+            selectedMemoryIds.clear();
+            renderMemories(d);
+          };
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
           delBtn.className = 'btn-outline btn-sm';
           delBtn.textContent = isArabic ? 'حذف الألبوم' : 'Delete Album';
-          delBtn.onclick = () => {
+          delBtn.onclick = (e) => {
+            e.stopPropagation();
             openConfirmModal({
               title: isArabic ? 'حذف الألبوم' : 'Delete Album',
               body: isArabic ? ('هل تريد حذف ألبوم "' + al.name + '"؟') : ('Delete album "' + al.name + '"?'),
@@ -5454,20 +5769,70 @@ class LocalWebPortalServer(
       return;
     }
 
-    const mems = d.memories || [];
+    const mems = getVisibleMemories(d);
+    if (!mems.length) {
+      const emptyCard = document.createElement('div');
+      emptyCard.className = 'card';
+      const p = document.createElement('p');
+      p.textContent = isArabic ? 'لا توجد صور أو فيديوهات هنا بعد.' : 'No photos or videos here yet.';
+      emptyCard.appendChild(p);
+      box.appendChild(emptyCard);
+      return;
+    }
+
     const mediaGallery = mems.filter(m => m.mediaUrl).map(m => ({
       id: m.id,
       url: m.mediaUrl,
       isVideo: !!m.isVideo
     }));
+    const inCustomAlbum = !!(memSubTab === 'albums' && openedAlbum && openedAlbum.kind === 'custom');
+
     for (const mem of mems) {
       const card = document.createElement('div');
       const isSel = memSelectMode && selectedMemoryIds.has(mem.id);
       card.className = 'card mem-card sel-card' + (isSel ? ' selected' : '');
+
+      let holdTimer = null;
+      let triggeredHold = false;
+      let startX = 0;
+      let startY = 0;
+      card.addEventListener('pointerdown', (e) => {
+        if (memSelectMode) return;
+        startX = e.clientX;
+        startY = e.clientY;
+        triggeredHold = false;
+        holdTimer = setTimeout(() => {
+          triggeredHold = true;
+          memSelectMode = true;
+          selectedMemoryIds.clear();
+          selectedMemoryIds.add(mem.id);
+          playWebSound('tap');
+          setLabels(isArabic);
+          renderMemories(d);
+        }, 500);
+      });
+      card.addEventListener('pointermove', (e) => {
+        if (holdTimer && Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+      });
+      const clearHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+      card.addEventListener('pointerup', clearHold);
+      card.addEventListener('pointerleave', clearHold);
+      card.addEventListener('pointercancel', clearHold);
+
       if (!mem.isVideo && mem.mediaUrl) {
         const img = document.createElement('img');
         const gIdx = mediaGallery.findIndex(g => g.id === mem.id);
-        loadAuthMedia(img, mem.mediaUrl, !memSelectMode, null, mediaGallery, Math.max(0, gIdx));
+        loadAuthMedia(img, mem.mediaUrl, false);
+        img.style.cursor = 'pointer';
+        img.onclick = (e) => {
+          if (triggeredHold) { e.stopPropagation(); triggeredHold = false; return; }
+          if (memSelectMode) return;
+          e.stopPropagation();
+          openGalleryLightbox(mediaGallery, Math.max(0, gIdx));
+        };
         card.appendChild(img);
       } else if (mem.isVideo && mem.mediaUrl) {
         const vWrap = document.createElement('div');
@@ -5483,6 +5848,7 @@ class LocalWebPortalServer(
         pBadge.textContent = '▶';
         vWrap.appendChild(pBadge);
         vWrap.onclick = (e) => {
+          if (triggeredHold) { e.stopPropagation(); triggeredHold = false; return; }
           if (memSelectMode) return;
           e.stopPropagation();
           const gIdx = mediaGallery.findIndex(g => g.id === mem.id);
@@ -5490,14 +5856,19 @@ class LocalWebPortalServer(
         };
         card.appendChild(vWrap);
       }
+      const fallbackAlbum = (mem.albumName && mem.albumName.trim()) ? mem.albumName : (isArabic ? 'الصور والفيديوهات' : 'Photos & Videos');
       const cap = document.createElement('div');
       cap.style.fontWeight = '700';
       cap.style.marginTop = '8px';
-      cap.textContent = (mem.caption || mem.albumName);
+      cap.textContent = (mem.caption || fallbackAlbum);
       const dt = document.createElement('div');
       dt.style.fontSize = '12px';
       dt.style.color = 'var(--muted)';
-      dt.textContent = mem.albumName + ' • ' + mem.dateText;
+      if (inCustomAlbum && mem.addedToAlbumText) {
+        dt.textContent = mem.dateText + ' • ' + (isArabic ? 'أُضيف للألبوم: ' : 'Added: ') + mem.addedToAlbumText;
+      } else {
+        dt.textContent = fallbackAlbum + ' • ' + mem.dateText;
+      }
       card.appendChild(cap);
       card.appendChild(dt);
 
@@ -5508,6 +5879,7 @@ class LocalWebPortalServer(
         card.appendChild(b);
         card.style.cursor = 'pointer';
         card.onclick = () => {
+          if (triggeredHold) { triggeredHold = false; return; }
           if (selectedMemoryIds.has(mem.id)) selectedMemoryIds.delete(mem.id);
           else selectedMemoryIds.add(mem.id);
           renderMemories(d);
@@ -5520,7 +5892,8 @@ class LocalWebPortalServer(
         favBtn.type = 'button';
         favBtn.className = 'btn-outline btn-sm';
         favBtn.textContent = mem.isFavorite ? '❤️' : '🤍';
-        favBtn.onclick = async () => {
+        favBtn.onclick = async (e) => {
+          e.stopPropagation();
           await apiFetch('/api/memory/action', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5532,7 +5905,8 @@ class LocalWebPortalServer(
         delBtn.type = 'button';
         delBtn.className = 'btn-outline btn-sm';
         delBtn.textContent = '🗑️';
-        delBtn.onclick = () => {
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
           openConfirmModal({
             title: isArabic ? 'حذف الذكرى' : 'Delete Memory',
             body: isArabic ? 'هل تريد حذف هذه الذكرى نهائياً؟' : 'Delete this memory?',
@@ -5790,12 +6164,13 @@ class LocalWebPortalServer(
   }
 
   function selectTab(nextTab) {
-    const prevIdx = navTabOrder.indexOf(activeTab);
+    const prevTab = activeTab;
+    const prevIdx = navTabOrder.indexOf(prevTab);
     const nextIdx = navTabOrder.indexOf(nextTab);
     activeTab = nextTab;
     playWebSound('tab');
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
-    document.querySelectorAll('.side-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+    const isBack = (nextTab === 'home') || (nextIdx < prevIdx && prevTab !== 'home');
     navTabOrder.forEach(t => {
       const el = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
       if (!el) return;
@@ -5803,7 +6178,7 @@ class LocalWebPortalServer(
       if (t === activeTab) {
         el.classList.remove('anim-slide-forward', 'anim-slide-back');
         void el.offsetWidth;
-        el.classList.add(nextIdx >= prevIdx ? 'anim-slide-forward' : 'anim-slide-back');
+        el.classList.add(isBack ? 'anim-slide-back' : 'anim-slide-forward');
       }
     });
     if (nextTab === 'profile') {
@@ -5814,7 +6189,7 @@ class LocalWebPortalServer(
     }
   }
 
-  document.querySelectorAll('.tab-btn, .side-btn').forEach(btn => {
+  document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
   });
 
@@ -6066,12 +6441,10 @@ class LocalWebPortalServer(
     }
   }
 
-  ['chatInput', 'dockChatInput'].forEach((id) => {
-    const inp = document.getElementById(id);
-    inp.addEventListener('input', () => emitTypingState(inp.value.trim().length > 0));
-    inp.addEventListener('blur', () => {
-      if (inp.value.trim().length === 0) emitTypingState(false);
-    });
+  const chatInputEl = document.getElementById('chatInput');
+  chatInputEl.addEventListener('input', () => emitTypingState(chatInputEl.value.trim().length > 0));
+  chatInputEl.addEventListener('blur', () => {
+    if (chatInputEl.value.trim().length === 0) emitTypingState(false);
   });
 
   async function submitChatInput(inputEl) {
@@ -6092,11 +6465,7 @@ class LocalWebPortalServer(
   }
   document.getElementById('chatForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    await submitChatInput(document.getElementById('chatInput'));
-  });
-  document.getElementById('dockChatForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    await submitChatInput(document.getElementById('dockChatInput'));
+    await submitChatInput(chatInputEl);
   });
   document.getElementById('chatCancelReplyBtn').addEventListener('click', () => {
     replyToMsg = null;
@@ -6333,10 +6702,7 @@ class LocalWebPortalServer(
     if (r) r.style.opacity = editorRedoStack.length ? '1' : '0.5';
   }
 
-  function openPhotoEditorForIndex(idx) {
-    const item = pendingBatchItems[idx];
-    if (!item || item.isVideo) return;
-    editingBatchIndex = idx;
+  function loadImageIntoPhotoEditor(dataUrl) {
     const im = new Image();
     im.onload = () => {
       editorBaseImg = im;
@@ -6356,7 +6722,23 @@ class LocalWebPortalServer(
       webPhotoEditorModal.classList.remove('hidden');
     };
     im.onerror = () => showToast(isArabic ? 'فشل فتح الصورة للتعديل' : 'Failed to load photo for editing');
-    im.src = item.dataUrl;
+    im.src = dataUrl;
+  }
+
+  function openPhotoEditorForIndex(idx) {
+    const item = pendingBatchItems[idx];
+    if (!item || item.isVideo) return;
+    editorContext = 'chat';
+    editingBatchIndex = idx;
+    loadImageIntoPhotoEditor(item.dataUrl);
+  }
+
+  function openPhotoEditorForMemory() {
+    const item = pendingMemUploads[0];
+    if (!item || item.isVideo) return;
+    editorContext = 'memory';
+    editingBatchIndex = -1;
+    loadImageIntoPhotoEditor(item.dataUrl);
   }
 
   function drawEditorCanvas() {
@@ -6778,18 +7160,31 @@ class LocalWebPortalServer(
   document.getElementById('editorCloseTopBtn').addEventListener('click', () => {
     playWebSound('tap');
     webPhotoEditorModal.classList.add('hidden');
+    if (editorContext === 'memory') pendingMemUploads = [];
+    editorContext = 'chat';
   });
   document.getElementById('editorCancelBtn').addEventListener('click', () => {
     playWebSound('tap');
     webPhotoEditorModal.classList.add('hidden');
+    if (editorContext === 'memory') pendingMemUploads = [];
+    editorContext = 'chat';
   });
   document.getElementById('editorSaveBtn').addEventListener('click', () => {
     const canvas = document.getElementById('editorCanvas');
+    if (editorContext === 'memory' && pendingMemUploads[0]) {
+      pendingMemUploads[0].dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      playWebSound('save');
+      webPhotoEditorModal.classList.add('hidden');
+      editorContext = 'chat';
+      openMemUploadMetaModal();
+      return;
+    }
     if (editingBatchIndex >= 0 && pendingBatchItems[editingBatchIndex]) {
       pendingBatchItems[editingBatchIndex].dataUrl = canvas.toDataURL('image/jpeg', 0.9);
       playWebSound('save');
       renderComposerThumbs();
     }
+    editorContext = 'chat';
     webPhotoEditorModal.classList.add('hidden');
   });
 
@@ -6932,19 +7327,201 @@ class LocalWebPortalServer(
     }
   });
 
+  function todayYmdString() {
+    const now = new Date();
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    return now.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d;
+  }
+
+  function openMemUploadMetaModal() {
+    if (!pendingMemUploads.length) return;
+    document.getElementById('memMetaCount').textContent = isArabic
+      ? ('عدد العناصر المختارة: ' + pendingMemUploads.length)
+      : ('Selected items: ' + pendingMemUploads.length);
+    const prevBox = document.getElementById('memMetaPreview');
+    prevBox.textContent = '';
+    for (const item of pendingMemUploads.slice(0, 12)) {
+      if (item.isVideo) {
+        const v = document.createElement('video');
+        v.className = 'mem-meta-thumb';
+        v.src = item.dataUrl;
+        v.muted = true;
+        prevBox.appendChild(v);
+      } else {
+        const im = document.createElement('img');
+        im.className = 'mem-meta-thumb';
+        im.src = item.dataUrl;
+        prevBox.appendChild(im);
+      }
+    }
+    document.getElementById('memMetaDateInput').value = todayYmdString();
+    document.getElementById('memMetaCaptionInput').value = document.getElementById('memCaptionInput').value.trim();
+
+    const albSel = document.getElementById('memMetaAlbumSelect');
+    albSel.textContent = '';
+    const defOpt = document.createElement('option');
+    defOpt.value = '';
+    defOpt.textContent = isArabic ? 'الصور والفيديوهات (الافتراضي)' : 'Photos & Videos (Default)';
+    albSel.appendChild(defOpt);
+    const typedAlb = document.getElementById('memAlbumInput').value.trim();
+    const activeAlb = (memSubTab === 'albums' && openedAlbum && openedAlbum.kind === 'custom') ? (openedAlbum.name || '') : typedAlb;
+    const seenNames = new Set();
+    for (const al of ((lastSnapshot && lastSnapshot.albums) || [])) {
+      const opt = document.createElement('option');
+      opt.value = al.name;
+      opt.textContent = al.name;
+      if (activeAlb && al.name.toLowerCase() === activeAlb.toLowerCase()) opt.selected = true;
+      seenNames.add(al.name.toLowerCase());
+      albSel.appendChild(opt);
+    }
+    if (activeAlb && !seenNames.has(activeAlb.toLowerCase())) {
+      const customOpt = document.createElement('option');
+      customOpt.value = activeAlb;
+      customOpt.textContent = activeAlb;
+      customOpt.selected = true;
+      albSel.appendChild(customOpt);
+    }
+    memUploadMetaModal.classList.remove('hidden');
+  }
+
+  function openChooseAlbumModal(onPicked) {
+    chooseAlbumCallback = onPicked;
+    const listBox = document.getElementById('memChooseAlbumList');
+    listBox.textContent = '';
+    const albums = (lastSnapshot && lastSnapshot.albums) || [];
+    if (!albums.length) {
+      const empty = document.createElement('p');
+      empty.textContent = isArabic
+        ? 'مفيش ألبومات مخصصة لسه — أنشئ ألبوم الأول من الأعلى.'
+        : 'No custom albums yet — create one first.';
+      listBox.appendChild(empty);
+    } else {
+      for (const al of albums) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'settings-pill-btn';
+        const left = document.createElement('span');
+        left.textContent = '📁 ' + al.name;
+        const right = document.createElement('span');
+        right.className = 'pill';
+        right.textContent = String(al.count);
+        b.appendChild(left);
+        b.appendChild(right);
+        b.onclick = () => {
+          memChooseAlbumModal.classList.add('hidden');
+          const fn = chooseAlbumCallback;
+          chooseAlbumCallback = null;
+          if (fn) fn(al.name);
+        };
+        listBox.appendChild(b);
+      }
+    }
+    memChooseAlbumModal.classList.remove('hidden');
+  }
+
+  function renderPickFromStoryGrid() {
+    const allMems = (lastSnapshot && lastSnapshot.memories) || [];
+    const grid = document.getElementById('memPickStoryGrid');
+    grid.textContent = '';
+    document.getElementById('memPickStoryCount').textContent = isArabic
+      ? ('الألبوم: ' + pickStoryTargetAlbum + ' • ' + selectedPickStoryIds.size + ' محدد')
+      : ('Album: ' + pickStoryTargetAlbum + ' • ' + selectedPickStoryIds.size + ' selected');
+    document.getElementById('memPickStorySelectAllBtn').textContent =
+      (allMems.length > 0 && selectedPickStoryIds.size === allMems.length)
+        ? (isArabic ? 'إلغاء تحديد الكل' : 'Unselect All')
+        : (isArabic ? 'تحديد الكل' : 'Select All');
+
+    if (!allMems.length) {
+      const p = document.createElement('p');
+      p.textContent = isArabic ? 'قسم الصور والفيديوهات فاضي حالياً.' : 'Photos & Videos is empty.';
+      grid.appendChild(p);
+      return;
+    }
+
+    for (const mem of allMems) {
+      const tile = document.createElement('div');
+      const isSel = selectedPickStoryIds.has(mem.id);
+      tile.className = 'pick-story-tile' + (isSel ? ' selected' : '');
+      if (mem.isVideo) {
+        const v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        loadAuthMedia(v, mem.mediaUrl, false);
+        tile.appendChild(v);
+        const badge = document.createElement('span');
+        badge.className = 'batch-vid-tag';
+        badge.textContent = '▶';
+        tile.appendChild(badge);
+      } else {
+        const im = document.createElement('img');
+        loadAuthMedia(im, mem.mediaUrl, false);
+        tile.appendChild(im);
+      }
+      const chk = document.createElement('div');
+      chk.className = 'sel-badge';
+      chk.textContent = isSel ? '✓' : '';
+      tile.appendChild(chk);
+      tile.onclick = () => {
+        if (selectedPickStoryIds.has(mem.id)) selectedPickStoryIds.delete(mem.id);
+        else selectedPickStoryIds.add(mem.id);
+        renderPickFromStoryGrid();
+      };
+      grid.appendChild(tile);
+    }
+  }
+
+  function openPickFromStoryModal(albumName) {
+    if (!albumName) return;
+    pickStoryTargetAlbum = albumName;
+    selectedPickStoryIds.clear();
+    renderPickFromStoryGrid();
+    memPickFromStoryModal.classList.remove('hidden');
+  }
+
   document.getElementById('memSubStoryBtn').addEventListener('click', () => {
     playWebSound('tap');
     memSubTab = 'story';
+    openedAlbum = null;
+    memSelectMode = false;
+    selectedMemoryIds.clear();
+    selectedAlbumIds.clear();
     document.getElementById('memSubStoryBtn').className = 'btn btn-sm';
     document.getElementById('memSubAlbumsBtn').className = 'btn-outline btn-sm';
+    setLabels(isArabic);
     if (lastSnapshot) renderMemories(lastSnapshot);
   });
   document.getElementById('memSubAlbumsBtn').addEventListener('click', () => {
     playWebSound('tap');
     memSubTab = 'albums';
+    openedAlbum = null;
+    memSelectMode = false;
+    selectedMemoryIds.clear();
+    selectedAlbumIds.clear();
     document.getElementById('memSubAlbumsBtn').className = 'btn btn-sm';
     document.getElementById('memSubStoryBtn').className = 'btn-outline btn-sm';
+    setLabels(isArabic);
     if (lastSnapshot) renderMemories(lastSnapshot);
+  });
+  document.getElementById('memAlbumBackBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    openedAlbum = null;
+    memSelectMode = false;
+    selectedMemoryIds.clear();
+    selectedAlbumIds.clear();
+    setLabels(isArabic);
+    if (lastSnapshot) renderMemories(lastSnapshot);
+  });
+  document.getElementById('memAlbumOpenedAddBtn').addEventListener('click', () => {
+    if (!openedAlbum || openedAlbum.kind !== 'custom') return;
+    playWebSound('tap');
+    openPickFromStoryModal(openedAlbum.name);
+  });
+  document.getElementById('memAlbumsAddBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    openChooseAlbumModal((albName) => {
+      openPickFromStoryModal(albName);
+    });
   });
   document.getElementById('memViewModeBtn').addEventListener('click', () => {
     playWebSound('tap');
@@ -6957,32 +7534,137 @@ class LocalWebPortalServer(
     document.getElementById('memFileInput').click();
   });
   document.getElementById('memFileInput').addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    if (file.size > 9 * 1024 * 1024) {
-      showToast(isArabic ? 'الحجم كبير جداً (أقصى 9MB)' : 'Too large (max 9MB)');
-      e.target.value = '';
-      return;
-    }
+    const files = Array.from((e.target && e.target.files) || []);
+    if (!files.length) return;
+    pendingMemUploads = [];
     try {
-      const b64 = await readFileAsBase64(file);
-      const caption = document.getElementById('memCaptionInput').value.trim();
-      const albumName = document.getElementById('memAlbumInput').value.trim();
-      await apiFetch('/api/memory/upload', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName: file.name, mimeType: file.type, albumName, caption, base64: b64 })
-      });
-      document.getElementById('memCaptionInput').value = '';
+      for (const f of files) {
+        if (f.size > 9 * 1024 * 1024) {
+          showToast(isArabic ? ('تخطي ملف كبير (>9MB): ' + f.name) : ('Skipped >9MB: ' + f.name));
+          continue;
+        }
+        const dataUrl = await readFileAsBase64(f);
+        const isVid = (f.type || '').startsWith('video/') || /\.(mp4|webm|mov)$/i.test(f.name);
+        pendingMemUploads.push({ fileName: f.name, mimeType: f.type, dataUrl, isVideo: isVid });
+      }
       e.target.value = '';
-      playWebSound('save');
-      showToast(isArabic ? '✓ اترفعت الذكرى بنجاح' : '✓ Memory uploaded');
-      await refreshState();
+      if (!pendingMemUploads.length) return;
+      if (pendingMemUploads.length === 1 && !pendingMemUploads[0].isVideo) {
+        memSinglePhotoChoiceModal.classList.remove('hidden');
+      } else {
+        openMemUploadMetaModal();
+      }
     } catch (_) {
       showToast(isArabic ? 'فشل قراءة الملف' : 'Failed to read file');
       e.target.value = '';
     }
   });
+  document.getElementById('memChoiceCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    pendingMemUploads = [];
+    memSinglePhotoChoiceModal.classList.add('hidden');
+  });
+  document.getElementById('memChoiceEditBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    memSinglePhotoChoiceModal.classList.add('hidden');
+    openPhotoEditorForMemory();
+  });
+  document.getElementById('memChoiceAsIsBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    memSinglePhotoChoiceModal.classList.add('hidden');
+    openMemUploadMetaModal();
+  });
+  document.getElementById('memMetaCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    pendingMemUploads = [];
+    memUploadMetaModal.classList.add('hidden');
+  });
+  document.getElementById('memMetaConfirmBtn').addEventListener('click', async () => {
+    if (!pendingMemUploads.length) return;
+    const btn = document.getElementById('memMetaConfirmBtn');
+    btn.disabled = true;
+    try {
+      const storyDate = document.getElementById('memMetaDateInput').value || todayYmdString();
+      const caption = document.getElementById('memMetaCaptionInput').value.trim();
+      const albumName = document.getElementById('memMetaAlbumSelect').value.trim();
+      for (const item of pendingMemUploads) {
+        await apiFetch('/api/memory/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: item.fileName,
+            mimeType: item.mimeType,
+            albumName,
+            caption,
+            storyDate,
+            base64: item.dataUrl
+          })
+        });
+      }
+      pendingMemUploads = [];
+      document.getElementById('memCaptionInput').value = '';
+      memUploadMetaModal.classList.add('hidden');
+      playWebSound('save');
+      showToast(isArabic ? '✓ اترفعت الذكرى بنجاح' : '✓ Memory uploaded');
+      await refreshState();
+    } catch (_) {
+      showToast(isArabic ? 'فشل رفع الملفات' : 'Failed to upload memories');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById('memChooseAlbumCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    chooseAlbumCallback = null;
+    memChooseAlbumModal.classList.add('hidden');
+  });
+  document.getElementById('memPickStorySelectAllBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    const allMems = (lastSnapshot && lastSnapshot.memories) || [];
+    if (selectedPickStoryIds.size === allMems.length) selectedPickStoryIds.clear();
+    else { selectedPickStoryIds.clear(); for (const m of allMems) selectedPickStoryIds.add(m.id); }
+    renderPickFromStoryGrid();
+  });
+  document.getElementById('memPickStoryCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    selectedPickStoryIds.clear();
+    memPickFromStoryModal.classList.add('hidden');
+  });
+  document.getElementById('memPickStoryConfirmBtn').addEventListener('click', async () => {
+    const ids = Array.from(selectedPickStoryIds);
+    if (!ids.length || !pickStoryTargetAlbum) return;
+    playWebSound('save');
+    await apiFetch('/api/memory/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'assign_album', ids, albumName: pickStoryTargetAlbum })
+    });
+    selectedPickStoryIds.clear();
+    memPickFromStoryModal.classList.add('hidden');
+    showToast(isArabic ? '✓ تم التحديث في الألبوم' : '✓ Added to album');
+    await refreshState();
+  });
+  document.getElementById('memBatchCommentCancelBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    memBatchCommentModal.classList.add('hidden');
+  });
+  document.getElementById('memBatchCommentConfirmBtn').addEventListener('click', async () => {
+    const ids = Array.from(selectedMemoryIds);
+    if (!ids.length) return;
+    const caption = document.getElementById('memBatchCommentInput').value.trim();
+    playWebSound('save');
+    await apiFetch('/api/memory/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'comment', ids, caption })
+    });
+    memBatchCommentModal.classList.add('hidden');
+    memSelectMode = false;
+    selectedMemoryIds.clear();
+    setLabels(isArabic);
+    await refreshState();
+  });
+
   document.getElementById('albumCreateForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const inp = document.getElementById('newAlbumNameInput');
@@ -7091,6 +7773,7 @@ class LocalWebPortalServer(
     memSelectMode = !memSelectMode;
     selectedMemoryIds.clear();
     selectedAlbumIds.clear();
+    setLabels(isArabic);
     if (lastSnapshot) renderMemories(lastSnapshot);
   });
   document.getElementById('memCancelSelectBtn').addEventListener('click', () => {
@@ -7098,26 +7781,89 @@ class LocalWebPortalServer(
     memSelectMode = false;
     selectedMemoryIds.clear();
     selectedAlbumIds.clear();
+    setLabels(isArabic);
     if (lastSnapshot) renderMemories(lastSnapshot);
   });
   document.getElementById('memSelectAllBtn').addEventListener('click', () => {
     playWebSound('tap');
-    if (memSubTab === 'albums') {
+    if (isAlbumGridOverview()) {
       const list = (lastSnapshot && lastSnapshot.albums) || [];
       if (selectedAlbumIds.size === list.length) selectedAlbumIds.clear();
       else { selectedAlbumIds.clear(); for (const a of list) selectedAlbumIds.add(a.id); }
     } else {
-      const list = (lastSnapshot && lastSnapshot.memories) || [];
+      const list = getVisibleMemories(lastSnapshot);
       if (selectedMemoryIds.size === list.length) selectedMemoryIds.clear();
       else { selectedMemoryIds.clear(); for (const m of list) selectedMemoryIds.add(m.id); }
     }
     if (lastSnapshot) renderMemories(lastSnapshot);
   });
-  document.getElementById('memDeleteSelectedBtn').addEventListener('click', () => {
-    const ids = memSubTab === 'albums' ? Array.from(selectedAlbumIds) : Array.from(selectedMemoryIds);
+  document.getElementById('memAssignAlbumBtn').addEventListener('click', () => {
+    const ids = Array.from(selectedMemoryIds);
+    if (!ids.length) return;
+    playWebSound('tap');
+    openChooseAlbumModal(async (albName) => {
+      await apiFetch('/api/memory/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'assign_album', ids, albumName: albName })
+      });
+      memSelectMode = false;
+      selectedMemoryIds.clear();
+      setLabels(isArabic);
+      showToast(isArabic ? '✓ تمت الإضافة للألبوم' : '✓ Added to album');
+      await refreshState();
+    });
+  });
+  document.getElementById('memFavSelectedBtn').addEventListener('click', async () => {
+    const ids = Array.from(selectedMemoryIds);
+    if (!ids.length) return;
+    playWebSound('save');
+    await apiFetch('/api/memory/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set_favorite', ids, favorite: true })
+    });
+    memSelectMode = false;
+    selectedMemoryIds.clear();
+    setLabels(isArabic);
+    await refreshState();
+  });
+  document.getElementById('memCommentSelectedBtn').addEventListener('click', () => {
+    if (!selectedMemoryIds.size) return;
+    playWebSound('tap');
+    document.getElementById('memBatchCommentInput').value = '';
+    memBatchCommentModal.classList.remove('hidden');
+    document.getElementById('memBatchCommentInput').focus();
+  });
+  document.getElementById('memRemoveFromAlbumBtn').addEventListener('click', () => {
+    const ids = Array.from(selectedMemoryIds);
     if (!ids.length) return;
     openConfirmModal({
-      title: memSubTab === 'albums'
+      title: isArabic ? 'إزالة من الألبوم' : 'Remove from Album',
+      body: isArabic
+        ? ('هل تريد إزالة ' + ids.length + ' عنصر من هذا الألبوم مع بقائهم في الصور والفيديوهات؟')
+        : ('Remove ' + ids.length + ' item(s) from this album? They remain in Photos & Videos.'),
+      confirmLabel: isArabic ? 'إزالة' : 'Remove',
+      onConfirm: async () => {
+        playWebSound('tap');
+        await apiFetch('/api/memory/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'remove_from_album', ids })
+        });
+        selectedMemoryIds.clear();
+        memSelectMode = false;
+        setLabels(isArabic);
+        await refreshState();
+      }
+    });
+  });
+  document.getElementById('memDeleteSelectedBtn').addEventListener('click', () => {
+    const overview = isAlbumGridOverview();
+    const ids = overview ? Array.from(selectedAlbumIds) : Array.from(selectedMemoryIds);
+    if (!ids.length) return;
+    openConfirmModal({
+      title: overview
         ? (isArabic ? 'حذف الألبومات المحددة' : 'Delete Selected Albums')
         : (isArabic ? 'حذف الذكريات المحددة' : 'Delete Selected Memories'),
       body: isArabic
@@ -7125,7 +7871,7 @@ class LocalWebPortalServer(
         : ('Delete ' + ids.length + ' selected item(s)?'),
       onConfirm: async () => {
         playWebSound('tap');
-        if (memSubTab === 'albums') {
+        if (overview) {
           await apiFetch('/api/album/delete', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -7141,6 +7887,7 @@ class LocalWebPortalServer(
           selectedMemoryIds.clear();
         }
         memSelectMode = false;
+        setLabels(isArabic);
         await refreshState();
       }
     });
@@ -7236,7 +7983,6 @@ class LocalWebPortalServer(
         displayName: document.getElementById('profNameInput').value.trim(),
         nickname: document.getElementById('profNickInput').value.trim(),
         gender: document.getElementById('profGenderSelect').value,
-        partnerCustomNickname: document.getElementById('profPartnerNickInput').value.trim(),
         governorate: document.getElementById('profGovSelect').value,
         city: document.getElementById('profCitySelect').value
       })

@@ -721,6 +721,32 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         container.deleteMemories(ids)
     }
 
+    fun addMemoriesBatch(
+        uris: List<Uri>,
+        editedPath: String?,
+        albumName: String,
+        caption: String,
+        storyEpochDay: Long
+    ) {
+        container.addMemoriesBatch(uris, editedPath, albumName, caption, storyEpochDay)
+    }
+
+    fun assignMemoriesToAlbum(ids: Collection<String>, albumName: String) {
+        container.assignMemoriesToAlbum(ids, albumName)
+    }
+
+    fun removeMemoriesFromAlbum(ids: Collection<String>) {
+        container.removeMemoriesFromAlbum(ids)
+    }
+
+    fun setMemoriesFavorite(ids: Collection<String>, favorite: Boolean) {
+        container.setMemoriesFavorite(ids, favorite)
+    }
+
+    fun updateMemoriesCaption(ids: Collection<String>, caption: String) {
+        container.updateMemoriesCaption(ids, caption)
+    }
+
     fun downloadAllMemories(msgDone: String) {
         container.appScope.launch(Dispatchers.IO) {
             val count = backupManager.downloadAllMemoriesToGallery()

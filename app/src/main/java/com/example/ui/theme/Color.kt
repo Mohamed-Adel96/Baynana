@@ -74,6 +74,30 @@ val OnWineSurfaceVariantBurgundy = Color(0xFFE0BFC6)
 val WineOutlineBurgundy = Color(0xFF8C4C5C)
 val WineOutlineVariantBurgundy = Color(0xFF5D2A38)
 
+// Romantic Day - Warm Bright Rose Daylight Mode
+val RosePrimaryRomanticDay = Color(0xFFD83B66)
+val OnRosePrimaryRomanticDay = Color(0xFFFFFFFF)
+val RosePrimaryContainerRomanticDay = Color(0xFFFFD8E4)
+val OnRosePrimaryContainerRomanticDay = Color(0xFF4F0E24)
+
+val WoodSecondaryRomanticDay = Color(0xFFB3536F)
+val OnWoodSecondaryRomanticDay = Color(0xFFFFFFFF)
+val WoodSecondaryContainerRomanticDay = Color(0xFFFFE5EE)
+val OnWoodSecondaryContainerRomanticDay = Color(0xFF431624)
+
+val BlushTertiaryRomanticDay = Color(0xFFE07A8C)
+val OnBlushTertiaryRomanticDay = Color(0xFFFFFFFF)
+val BlushTertiaryContainerRomanticDay = Color(0xFFFFEAEF)
+val OnBlushTertiaryContainerRomanticDay = Color(0xFF481A24)
+
+val BlushBackgroundRomanticDay = Color(0xFFFFF5F8)
+val OnBlushBackgroundRomanticDay = Color(0xFF331520)
+val BlushSurfaceRomanticDay = Color(0xFFFFFAFC)
+val BlushSurfaceVariantRomanticDay = Color(0xFFFDE4EC)
+val OnBlushSurfaceVariantRomanticDay = Color(0xFF6B3F4E)
+val BlushOutlineRomanticDay = Color(0xFFE4AFC0)
+val BlushOutlineVariantRomanticDay = Color(0xFFF6D2DE)
+
 // Semantic romantic accents
 val HeartGlow = Color(0xFFE56B82)
 val SoftSageOnline = Color(0xFF6F9E84)

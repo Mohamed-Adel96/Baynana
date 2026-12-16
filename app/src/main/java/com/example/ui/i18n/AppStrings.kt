@@ -187,6 +187,7 @@ interface AppStrings {
     val addPhotosToAlbumBtn: String
     val removeFromAlbumBtn: String
     val smartFavoritesAlbum: String
+    val smartPhotosAlbum: String
     val smartVideosAlbum: String
     val smartNotesAlbum: String
     val addPhotoBtn: String
@@ -251,6 +252,7 @@ interface AppStrings {
     val themeAuto: String
     val themeLight: String
     val themeDark: String
+    val themeRomanticDay: String
     val themeBurgundy: String
     val languageTitle: String
     val langAuto: String
@@ -382,6 +384,24 @@ interface AppStrings {
     val cancelBtn: String
     val closeBtn: String
     val deleteBtn: String
+    val aboutAppTitle: String
+    val aboutAppSubtitle: String
+    val versionLabel: String
+    val pickMediaBtn: String
+    val editOrAddPhotoTitle: String
+    val editOrAddPhotoBody: String
+    val editPhotoChoiceBtn: String
+    val addWithoutEditBtn: String
+    val chooseAlbumTitle: String
+    val addToAlbumBtn: String
+    val removeFromAlbumSelectedBtn: String
+    val commentMemoryBtn: String
+    val addFromPhotosBtn: String
+    val videoSpeedLabel: String
+    val videoLoopLabel: String
+    val openExternalLinkTitle: String
+    val openExternalLinkWarning: String
+    val openInBrowserBtn: String
 }
 
 object EgyptianArabicStrings : AppStrings {
@@ -550,7 +570,7 @@ object EgyptianArabicStrings : AppStrings {
     override val sendLetterBtn = "ابعت الجواب"
     override val scheduledLockedPrefix = "جواب متأجل — هيتفتح يوم"
     override val emptyLettersBody = "مفيش جوابات حب لسه. فاجئ شريكك بجواب دافئ مع موسيقى هادية!"
-    override val storyTab = "القصة"
+    override val storyTab = "الصور والفيديوهات"
     override val albumsTab = "الألبومات"
     override val notesTab = "الملاحظات"
     override val gridViewLabel = "شبكة"
@@ -562,11 +582,12 @@ object EgyptianArabicStrings : AppStrings {
     override val addPhotosToAlbumBtn = "إضافة صور للألبوم"
     override val removeFromAlbumBtn = "إزالة من الألبوم"
     override val smartFavoritesAlbum = "المفضلة"
+    override val smartPhotosAlbum = "الصور"
     override val smartVideosAlbum = "الفيديوهات"
     override val smartNotesAlbum = "الملاحظات"
     override val addPhotoBtn = "إضافة صورة"
     override val addVideoBtn = "إضافة فيديو"
-    override val downloadAllPhotosBtn = "تحميل كل الصور والفيديوهات"
+    override val downloadAllPhotosBtn = "تحميل الكل"
     override val albumNameHint = "اسم الألبوم (مثال: خروجاتنا)"
     override val photoCaptionHint = "اكتب تعليق على الذكرى..."
     override val editMemoryTitle = "تعديل الذكرى"
@@ -623,7 +644,8 @@ object EgyptianArabicStrings : AppStrings {
     override val themeAuto = "تلقائي"
     override val themeLight = "نهاري هادئ"
     override val themeDark = "ليلي مريح"
-    override val themeBurgundy = "عنابي رومانسي"
+    override val themeRomanticDay = "نهاري رومانسي"
+    override val themeBurgundy = "ليلي رومانسي"
     override val languageTitle = "اللغة"
     override val langAuto = "تلقائي"
     override val langArEg = "العامية المصرية"
@@ -753,6 +775,24 @@ object EgyptianArabicStrings : AppStrings {
     override val cancelBtn = "إلغاء"
     override val closeBtn = "إغلاق"
     override val deleteBtn = "حذف"
+    override val aboutAppTitle = "عن التطبيق"
+    override val aboutAppSubtitle = "اسم التطبيق ورقم الإصدار"
+    override val versionLabel = "الإصدار"
+    override val pickMediaBtn = "صور وفيديوهات"
+    override val editOrAddPhotoTitle = "إضافة الصورة"
+    override val editOrAddPhotoBody = "عايز تعدل الصورة الأول ولا تضيفها على طول بدون تعديل؟"
+    override val editPhotoChoiceBtn = "تعديلها"
+    override val addWithoutEditBtn = "إضافة بدون تعديل"
+    override val chooseAlbumTitle = "اختار الألبوم"
+    override val addToAlbumBtn = "إضافة لألبوم"
+    override val removeFromAlbumSelectedBtn = "إزالة من الألبوم"
+    override val commentMemoryBtn = "التعليق على الذكرى"
+    override val addFromPhotosBtn = "من الصور والفيديوهات"
+    override val videoSpeedLabel = "السرعة"
+    override val videoLoopLabel = "تكرار مستمر"
+    override val openExternalLinkTitle = "تنبيه قبل فتح الرابط"
+    override val openExternalLinkWarning = "الرابط ده هيخرجك بره التطبيق لمتصفح الهاتف. خلي بالك ومتفتحش روابط مش موثوقة عشان تحمي نفسك من مواقع التصيد والاختراق. متأكد إنك عايز تفتح الرابط؟"
+    override val openInBrowserBtn = "فتح الرابط"
 }
 
 object EnglishStrings : AppStrings {
@@ -921,7 +961,7 @@ object EnglishStrings : AppStrings {
     override val sendLetterBtn = "Send Love Letter"
     override val scheduledLockedPrefix = "Scheduled letter — unlocks on"
     override val emptyLettersBody = "No love letters yet. Surprise your partner with a letter and gentle music!"
-    override val storyTab = "Story"
+    override val storyTab = "Photos & Videos"
     override val albumsTab = "Albums"
     override val notesTab = "Notes"
     override val gridViewLabel = "Grid"
@@ -933,11 +973,12 @@ object EnglishStrings : AppStrings {
     override val addPhotosToAlbumBtn = "Add Photos to Album"
     override val removeFromAlbumBtn = "Remove from Album"
     override val smartFavoritesAlbum = "Favorites"
+    override val smartPhotosAlbum = "Photos"
     override val smartVideosAlbum = "Videos"
     override val smartNotesAlbum = "Notes"
     override val addPhotoBtn = "Add Photo"
     override val addVideoBtn = "Add Video"
-    override val downloadAllPhotosBtn = "Download All Media"
+    override val downloadAllPhotosBtn = "Save All"
     override val albumNameHint = "Album folder (e.g. Dates)"
     override val photoCaptionHint = "Write a caption..."
     override val editMemoryTitle = "Edit Memory"
@@ -994,7 +1035,8 @@ object EnglishStrings : AppStrings {
     override val themeAuto = "Auto"
     override val themeLight = "Calm Light"
     override val themeDark = "Cozy Dark"
-    override val themeBurgundy = "Burgundy"
+    override val themeRomanticDay = "Romantic Day"
+    override val themeBurgundy = "Romantic Night"
     override val languageTitle = "Language"
     override val langAuto = "Auto"
     override val langArEg = "العامية المصرية"
@@ -1124,4 +1166,22 @@ object EnglishStrings : AppStrings {
     override val cancelBtn = "Cancel"
     override val closeBtn = "Close"
     override val deleteBtn = "Delete"
+    override val aboutAppTitle = "About App"
+    override val aboutAppSubtitle = "App name and version"
+    override val versionLabel = "Version"
+    override val pickMediaBtn = "Photos & Videos"
+    override val editOrAddPhotoTitle = "Add Photo"
+    override val editOrAddPhotoBody = "Would you like to edit this photo first or add it without editing?"
+    override val editPhotoChoiceBtn = "Edit Photo"
+    override val addWithoutEditBtn = "Add As-Is"
+    override val chooseAlbumTitle = "Choose Album"
+    override val addToAlbumBtn = "Add to Album"
+    override val removeFromAlbumSelectedBtn = "Remove"
+    override val commentMemoryBtn = "Comment"
+    override val addFromPhotosBtn = "Photos & Videos"
+    override val videoSpeedLabel = "Speed"
+    override val videoLoopLabel = "Loop"
+    override val openExternalLinkTitle = "External Link Warning"
+    override val openExternalLinkWarning = "This link will open in your phone's browser. Avoid untrusted or suspicious links to stay safe from phishing sites. Continue?"
+    override val openInBrowserBtn = "Open Link"
 }

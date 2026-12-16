@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -134,9 +135,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -157,6 +165,7 @@ import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.BaynanaTabRow
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
+import com.example.ui.components.EqualWidthDialogActionRow
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
@@ -261,6 +270,7 @@ fun ChatScreen(
     var draftBatchItems by remember { mutableStateOf<List<DraftChatMediaItem>>(emptyList()) }
     var showBatchComposer by remember { mutableStateOf(false) }
     var activeBatchViewerMsgId by remember { mutableStateOf<String?>(null) }
+    var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
     var voiceDragY by remember { mutableFloatStateOf(0f) }
     var cancelZoneActive by remember { mutableStateOf(false) }
     var recordElapsedSec by remember { mutableIntStateOf(0) }
@@ -839,7 +849,8 @@ fun ChatScreen(
                         onRedialCall = { isVideo ->
                             if (isVideo) onStartVideoCall() else onStartVoiceCall()
                         },
-                        onOpenMenu = { selectedMessageForMenu = msg }
+                        onOpenMenu = { selectedMessageForMenu = msg },
+                        onLinkClick = { url -> pendingExternalUrl = url }
                     )
                 }
                 if (partnerTyping) {
@@ -1575,13 +1586,15 @@ fun ChatScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteBatchConfirmBody) },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.deleteBtn,
-                    colors = ButtonDefaults.buttonColors(
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.deleteBtn,
+                    confirmColors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    onClick = {
+                    onCancel = { pendingBulkDeleteIsRecall = null },
+                    onConfirm = {
                         if (isRecall) {
                             selectedList.filter { it.senderId == "ME" && !it.recalled }
                                 .forEach { onRecallMessage(it.id) }
@@ -1592,12 +1605,6 @@ fun ChatScreen(
                         isSelectionMode = false
                         selectedMsgIds = emptySet()
                     }
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { pendingBulkDeleteIsRecall = null }
                 )
             }
         )
@@ -1719,23 +1726,64 @@ fun ChatScreen(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteMessageConfirmBody) },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.deleteBtn,
-                    colors = ButtonDefaults.buttonColors(
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.deleteBtn,
+                    confirmColors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    onClick = {
+                    onCancel = { pendingSingleDeleteAction = null },
+                    onConfirm = {
                         if (isRecall) onRecallMessage(targetMsg.id)
                         else onDeleteLocal(targetMsg.id)
                         pendingSingleDeleteAction = null
                     }
                 )
+            }
+        )
+    }
+
+    pendingExternalUrl?.let { targetUrl ->
+        AlertDialog(
+            onDismissRequest = { pendingExternalUrl = null },
+            title = { Text(strings.openExternalLinkTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.openExternalLinkWarning, style = MaterialTheme.typography.bodyMedium)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = targetUrl,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
             },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { pendingSingleDeleteAction = null }
+            confirmButton = {
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.openInBrowserBtn,
+                    onCancel = { pendingExternalUrl = null },
+                    onConfirm = {
+                        val normalized = normalizeExternalChatUrl(targetUrl)
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }
+                        pendingExternalUrl = null
+                    },
+                    confirmTag = "chat_confirm_open_link_btn"
                 )
             }
         )
@@ -2068,7 +2116,8 @@ private fun ChatBubbleRow(
     onPlayVideo: (String) -> Unit,
     onOpenBatchViewer: (ChatMessageEntity) -> Unit,
     onRedialCall: (Boolean) -> Unit,
-    onOpenMenu: () -> Unit
+    onOpenMenu: () -> Unit,
+    onLinkClick: (String) -> Unit = {}
 ) {
     val isMe = msg.senderId == "ME"
     val timeText = remember(msg.createdAt, isArabic) {
@@ -2298,10 +2347,18 @@ private fun ChatBubbleRow(
                                 }
                                 if (msg.text.isNotBlank()) {
                                     Spacer(Modifier.height(8.dp))
-                                    Text(msg.text, style = MaterialTheme.typography.bodyLarge)
+                                    ClickableChatText(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        onLinkClick = onLinkClick
+                                    )
                                 }
                             } else if (msg.text.isNotBlank()) {
-                                Text(msg.text, style = MaterialTheme.typography.bodyLarge)
+                                ClickableChatText(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    onLinkClick = onLinkClick
+                                )
                             }
                         } else if ((msg.msgType == "IMAGE" || msg.msgType == "GIF_SELFIE") && !msg.localFilePath.isNullOrBlank()) {
                             AsyncImage(
@@ -2325,7 +2382,11 @@ private fun ChatBubbleRow(
                                 Text("GIF • ${msg.text}", style = MaterialTheme.typography.labelSmall)
                             } else if (msg.text.isNotBlank()) {
                                 Spacer(Modifier.height(8.dp))
-                                Text(msg.text, style = MaterialTheme.typography.bodyLarge)
+                                ClickableChatText(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    onLinkClick = onLinkClick
+                                )
                             }
                         } else if (msg.msgType == "VIDEO" && !msg.localFilePath.isNullOrBlank()) {
                             Row(
@@ -2354,7 +2415,11 @@ private fun ChatBubbleRow(
                             }
                             if (msg.text.isNotBlank()) {
                                 Spacer(Modifier.height(8.dp))
-                                Text(msg.text, style = MaterialTheme.typography.bodyLarge)
+                                ClickableChatText(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    onLinkClick = onLinkClick
+                                )
                             }
                         } else if (msg.msgType == "AUDIO" && !msg.localFilePath.isNullOrBlank()) {
                             VoiceAudioBubble(
@@ -2417,7 +2482,11 @@ private fun ChatBubbleRow(
                         } else if (msg.msgType == "FILE") {
                             Text("📎 ${msg.mediaName ?: msg.text}", style = MaterialTheme.typography.bodyMedium)
                         } else {
-                            Text(msg.text, style = MaterialTheme.typography.bodyLarge)
+                            ClickableChatText(
+                                text = msg.text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                onLinkClick = onLinkClick
+                            )
                             if (msg.isEdited) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
@@ -3089,30 +3158,91 @@ fun BatchMediaViewerDialog(
             title = { Text(strings.deleteConfirmTitle) },
             text = { Text(strings.deleteBatchConfirmBody) },
             confirmButton = {
-                CircularConfirmButton(
-                    text = strings.deleteBtn,
-                    colors = ButtonDefaults.buttonColors(
+                EqualWidthDialogActionRow(
+                    cancelText = strings.cancelBtn,
+                    confirmText = strings.deleteBtn,
+                    confirmColors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    onClick = {
+                    onCancel = { showDeleteConfirm = false },
+                    onConfirm = {
                         val toDelete = selectedIds
                         showDeleteConfirm = false
                         selectionMode = false
                         selectedIds = emptySet()
                         onDeleteSelectedItems(toDelete)
                     },
-                    modifier = Modifier.testTag("confirm_delete_batch_items_btn")
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    onClick = { showDeleteConfirm = false }
+                    confirmTag = "confirm_delete_batch_items_btn"
                 )
             }
         )
     }
+}
+
+internal val CHAT_URL_REGEX = Regex("""(https?://[^\s<>"']+|www\.[^\s<>"']+)""", RegexOption.IGNORE_CASE)
+
+internal fun extractChatUrlRanges(text: String): List<Triple<IntRange, String, String>> {
+    return CHAT_URL_REGEX.findAll(text).mapNotNull { m ->
+        val trimmed = m.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}')
+        if (trimmed.isBlank()) return@mapNotNull null
+        val start = m.range.first
+        val end = start + trimmed.length - 1
+        Triple(start..end, trimmed, normalizeExternalChatUrl(trimmed))
+    }.toList()
+}
+
+internal fun normalizeExternalChatUrl(rawUrl: String): String {
+    val clean = rawUrl.trim()
+    return if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+        clean
+    } else {
+        "https://$clean"
+    }
+}
+
+@Composable
+private fun ClickableChatText(
+    text: String,
+    style: TextStyle,
+    onLinkClick: (String) -> Unit
+) {
+    val ranges = remember(text) { extractChatUrlRanges(text) }
+    if (ranges.isEmpty()) {
+        Text(text = text, style = style)
+        return
+    }
+    val linkColor = MaterialTheme.colorScheme.primary
+    val annotated = remember(text, linkColor, onLinkClick) {
+        buildAnnotatedString {
+            var cursor = 0
+            ranges.forEach { (range, displayUrl, normalizedUrl) ->
+                if (range.first > cursor) {
+                    append(text.substring(cursor, range.first))
+                }
+                withLink(
+                    LinkAnnotation.Clickable(
+                        tag = "chat_url",
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = linkColor,
+                                fontWeight = FontWeight.Medium,
+                                textDecoration = TextDecoration.Underline
+                            )
+                        ),
+                        linkInteractionListener = { onLinkClick(normalizedUrl) }
+                    )
+                ) {
+                    append(displayUrl)
+                }
+                cursor = range.last + 1
+            }
+            if (cursor < text.length) {
+                append(text.substring(cursor))
+            }
+        }
+    }
+    Text(text = annotated, style = style)
 }
 
 private fun queryFileName(context: android.content.Context, uri: Uri): String? {

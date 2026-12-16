@@ -60,15 +60,16 @@ fun CircularCancelButton(
         shape = CircleShape,
         border = BorderStroke(1.3.dp, borderColor),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         modifier = modifier
             .padding(horizontal = 4.dp)
-            .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
+            .defaultMinSize(minWidth = 108.dp, minHeight = 44.dp)
             .height(44.dp)
     ) {
         Text(
             text = text,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -90,17 +91,75 @@ fun CircularConfirmButton(
         enabled = enabled,
         shape = CircleShape,
         colors = colors,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         modifier = modifier
             .padding(horizontal = 4.dp)
-            .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
+            .defaultMinSize(minWidth = 108.dp, minHeight = 44.dp)
             .height(44.dp)
     ) {
         Text(
             text = text,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun EqualWidthDialogActionRow(
+    cancelText: String,
+    confirmText: String,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+    confirmEnabled: Boolean = true,
+    confirmColors: ButtonColors = ButtonDefaults.buttonColors(),
+    cancelTag: String? = null,
+    confirmTag: String? = null
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        OutlinedButton(
+            onClick = onCancel,
+            shape = CircleShape,
+            border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 44.dp)
+                .height(44.dp)
+                .then(if (cancelTag != null) Modifier.testTag(cancelTag) else Modifier)
+        ) {
+            Text(
+                text = cancelText,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Button(
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            shape = CircleShape,
+            colors = confirmColors,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 44.dp)
+                .height(44.dp)
+                .then(if (confirmTag != null) Modifier.testTag(confirmTag) else Modifier)
+        ) {
+            Text(
+                text = confirmText,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

@@ -453,7 +453,26 @@ class BaynanaAppContainer(application: Application) {
                 val cur = prefsStore.settingsFlow.first()
                 prefsStore.setChatToggles(cur.walkieTalkieMode, enabled)
             }
-        }
+        },
+        onAddMemoryWithDate = { filePath, isVideo, albumName, caption, storyEpochDay ->
+            val finalPath = if (!isVideo) {
+                applyPhotoUploadQuality(filePath, settingsSnapshot.photoUploadQuality)
+            } else {
+                filePath
+            }
+            addMemoryMedia(
+                uri = null,
+                editedPath = finalPath,
+                isVideo = isVideo,
+                albumName = albumName,
+                caption = caption,
+                storyEpochDay = storyEpochDay.takeIf { it > 0L } ?: EpochDayUtils.localTodayEpochDay()
+            )
+        },
+        onAssignMemoriesToAlbum = { ids, albumName -> assignMemoriesToAlbum(ids, albumName) },
+        onRemoveMemoriesFromAlbum = { ids -> removeMemoriesFromAlbum(ids) },
+        onSetMemoriesFavorite = { ids, favorite -> setMemoriesFavorite(ids, favorite) },
+        onUpdateMemoriesCaption = { ids, caption -> updateMemoriesCaption(ids, caption) }
     )
 
     init {
@@ -1263,6 +1282,223 @@ class BaynanaAppContainer(application: Application) {
                     P2pSessionManager.ACTION_MEMORY_DELETE,
                     id,
                     deletePayloadAdapter.toJson(DeleteSyncPayload(id))
+                )
+            }
+        }
+    }
+
+    fun addMemoriesBatch(
+        uris: List<Uri>,
+        editedPath: String?,
+        albumName: String,
+        caption: String,
+        storyEpochDay: Long
+    ) {
+        appScope.launch(Dispatchers.IO) {
+            val cleanCaption = caption.trim()
+            if (editedPath != null && uris.size <= 1) {
+                val id = UUID.randomUUID().toString()
+                val now = System.currentTimeMillis()
+                val finalAlbum = albumName.ifBlank { "Photos" }
+                val entity = MemoryPhotoEntity(
+                    id = id,
+                    storyDateEpochDay = storyEpochDay,
+                    albumName = finalAlbum,
+                    caption = cleanCaption,
+                    localImagePath = editedPath,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                db.memoryPhotoDao().upsert(entity)
+                val memFile = File(editedPath)
+                if (memFile.exists() && memFile.length() in 1L..(20L * 1024 * 1024)) {
+                    val bytes = runCatching { memFile.readBytes() }.getOrNull()
+                    if (bytes != null) {
+                        p2p.sendEncryptedAction(
+                            P2pSessionManager.ACTION_MEMORY,
+                            id,
+                            memoryPayloadAdapter.toJson(
+                                MemorySyncPayload(
+                                    id = id,
+                                    storyDateEpochDay = storyEpochDay,
+                                    albumName = entity.albumName,
+                                    caption = entity.caption,
+                                    imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                                    createdAt = now,
+                                    updatedAt = now,
+                                    mediaName = memFile.name
+                                )
+                            )
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            uris.forEach { uri ->
+                val mime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull().orEmpty()
+                val rawStr = uri.toString()
+                val isVid = mime.startsWith("video/", ignoreCase = true) ||
+                    rawStr.endsWith(".mp4", ignoreCase = true) ||
+                    rawStr.endsWith(".mov", ignoreCase = true) ||
+                    rawStr.endsWith(".mkv", ignoreCase = true) ||
+                    rawStr.endsWith(".webm", ignoreCase = true)
+                val id = UUID.randomUUID().toString()
+                val ext = if (isVid) "mp4" else "jpg"
+                val rawPath = copyUriToInternalFile(uri, "memory_${id}.$ext") ?: return@forEach
+                val path = if (!isVid) {
+                    applyPhotoUploadQuality(rawPath, settingsSnapshot.photoUploadQuality)
+                } else {
+                    rawPath
+                }
+                val finalAlbum = when {
+                    albumName.isNotBlank() -> albumName
+                    isVid -> "Videos"
+                    else -> "Photos"
+                }
+                val now = System.currentTimeMillis()
+                val entity = MemoryPhotoEntity(
+                    id = id,
+                    storyDateEpochDay = storyEpochDay,
+                    albumName = finalAlbum,
+                    caption = cleanCaption,
+                    localImagePath = path,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                db.memoryPhotoDao().upsert(entity)
+                val memFile = File(path)
+                if (memFile.exists() && memFile.length() in 1L..(20L * 1024 * 1024)) {
+                    val bytes = runCatching { memFile.readBytes() }.getOrNull()
+                    if (bytes != null && bytes.size <= 20 * 1024 * 1024) {
+                        p2p.sendEncryptedAction(
+                            P2pSessionManager.ACTION_MEMORY,
+                            id,
+                            memoryPayloadAdapter.toJson(
+                                MemorySyncPayload(
+                                    id = id,
+                                    storyDateEpochDay = storyEpochDay,
+                                    albumName = entity.albumName,
+                                    caption = entity.caption,
+                                    imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                                    createdAt = now,
+                                    updatedAt = now,
+                                    mediaName = memFile.name
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun assignMemoriesToAlbum(ids: Collection<String>, albumName: String) {
+        val idList = ids.distinct()
+        val cleanAlbum = albumName.trim()
+        if (idList.isEmpty() || cleanAlbum.isBlank()) return
+        appScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            db.memoryPhotoDao().assignMemoriesToAlbum(idList, cleanAlbum, now)
+            val all = db.memoryPhotoDao().getAllMemories().associateBy { it.id }
+            idList.forEach { id ->
+                val mem = all[id] ?: return@forEach
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_MEMORY_UPDATE,
+                    id,
+                    memoryMetaPayloadAdapter.toJson(
+                        MemoryMetaSyncPayload(
+                            id = id,
+                            caption = mem.caption,
+                            albumName = cleanAlbum,
+                            storyDateEpochDay = mem.storyDateEpochDay,
+                            isFavorite = mem.isFavorite,
+                            updatedAt = now
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun removeMemoriesFromAlbum(ids: Collection<String>) {
+        val idList = ids.distinct()
+        if (idList.isEmpty()) return
+        appScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val all = db.memoryPhotoDao().getAllMemories().associateBy { it.id }
+            idList.forEach { id ->
+                val mem = all[id] ?: return@forEach
+                val fallback = if (mem.localImagePath.endsWith(".mp4", ignoreCase = true)) "Videos" else "Photos"
+                db.memoryPhotoDao().updateMeta(id, mem.caption, fallback, mem.storyDateEpochDay, now)
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_MEMORY_UPDATE,
+                    id,
+                    memoryMetaPayloadAdapter.toJson(
+                        MemoryMetaSyncPayload(
+                            id = id,
+                            caption = mem.caption,
+                            albumName = fallback,
+                            storyDateEpochDay = mem.storyDateEpochDay,
+                            isFavorite = mem.isFavorite,
+                            updatedAt = now
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun setMemoriesFavorite(ids: Collection<String>, favorite: Boolean) {
+        val idList = ids.distinct()
+        if (idList.isEmpty()) return
+        appScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val all = db.memoryPhotoDao().getAllMemories().associateBy { it.id }
+            idList.forEach { id ->
+                val mem = all[id] ?: return@forEach
+                db.memoryPhotoDao().setFavorite(id, favorite)
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_MEMORY_UPDATE,
+                    id,
+                    memoryMetaPayloadAdapter.toJson(
+                        MemoryMetaSyncPayload(
+                            id = id,
+                            caption = mem.caption,
+                            albumName = mem.albumName,
+                            storyDateEpochDay = mem.storyDateEpochDay,
+                            isFavorite = favorite,
+                            updatedAt = now
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun updateMemoriesCaption(ids: Collection<String>, caption: String) {
+        val idList = ids.distinct()
+        if (idList.isEmpty()) return
+        val cleanCaption = caption.trim()
+        appScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val all = db.memoryPhotoDao().getAllMemories().associateBy { it.id }
+            idList.forEach { id ->
+                val mem = all[id] ?: return@forEach
+                db.memoryPhotoDao().updateMeta(id, cleanCaption, mem.albumName, mem.storyDateEpochDay, now)
+                p2p.sendEncryptedAction(
+                    P2pSessionManager.ACTION_MEMORY_UPDATE,
+                    id,
+                    memoryMetaPayloadAdapter.toJson(
+                        MemoryMetaSyncPayload(
+                            id = id,
+                            caption = cleanCaption,
+                            albumName = mem.albumName,
+                            storyDateEpochDay = mem.storyDateEpochDay,
+                            isFavorite = mem.isFavorite,
+                            updatedAt = now
+                        )
+                    )
                 )
             }
         }

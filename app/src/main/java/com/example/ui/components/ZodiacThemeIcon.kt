@@ -20,7 +20,7 @@ import java.util.Locale
 fun resolveZodiacDrawableRes(zodiacId: String, variant: AppThemeVariant): Int {
     val id = zodiacId.trim().lowercase(Locale.US)
     return when (variant) {
-        AppThemeVariant.LIGHT -> when (id) {
+        AppThemeVariant.LIGHT, AppThemeVariant.ROMANTIC_DAY -> when (id) {
             "aries" -> R.drawable.zodiac_aries_light
             "taurus" -> R.drawable.zodiac_taurus_light
             "gemini" -> R.drawable.zodiac_gemini_light

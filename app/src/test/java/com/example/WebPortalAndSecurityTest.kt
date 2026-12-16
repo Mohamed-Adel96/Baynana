@@ -9,6 +9,7 @@ import com.example.core.web.WebApprovalRequest
 import com.example.data.db.BaynanaDatabase
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.LoveLetterEntity
+import com.example.data.db.MemoryPhotoEntity
 import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.TrustedWebDevice
 import kotlinx.coroutines.CoroutineScope
@@ -108,7 +109,7 @@ class WebPortalAndSecurityTest {
         assertTrue("Local web server should start", server.isRunning.value)
         val baseUrl = "http://127.0.0.1:${server.serverPort.value}"
 
-        // 1. HTML SPA contains Desktop / Computer Mode controls, Baynana logo, language-aware tab title, and full Home Cover gallery controls
+        // 1. HTML SPA enforces Mobile Mode only (no desktop mode toggle/sidebar), Baynana logo, language-aware tab title, and full Home Cover gallery controls
         val siteRes = httpGet("$baseUrl/")
         assertEquals(200, siteRes.first)
         assertTrue(siteRes.second.contains("href=\"/app\""))
@@ -120,9 +121,11 @@ class WebPortalAndSecurityTest {
         assertEquals(200, homeRes.first)
         assertTrue(homeRes.second.contains("<title>بيننا</title>"))
         assertTrue(homeRes.second.contains("/logo.svg"))
-        assertTrue(homeRes.second.contains("desktop-mode"))
-        assertTrue(homeRes.second.contains("layoutToggleBtn"))
-        assertTrue(homeRes.second.contains("desktopSidebar"))
+        assertFalse("Desktop mode CSS must be removed", homeRes.second.contains("desktop-mode"))
+        assertFalse("Layout toggle button must be removed", homeRes.second.contains("layoutToggleBtn"))
+        assertFalse("Desktop sidebar must be removed", homeRes.second.contains("desktopSidebar"))
+        assertFalse("Desktop home dock must be removed", homeRes.second.contains("homeDesktopDock"))
+        assertTrue(homeRes.second.contains("tabBtnHome"))
         assertTrue(homeRes.second.contains("homePhotosTopBtn"))
         assertTrue(homeRes.second.contains("homePhotosFullBtn"))
         assertTrue(homeRes.second.contains("homeCoverPrevBtn"))
@@ -135,6 +138,21 @@ class WebPortalAndSecurityTest {
         assertTrue(homeRes.second.contains("tabBtnCalls"))
         assertTrue(homeRes.second.contains("chatEditBar"))
         assertTrue(homeRes.second.contains("lightboxDownloadBtn"))
+        assertTrue(homeRes.second.contains("themeOptRomanticDayLbl"))
+        assertTrue(homeRes.second.contains("hubBtnAbout"))
+        assertTrue(homeRes.second.contains("profileSubAbout"))
+        assertTrue(homeRes.second.contains("lightboxVidSpeedSelect"))
+        assertTrue(homeRes.second.contains("lightboxVidLoopBtn"))
+        assertTrue(homeRes.second.contains("memSinglePhotoChoiceModal"))
+        assertTrue(homeRes.second.contains("memUploadMetaModal"))
+        assertTrue(homeRes.second.contains("memChooseAlbumModal"))
+        assertTrue(homeRes.second.contains("memPickFromStoryModal"))
+        assertTrue(homeRes.second.contains("memBatchCommentModal"))
+        assertFalse("Partner custom nickname field must be removed", homeRes.second.contains("profPartnerNickInput"))
+        assertFalse(
+            "Web Portal HTML markup must never contain inline onclick=",
+            homeRes.second.substringBefore("<script>").lowercase().contains("onclick=")
+        )
 
         val logoRes = httpGet("$baseUrl/logo.svg")
         assertEquals(200, logoRes.first)
@@ -206,6 +224,7 @@ class WebPortalAndSecurityTest {
         assertTrue(stateJson.has("holidays"))
         assertTrue(stateJson.has("alertSettings"))
         assertTrue(stateJson.has("deviceInfo"))
+        assertTrue(stateJson.has("appVersion"))
         assertTrue(stateJson.getJSONObject("me").has("gender"))
         assertTrue(stateJson.getJSONObject("partner").has("customNickname"))
 
@@ -587,6 +606,153 @@ class WebPortalAndSecurityTest {
             assertEquals(listOf("call_a", "call_b"), deletedCallIds)
         } finally {
             parityServer.stop()
+        }
+    }
+
+    @Test
+    fun webPortal_forwardsMemoryActionsAndDatedUploads_andIncludesAddedToAlbumText() {
+        var capturedUpload: Triple<String, String, Long>? = null // album, caption, storyEpochDay
+        var uploadedPath: String? = null
+        var assignedAlbum: Pair<List<String>, String>? = null
+        var removedFromAlbumIds: List<String>? = null
+        var favoriteBatch: Pair<List<String>, Boolean>? = null
+        var commentedBatch: Pair<List<String>, String>? = null
+
+        val memServer = LocalWebPortalServer(
+            context = context,
+            scope = scope,
+            db = db,
+            prefs = prefs,
+            isAppLockedProvider = { false },
+            isPartnerOnlineProvider = { true },
+            isArabicProvider = { true },
+            onSendChatText = {},
+            onSendHeartPulse = {},
+            onSaveNote = { _, _, _ -> },
+            onSaveCalendarEvent = { _, _, _ -> },
+            onAddMemoryWithDate = { filePath, _, albumName, caption, storyEpochDay ->
+                uploadedPath = filePath
+                capturedUpload = Triple(albumName, caption, storyEpochDay)
+            },
+            onAssignMemoriesToAlbum = { ids, albumName -> assignedAlbum = ids to albumName },
+            onRemoveMemoriesFromAlbum = { ids -> removedFromAlbumIds = ids },
+            onSetMemoriesFavorite = { ids, fav -> favoriteBatch = ids to fav },
+            onUpdateMemoriesCaption = { ids, caption -> commentedBatch = ids to caption }
+        )
+
+        try {
+            runBlocking<Unit> {
+                db.memoryPhotoDao().upsert(
+                    MemoryPhotoEntity(
+                        id = "mem_state_1",
+                        storyDateEpochDay = 20500L,
+                        albumName = "Our Trip",
+                        caption = "Beach sunset",
+                        localImagePath = "",
+                        isFavorite = true,
+                        createdAt = 1_700_000_000_000L,
+                        updatedAt = 1_700_005_000_000L
+                    )
+                )
+            }
+
+            memServer.start(preferredPort = 0)
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!memServer.isRunning.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            val baseUrl = "http://127.0.0.1:${memServer.serverPort.value}"
+            val reqId = JSONObject(httpPostJson("$baseUrl/api/auth/request", "{}").second).getString("requestId")
+            val challenge = memServer.approvePendingRequest(reqId)!!
+            val token = JSONObject(
+                httpPostJson(
+                    "$baseUrl/api/auth/verify",
+                    JSONObject().put("requestId", reqId).put("code", challenge.code5).toString()
+                ).second
+            ).getString("token")
+
+            val stateJson = JSONObject(httpGet("$baseUrl/api/state", bearerToken = token).second)
+            val memories = stateJson.getJSONArray("memories")
+            assertEquals(1, memories.length())
+            val memObj = memories.getJSONObject(0)
+            assertEquals(20500L, memObj.getLong("storyDateEpochDay"))
+            assertEquals(1_700_000_000_000L, memObj.getLong("createdAt"))
+            assertEquals(1_700_005_000_000L, memObj.getLong("updatedAt"))
+            assertTrue(memObj.getString("addedToAlbumText").isNotBlank())
+
+            val b64 = android.util.Base64.encodeToString(byteArrayOf(1, 2, 3, 4), android.util.Base64.NO_WRAP)
+            val uploadRes = httpPostJson(
+                "$baseUrl/api/memory/upload",
+                JSONObject()
+                    .put("fileName", "photo.jpg")
+                    .put("mimeType", "image/jpeg")
+                    .put("albumName", "Alexandria")
+                    .put("caption", "Morning coffee")
+                    .put("storyEpochDay", 20512L)
+                    .put("base64", b64)
+                    .toString(),
+                bearerToken = token
+            )
+            assertEquals(200, uploadRes.first)
+            assertEquals(Triple("Alexandria", "Morning coffee", 20512L), capturedUpload)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/memory/action",
+                    JSONObject()
+                        .put("action", "assign_album")
+                        .put("ids", org.json.JSONArray(listOf("m1", "m2")))
+                        .put("albumName", "Summer")
+                        .toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals(listOf("m1", "m2") to "Summer", assignedAlbum)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/memory/action",
+                    JSONObject()
+                        .put("action", "remove_from_album")
+                        .put("ids", org.json.JSONArray(listOf("m1")))
+                        .toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals(listOf("m1"), removedFromAlbumIds)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/memory/action",
+                    JSONObject()
+                        .put("action", "set_favorite")
+                        .put("ids", org.json.JSONArray(listOf("m1", "m3")))
+                        .put("favorite", false)
+                        .toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals(listOf("m1", "m3") to false, favoriteBatch)
+
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/memory/action",
+                    JSONObject()
+                        .put("action", "comment")
+                        .put("ids", org.json.JSONArray(listOf("m2")))
+                        .put("caption", "Best day")
+                        .toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals(listOf("m2") to "Best day", commentedBatch)
+        } finally {
+            uploadedPath?.let { java.io.File(it).delete() }
+            memServer.stop()
         }
     }
 
