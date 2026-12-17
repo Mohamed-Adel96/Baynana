@@ -13,6 +13,8 @@ import com.example.data.prefs.TrustedWebDevice
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.SafeEmojiCatalog
 import com.example.ui.components.resolveZodiacDrawableRes
+import com.example.ui.i18n.EgyptianArabicStrings
+import com.example.ui.i18n.EnglishStrings
 import com.example.ui.stickers.RomanticStickerCatalog
 import com.example.ui.theme.AppThemeVariant
 import kotlinx.coroutines.CoroutineScope
@@ -1307,6 +1309,10 @@ class LocalWebPortalServer(
                 .put("isArabic", isAr)
                 .put("appTitle", if (isAr) "بيننا" else "Baynana")
                 .put("appVersion", appVersion)
+                .put(
+                    "aboutAppDescription",
+                    if (isAr) EgyptianArabicStrings.aboutAppDescription else EnglishStrings.aboutAppDescription
+                )
                 .put("isDaytime", isDaytime)
                 .put("partnerOnline", isPartnerOnlineProvider())
                 .put("partnerTyping", isPartnerTypingProvider())
@@ -1322,7 +1328,7 @@ class LocalWebPortalServer(
                     JSONObject()
                         .put("displayName", s.myDisplayName)
                         .put("nickname", s.myNickname)
-                        .put("name", formatNameWithNickname(s.myDisplayName, s.myNickname, "Me"))
+                        .put("name", formatNameWithNickname(s.myDisplayName, s.myNickname, if (isAr) "أنا" else "Me"))
                         .put("gender", s.myGender)
                         .put("age", s.myAge ?: JSONObject.NULL)
                         .put("birthdayText", s.myBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) } ?: "")
@@ -1338,7 +1344,7 @@ class LocalWebPortalServer(
                             "weatherDisplay",
                             formatDayOrNightTempLabel(s.myWeatherTempC, s.temperatureUnit)
                         )
-                        .put("condition", s.myWeatherCondition)
+                        .put("condition", EgyptLocationsCatalog.localizeWeatherCondition(s.myWeatherCondition, isAr))
                         .put("governorate", EgyptLocationsCatalog.localizeGovernorate(s.myGovernorate, isAr))
                         .put("governorateRaw", s.myGovernorate)
                         .put("city", EgyptLocationsCatalog.localizeCity(s.myGovernorate, s.myCity, isAr))
@@ -1349,7 +1355,7 @@ class LocalWebPortalServer(
                 .put(
                     "partner",
                     JSONObject()
-                        .put("name", formatNameWithNickname(partnerBaseName, partnerNicknameArg, "Partner"))
+                        .put("name", formatNameWithNickname(partnerBaseName, partnerNicknameArg, if (isAr) "شريكي" else "Partner"))
                         .put("customNickname", s.partnerCustomNickname)
                         .put("gender", s.partnerGender)
                         .put("age", s.partnerAge ?: JSONObject.NULL)
@@ -1366,7 +1372,7 @@ class LocalWebPortalServer(
                             "weatherDisplay",
                             formatDayOrNightTempLabel(s.partnerWeatherTempC, s.temperatureUnit)
                         )
-                        .put("condition", s.partnerWeatherCondition)
+                        .put("condition", EgyptLocationsCatalog.localizeWeatherCondition(s.partnerWeatherCondition, isAr))
                         .put("location", partnerLocLocalized)
                         .put("avatarUrl", if (!s.partnerAvatarPath.isNullOrBlank()) "/api/media?type=partner_avatar" else "")
                 )
@@ -2425,9 +2431,9 @@ class LocalWebPortalServer(
   .web-sticker-tile span { font-size: 11px; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
-  .lightbox { position: fixed; inset: 0; background: rgba(12, 8, 12, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000; overflow: hidden; }
+  .lightbox { position: fixed; inset: 0; width: 100vw; height: 100dvh; background: #000; display: flex; align-items: center; justify-content: center; padding: 0; z-index: 1000; overflow: hidden; }
   .lightbox-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; touch-action: none; }
-  .lightbox img, .lightbox video { max-width: 96vw; max-height: 82vh; width: auto; height: auto; border-radius: 14px; object-fit: contain; transition: transform .14s ease; cursor: zoom-in; touch-action: none; user-select: none; }
+  .lightbox img, .lightbox video { max-width: 100vw; max-height: 100dvh; width: auto; height: auto; border-radius: 0; object-fit: contain; transition: transform .14s ease; cursor: zoom-in; touch-action: none; user-select: none; }
   .lightbox-video-wrap { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
   .lightbox-video-hud { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); width: min(92vw, 560px); background: rgba(20,11,14,0.82); border: 1px solid rgba(255,255,255,0.28); border-radius: 22px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; z-index: 1001; color: #fff; }
   .lightbox-video-controls { display: flex; align-items: center; justify-content: center; gap: 10px; }
@@ -2592,7 +2598,7 @@ class LocalWebPortalServer(
   @media (prefers-reduced-motion: reduce) { .fheart, .ico-heart, .typing-heart, .home-empty-hearts { animation: none; } .fheart { opacity: 0.25; } }
 
   /* Cancel / confirm / danger buttons share the exact same box as their neighbours */
-  .btn, .btn-outline, .btn-cancel-pill, .btn-danger-pill { box-sizing: border-box; min-height: 44px; border-width: 1.5px; border-style: solid; font-size: 14px; padding: 10px 20px; line-height: 1.25; white-space: nowrap; }
+  .btn, .btn-outline, .btn-cancel-pill, .btn-danger-pill { box-sizing: border-box; min-height: 44px; border-width: 1.5px; border-style: solid; font-size: 14px; padding: 10px 18px; line-height: 1.25; white-space: normal; text-align: center; }
   .btn-danger-pill { border-color: #DC2626; }
   .btn-sm, .btn-outline.btn-sm, .btn-cancel-pill.btn-sm, .btn-danger-pill.btn-sm, .btn.btn-sm { min-height: 36px; font-size: 12px; padding: 6px 14px; }
   .wa-icon, .wa-icon.btn { font-size: 0; padding: 0; min-height: 40px; min-width: 40px; width: 40px; height: 40px; line-height: 1; border: none; }
@@ -2720,26 +2726,6 @@ class LocalWebPortalServer(
           </div>
         </div>
         <div id="homeCardsGrid" class="grid3"></div>
-        <div class="card">
-          <div class="row-wrap" style="justify-content:space-between;">
-            <div class="chip-row">
-              <button class="btn-outline btn-sm mood-pick" data-mood="happy" type="button">😊 مبسوط</button>
-              <button class="btn-outline btn-sm mood-pick" data-mood="loving" type="button">🥰 بحبك</button>
-              <button class="btn-outline btn-sm mood-pick" data-mood="sleepy" type="button">😴 نعسان</button>
-            </div>
-            <form id="quickStatusForm" class="row-wrap" style="flex:1;min-width:220px;">
-              <button id="quickStatusEmojiBtn" class="btn-outline btn-sm" type="button" title="إيموجي الحالة" style="font-size:18px;min-width:44px;">✨</button>
-              <input id="quickStatusInput" class="input-field" maxlength="140" placeholder="اكتب حالتك الحالية...">
-              <span id="quickStatusCount" class="status-count">0/140</span>
-              <button type="submit" class="btn btn-sm" id="quickStatusSaveBtn">تحديث الحالة</button>
-              <button type="button" class="btn-outline btn-sm" id="quickStatusClearBtn">مسح الحالة</button>
-            </form>
-          </div>
-          <div id="webEmojiDrawer" class="emoji-drawer hidden">
-            <div id="webEmojiCats" class="emoji-cats"></div>
-            <div id="webEmojiGrid" class="emoji-grid"></div>
-          </div>
-        </div>
       </div>
 
       <div id="tabNotifications" class="stack hidden">
@@ -2917,14 +2903,14 @@ class LocalWebPortalServer(
             </div>
             <input id="calNotes" class="input-field" placeholder="تفاصيل إضافية...">
             <div class="row-wrap" style="font-size:13px;">
-              <label><input id="calShowHomeCheck" type="checkbox" checked> تثبيت في الرئيسية</label>
-              <label><input id="calRepeatCheck" type="checkbox"> يتكرر سنوياً</label>
+              <label><input id="calShowHomeCheck" type="checkbox" checked> <span id="calShowHomeLbl">تثبيت في الرئيسية</span></label>
+              <label><input id="calRepeatCheck" type="checkbox"> <span id="calRepeatLbl">يتكرر سنوياً</span></label>
             </div>
             <button type="submit" class="btn" id="saveCalBtn">إضافة للتقويم</button>
           </form>
           <div id="calendarRightCol" class="stack">
             <div class="card">
-              <h4 id="calHolidayHeading">🎉 الأعياد الرسمية</h4>
+              <h4 id="calHolidayHeading">🎉 الأعياد والمناسبات المصرية</h4>
               <div id="calHolidayChips" class="chip-row" style="margin-bottom:8px;"></div>
               <div id="calHolidayList" class="stack"></div>
             </div>
@@ -3005,6 +2991,27 @@ class LocalWebPortalServer(
               </div>
               <button type="submit" class="btn btn-pill" id="saveProfileWebBtn">حفظ ومزامنة</button>
             </form>
+          </div>
+          <div class="card" id="statusQuickCard">
+            <h4 id="statusQuickCardHeading" style="margin:0 0 10px;">✨ حالتي الآن</h4>
+            <div class="row-wrap" style="justify-content:space-between;">
+              <div class="chip-row">
+                <button class="btn-outline btn-sm mood-pick" data-mood="happy" type="button">😊 مبسوط</button>
+                <button class="btn-outline btn-sm mood-pick" data-mood="loving" type="button">🥰 بحبك</button>
+                <button class="btn-outline btn-sm mood-pick" data-mood="sleepy" type="button">😴 نعسان</button>
+              </div>
+              <form id="quickStatusForm" class="row-wrap" style="flex:1;min-width:220px;">
+                <button id="quickStatusEmojiBtn" class="btn-outline btn-sm" type="button" title="إيموجي الحالة" style="font-size:18px;min-width:44px;">✨</button>
+                <input id="quickStatusInput" class="input-field" maxlength="140" placeholder="اكتب حالتك الحالية...">
+                <span id="quickStatusCount" class="status-count">0/140</span>
+                <button type="submit" class="btn btn-sm" id="quickStatusSaveBtn">تحديث الحالة</button>
+                <button type="button" class="btn-outline btn-sm" id="quickStatusClearBtn">مسح الحالة</button>
+              </form>
+            </div>
+            <div id="webEmojiDrawer" class="emoji-drawer hidden">
+              <div id="webEmojiCats" class="emoji-cats"></div>
+              <div id="webEmojiGrid" class="emoji-grid"></div>
+            </div>
           </div>
         </div>
 
@@ -3126,6 +3133,7 @@ class LocalWebPortalServer(
             <h2 id="aboutAppNameTxt" style="margin:2px 0 0;">بيننا</h2>
             <p id="aboutAppSubTxt" style="margin:0;">مساحة خاصة تجمعكما معاً</p>
             <span id="aboutAppVersionTxt" class="pill">الإصدار 1.0</span>
+            <p id="aboutAppDescTxt" style="margin:8px 0 0;max-width:460px;line-height:1.65;color:var(--muted);font-size:14px;"></p>
           </div>
         </div>
       </div>
@@ -3650,7 +3658,9 @@ class LocalWebPortalServer(
     document.getElementById('homeCoversEmptyNote').textContent = ar
       ? 'الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.'
       : 'This Home screen is shared — add cover photos from the app to browse them here.';
-    document.getElementById('calHolidayHeading').textContent = ar ? '🎉 الأعياد الرسمية (حتى دولتين)' : '🎉 Official Holidays (up to 2)';
+    document.getElementById('calHolidayHeading').textContent = ar ? '🎉 الأعياد والمناسبات المصرية' : '🎉 Egyptian Holidays & Occasions';
+    document.getElementById('myAvatar').setAttribute('title', ar ? 'بياناتي' : 'My Info');
+    document.getElementById('partnerAvatar').setAttribute('title', ar ? 'بيانات الشريك' : 'Partner Info');
     document.getElementById('tabBtnHome').textContent = ar ? 'الرئيسية' : 'Home';
     document.getElementById('tabBtnChat').textContent = ar ? 'الشات' : 'Chat';
     document.getElementById('tabBtnCalls').textContent = ar ? 'سجل المكالمات' : 'Call Logs';
@@ -3670,11 +3680,26 @@ class LocalWebPortalServer(
     document.getElementById('viewMyProfileBtn').textContent = ar ? '🪪 عرض بياناتي' : '🪪 My Details';
     document.getElementById('viewPartnerProfileBtn').textContent = ar ? '💞 بيانات شريكي' : '💞 Partner Details';
     document.getElementById('openSettingsHubBtn').textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
+    document.getElementById('statusQuickCardHeading').textContent = ar ? '✨ حالتي الآن' : '✨ My Status';
+    document.querySelectorAll('.mood-pick').forEach(b => {
+      const md = b.dataset.mood;
+      if (md === 'happy') b.textContent = ar ? '😊 مبسوط' : '😊 Happy';
+      else if (md === 'loving') b.textContent = ar ? '🥰 بحبك' : '🥰 Love you';
+      else if (md === 'sleepy') b.textContent = ar ? '😴 نعسان' : '😴 Sleepy';
+    });
+    const stEmoBtn = document.getElementById('quickStatusEmojiBtn');
+    stEmoBtn.setAttribute('title', ar ? 'إيموجي الحالة' : 'Status Emoji');
+    stEmoBtn.setAttribute('aria-label', ar ? 'إيموجي الحالة' : 'Status Emoji');
+    document.getElementById('quickStatusInput').placeholder = ar ? 'اكتب حالتك الحالية...' : 'Write your current status...';
+    document.getElementById('quickStatusSaveBtn').textContent = ar ? 'تحديث الحالة' : 'Update Status';
+    document.getElementById('quickStatusClearBtn').textContent = ar ? 'مسح الحالة' : 'Clear Status';
     document.getElementById('callsHeading').textContent = ar ? '📞 سجل المكالمات' : '📞 Call Logs';
     document.getElementById('callsSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('callsDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
     document.getElementById('callsEmptyNote').textContent = ar ? 'مفيش مكالمات مسجلة لسه' : 'No call history yet';
     document.getElementById('homeCoverDownloadBtn').textContent = ar ? '⬇️ حفظ الصورة' : '⬇️ Save Photo';
+    document.getElementById('chatSearchInput').placeholder = ar ? 'ابحث في الرسايل...' : 'Search messages...';
+    document.getElementById('chatEditInput').placeholder = ar ? 'تعديل الرسالة...' : 'Edit message...';
     document.getElementById('chatEditSaveBtn').textContent = ar ? 'حفظ' : 'Save';
     document.getElementById('chatEditCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('pulseBtnTxt').textContent = ar ? 'بحبك موت' : 'Love You Lots';
@@ -3724,9 +3749,22 @@ class LocalWebPortalServer(
     document.getElementById('notesCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('noteTitle').placeholder = ar ? 'عنوان الملاحظة' : 'Note title';
     document.getElementById('noteContent').placeholder = ar ? 'اكتب ملاحظتك هنا...' : 'Write your note...';
+    const noteSel = document.getElementById('noteModeSelect');
+    if (noteSel && noteSel.options.length >= 2) {
+      noteSel.options[0].textContent = ar ? 'نكتب سوا (تعديل مشترك)' : 'Together (Shared edit)';
+      noteSel.options[1].textContent = ar ? 'أكتب لوحدي (للقراءة فقط)' : 'Solo (Read only for partner)';
+    }
+    document.getElementById('noteDraftLbl').textContent = ar ? 'مسودة' : 'Draft';
     document.getElementById('saveNoteBtn').textContent = editingNoteId
       ? (ar ? 'تحديث الملاحظة' : 'Update Note')
       : (ar ? 'حفظ ومشاركة' : 'Save & Share');
+    const calKindSel = document.getElementById('calKindSelect');
+    if (calKindSel && calKindSel.options.length >= 2) {
+      calKindSel.options[0].textContent = ar ? 'موعد' : 'Event';
+      calKindSel.options[1].textContent = ar ? 'يوم مميز' : 'Special Day';
+    }
+    document.getElementById('calShowHomeLbl').textContent = ar ? 'تثبيت في الرئيسية' : 'Show on Home';
+    document.getElementById('calRepeatLbl').textContent = ar ? 'يتكرر سنوياً' : 'Repeat Yearly';
     document.getElementById('calTitle').placeholder = ar ? 'عنوان الموعد أو اليوم المميز' : 'Title';
     document.getElementById('calNotes').placeholder = ar ? 'تفاصيل إضافية...' : 'Details...';
     document.getElementById('saveCalBtn').textContent = ar ? 'إضافة للتقويم' : 'Add to Calendar';
@@ -3735,8 +3773,33 @@ class LocalWebPortalServer(
     document.getElementById('lettersSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('lettersDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
     document.getElementById('lettersCancelSelectBtn').textContent = ar ? 'إلغاء' : 'Cancel';
+    document.getElementById('letterTitleInput').placeholder = ar ? 'عنوان الجواب...' : 'Letter title...';
+    document.getElementById('letterBodyInput').placeholder = ar ? 'اكتب كلامك من قلبك...' : 'Write from the heart...';
+    const letStatSel = document.getElementById('letterStationerySelect');
+    if (letStatSel && letStatSel.options.length >= 4) {
+      letStatSel.options[0].textContent = ar ? 'ورق وردي دافئ' : 'Warm Rose Paper';
+      letStatSel.options[1].textContent = ar ? 'ورق كريمي كلاسيك' : 'Classic Cream Paper';
+      letStatSel.options[2].textContent = ar ? 'ليلة نجوم' : 'Starlight Night';
+      letStatSel.options[3].textContent = ar ? 'نعناع هادي' : 'Calm Mint';
+    }
+    const letDelSel = document.getElementById('letterDelaySelect');
+    if (letDelSel && letDelSel.options.length >= 5) {
+      letDelSel.options[0].textContent = ar ? 'يتفتح دلوقتي' : 'Open right now';
+      letDelSel.options[1].textContent = ar ? 'بعد ساعة' : 'After 1 hour';
+      letDelSel.options[2].textContent = ar ? 'بعد يوم' : 'After 1 day';
+      letDelSel.options[3].textContent = ar ? 'بعد 3 أيام' : 'After 3 days';
+      letDelSel.options[4].textContent = ar ? 'بعد أسبوع' : 'After 1 week';
+    }
     document.getElementById('sendLetterWebBtn').textContent = ar ? 'إرسال الجواب' : 'Send Love Letter';
     document.getElementById('profileHeading').textContent = ar ? 'حسابي' : 'My Account';
+    document.getElementById('profNameInput').placeholder = ar ? 'اسمك' : 'Your name';
+    document.getElementById('profNickInput').placeholder = ar ? 'اسم الدلع (اختياري)' : 'Nickname (optional)';
+    const profGenSel = document.getElementById('profGenderSelect');
+    if (profGenSel && profGenSel.options.length >= 3) {
+      profGenSel.options[0].textContent = ar ? 'الجنس: غير محدد' : 'Gender: Not set';
+      profGenSel.options[1].textContent = ar ? 'ذكر' : 'Male';
+      profGenSel.options[2].textContent = ar ? 'أنثى' : 'Female';
+    }
     document.getElementById('saveProfileWebBtn').textContent = ar ? 'حفظ ومزامنة' : 'Save & Sync';
     document.getElementById('settingsBackToAccountBtn').textContent = ar ? '← حسابي' : '← My Account';
     document.getElementById('settingsHubHeading').textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
@@ -3769,6 +3832,11 @@ class LocalWebPortalServer(
     document.getElementById('saveSecuritySettingsBtn').textContent = ar ? 'حفظ الأمان' : 'Save Security';
     document.getElementById('alertSettingsHeading').textContent = ar ? '🔔 إعدادات التنبيهات والطقس' : '🔔 Alert & Weather Settings';
     document.getElementById('setTempUnitLbl').textContent = ar ? 'وحدة الحرارة:' : 'Temperature Unit:';
+    const tempUnitSel = document.getElementById('setTempUnitSelect');
+    if (tempUnitSel && tempUnitSel.options.length >= 2) {
+      tempUnitSel.options[0].textContent = ar ? '°C مئوية' : '°C Celsius';
+      tempUnitSel.options[1].textContent = ar ? '°F فهرنهايت' : '°F Fahrenheit';
+    }
     document.getElementById('setNotifyChatLbl').textContent = ar ? 'تنبيهات رسائل الشات' : 'Chat message alerts';
     document.getElementById('setNotifyCallsLbl').textContent = ar ? 'تنبيهات المكالمات' : 'Call alerts';
     document.getElementById('setNotifyCalLbl').textContent = ar ? 'تذكيرات التقويم والمناسبات' : 'Calendar reminders';
@@ -3823,6 +3891,7 @@ class LocalWebPortalServer(
     document.getElementById('aboutAppNameTxt').textContent = ar ? 'بيننا' : 'Baynana';
     document.getElementById('aboutAppSubTxt').textContent = ar ? 'مساحة خاصة تجمعكما معاً' : 'Your private shared space';
     document.getElementById('aboutAppVersionTxt').textContent = (ar ? 'الإصدار ' : 'Version ') + ((lastSnapshot && lastSnapshot.appVersion) || '1.0');
+    document.getElementById('aboutAppDescTxt').textContent = (lastSnapshot && lastSnapshot.aboutAppDescription) || '';
     document.getElementById('memMetaSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('memMetaDeleteSelBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
     document.getElementById('memMetaCancelSelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
@@ -3960,6 +4029,7 @@ class LocalWebPortalServer(
     try { lightboxVid.pause(); } catch (_) {}
     lightboxVid.removeAttribute('src');
     lightbox.classList.add('hidden');
+    document.body.style.overflow = '';
     heartPuff();
   }
 
@@ -4071,6 +4141,7 @@ class LocalWebPortalServer(
     lightboxPanY = 0;
     renderLightboxSlide();
     lightbox.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
     heartPuff();
   }
 
@@ -4547,6 +4618,7 @@ class LocalWebPortalServer(
       renderHome(d);
       renderNotifications(d);
       renderProfileSummary(d);
+      syncQuickStatusFromServer(d);
       renderChat(d);
       renderCalls(d);
       renderMemories(d);
@@ -4787,6 +4859,10 @@ class LocalWebPortalServer(
     const verEl = document.getElementById('aboutAppVersionTxt');
     if (verEl && d) {
       verEl.textContent = (isArabic ? 'الإصدار ' : 'Version ') + (d.appVersion || '1.0');
+    }
+    const descEl = document.getElementById('aboutAppDescTxt');
+    if (descEl && d) {
+      descEl.textContent = d.aboutAppDescription || '';
     }
     const zPrev = document.getElementById('profileZodiacPreview');
     if (!zPrev || !d || !d.me) return;

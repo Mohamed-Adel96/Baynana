@@ -96,6 +96,40 @@ data class P2pUiState(
         get() = isConnected && isVerifiedSession
 }
 
+internal fun computeReconnectSleepMs(
+    isConnected: Boolean,
+    isVerifiedSession: Boolean,
+    hasSasPrompt: Boolean,
+    hasSavedPartner: Boolean,
+    isAppForeground: Boolean,
+    isPairingUiActive: Boolean,
+    inCall: Boolean,
+    offlineLoopCount: Int
+): Long {
+    return when {
+        isConnected && !isVerifiedSession && !hasSasPrompt && hasSavedPartner -> 3_000L
+        isConnected && (isAppForeground || inCall) -> 15_000L
+        isConnected -> 75_000L
+        !isConnected && !hasSasPrompt && hasSavedPartner -> when {
+            isPairingUiActive -> 4_000L
+            isAppForeground -> when (offlineLoopCount) {
+                0, 1 -> 5_000L
+                2 -> 8_000L
+                3 -> 12_000L
+                else -> 15_000L
+            }
+            else -> when (offlineLoopCount) {
+                0 -> 20_000L
+                1 -> 45_000L
+                2 -> 90_000L
+                3 -> 180_000L
+                else -> 300_000L
+            }
+        }
+        else -> 30_000L
+    }
+}
+
 class P2pSessionManager(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -155,6 +189,8 @@ class P2pSessionManager(
 
     private val serviceMutex = Mutex()
     private val outboxMutex = Mutex()
+    private val relayPullMutex = Mutex()
+    private val processedRelayEnvelopeIds = LinkedHashSet<String>()
     @Volatile private var networkCallbackRegistered: Boolean = false
 
     @Volatile private var sessionKey: ByteArray? = null
@@ -336,9 +372,13 @@ class P2pSessionManager(
                     localPort = newPort
                 )
             }
-            if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
-                reconnectWakeSignal.trySend(Unit)
-                attemptAutoReconnectToPairedPartner(forceImmediate = true)
+            if (crypto.getSavedPartnerPublicKey() != null) {
+                pullFromPrivateRelayIfEnabled()
+                flushOutboxToPrivateRelayIfEnabled()
+                if (!_state.value.isConnected) {
+                    reconnectWakeSignal.trySend(Unit)
+                    attemptAutoReconnectToPairedPartner(forceImmediate = true)
+                }
             }
         }
     }
@@ -408,6 +448,10 @@ class P2pSessionManager(
                         localPort = wifiTransport.getListeningPort()
                     )
                 }
+                if (crypto.getSavedPartnerPublicKey() != null) {
+                    pullFromPrivateRelayIfEnabled()
+                    flushOutboxToPrivateRelayIfEnabled()
+                }
                 if (_state.value.isConnected && _state.value.isVerifiedSession) {
                     val key = sessionKey
                     if (key != null) {
@@ -442,7 +486,9 @@ class P2pSessionManager(
                     key
                 )
             }
-            if (_state.value.isVerifiedSession || crypto.getSavedPartnerPublicKey() == null) {
+            if (!isPairingUiActive && _state.value.callStatus == VoiceCallStatus.IDLE) {
+                wifiTransport.pauseDiscoveryForConnectedSession()
+            } else if (_state.value.isVerifiedSession || crypto.getSavedPartnerPublicKey() == null) {
                 wifiTransport.pauseDiscoveryForConnectedSession()
             } else {
                 wifiTransport.releaseMulticastLock()
@@ -473,27 +519,16 @@ class P2pSessionManager(
                     val cur = _state.value
                     val hasSavedPartner = crypto.getSavedPartnerPublicKey() != null
                     val inCall = cur.callStatus != VoiceCallStatus.IDLE
-                    val sleepMs = when {
-                        cur.isConnected && !cur.isVerifiedSession && cur.sasPrompt == null && hasSavedPartner -> 3_000L
-                        cur.isConnected && (isAppForegroundLocal || inCall) -> 15_000L
-                        cur.isConnected -> 45_000L
-                        !cur.isConnected && cur.sasPrompt == null && hasSavedPartner -> when {
-                            isPairingUiActive -> 4_000L
-                            isAppForegroundLocal -> when (offlineLoopCount) {
-                                0, 1 -> 5_000L
-                                2 -> 8_000L
-                                3 -> 12_000L
-                                else -> 15_000L
-                            }
-                            else -> when (offlineLoopCount) {
-                                0, 1 -> 15_000L
-                                2 -> 30_000L
-                                3 -> 45_000L
-                                else -> 60_000L
-                            }
-                        }
-                        else -> 30_000L
-                    }
+                    val sleepMs = computeReconnectSleepMs(
+                        isConnected = cur.isConnected,
+                        isVerifiedSession = cur.isVerifiedSession,
+                        hasSasPrompt = cur.sasPrompt != null,
+                        hasSavedPartner = hasSavedPartner,
+                        isAppForeground = isAppForegroundLocal,
+                        isPairingUiActive = isPairingUiActive,
+                        inCall = inCall,
+                        offlineLoopCount = offlineLoopCount
+                    )
                     val wokenBySignal = withTimeoutOrNull(sleepMs) { reconnectWakeSignal.receive() } != null
                     if (wokenBySignal && !_state.value.isConnected) {
                         offlineLoopCount = 0
@@ -521,7 +556,7 @@ class P2pSessionManager(
                         val staleTimeoutMs = if (isAppForegroundLocal || _state.value.callStatus != VoiceCallStatus.IDLE) {
                             45_000L
                         } else {
-                            110_000L
+                            150_000L
                         }
                         if (lastSeen > 0L && System.currentTimeMillis() - lastSeen > staleTimeoutMs) {
                             wifiTransport.closeActiveSocket()
@@ -538,8 +573,11 @@ class P2pSessionManager(
                             val pingOk = sendRawJson(packetAdapter.toJson(pingPkt))
                             if (!pingOk && crypto.getSavedPartnerPublicKey() != null) {
                                 attemptAutoReconnectToPairedPartner(forceImmediate = true)
-                            } else if (_state.value.isVerifiedSession && outboxMightHaveItems) {
-                                flushPendingOutbox()
+                            } else if (_state.value.isVerifiedSession) {
+                                if (outboxMightHaveItems) {
+                                    flushPendingOutbox()
+                                }
+                                pullFromPrivateRelayIfEnabled()
                             }
                         }
                     } else if (_state.value.sasPrompt == null &&
@@ -547,16 +585,20 @@ class P2pSessionManager(
                     ) {
                         unverifiedTicks = 0
                         offlineLoopCount++
-                        val allowMulticast = isAppForegroundLocal || isPairingUiActive
+                        val allowActiveDiscovery = isAppForegroundLocal || isPairingUiActive
                         if (!wifiTransport.isServerRunning()) {
                             val s = prefs.settingsFlow.first()
                             wifiTransport.startServerAndAdvertise(s.myDisplayName.ifBlank { Build.MODEL })
-                            wifiTransport.startDiscovery(acquireMulticast = allowMulticast, forceRestart = true)
-                        } else if (!wifiTransport.isDiscovering() || (allowMulticast && offlineLoopCount % 4 == 0)) {
-                            wifiTransport.startDiscovery(acquireMulticast = allowMulticast, forceRestart = false)
+                            if (allowActiveDiscovery) {
+                                wifiTransport.startDiscovery(acquireMulticast = true, forceRestart = true)
+                            }
+                        } else if (allowActiveDiscovery && (!wifiTransport.isDiscovering() || offlineLoopCount % 4 == 0)) {
+                            wifiTransport.startDiscovery(acquireMulticast = true, forceRestart = false)
                         }
-                        if (allowMulticast || offlineLoopCount % 2 == 1) {
+                        if (allowActiveDiscovery) {
                             wifiTransport.sendDiscoveryBeaconBurst()
+                        } else {
+                            wifiTransport.pauseDiscoveryForConnectedSession()
                         }
                         val newIp = wifiTransport.getLocalIpv4Address()
                         val newZt = wifiTransport.getZeroTierIpv4Address()
@@ -570,6 +612,8 @@ class P2pSessionManager(
                             )
                         }
                         attemptAutoReconnectToPairedPartner(forceImmediate = wokenBySignal)
+                        flushOutboxToPrivateRelayIfEnabled()
+                        pullFromPrivateRelayIfEnabled()
                     } else {
                         unverifiedTicks = 0
                     }
@@ -1065,7 +1109,7 @@ class P2pSessionManager(
             mood = s.myMood,
             weather = s.myWeather,
             locationLabel = s.myLocationLabel.ifBlank {
-                listOf(s.myCity, s.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+                listOf(s.myCity, s.myGovernorate).filter { it.isNotBlank() }.joinToString(", ")
             },
             birthdayEpochDay = s.myBirthdayEpochDay,
             age = s.myAge,
@@ -1232,6 +1276,7 @@ class P2pSessionManager(
                         createdAt = System.currentTimeMillis()
                     )
                 )
+                flushOutboxToPrivateRelayIfEnabled()
             }
             if (!_state.value.isConnected && crypto.getSavedPartnerPublicKey() != null) {
                 reconnectWakeSignal.trySend(Unit)
@@ -1286,6 +1331,112 @@ class P2pSessionManager(
             }
             if (allSent) {
                 outboxMightHaveItems = false
+            }
+        }
+    }
+
+    fun triggerPrivateRelaySync() {
+        scope.launch(Dispatchers.IO) {
+            pullFromPrivateRelayIfEnabled()
+            flushOutboxToPrivateRelayIfEnabled()
+        }
+    }
+
+    suspend fun testPrivateRelay(url: String, token: String): Result<String> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            PrivateRelayClient.checkHealth(url, token)
+        }
+
+    suspend fun flushOutboxToPrivateRelayIfEnabled() {
+        val settings = prefs.settingsFlow.first()
+        if (!settings.privateRelayEnabled) return
+        val relayUrl = PrivateRelayClient.normalizeAndValidateBaseUrl(settings.privateRelayUrl) ?: return
+        val partnerPub = crypto.getSavedPartnerPublicKey() ?: return
+        val relayKey = sessionKey ?: runCatching { crypto.deriveSharedSessionKey(partnerPub) }.getOrNull() ?: return
+
+        outboxMutex.withLock {
+            val items = db.pendingSyncDao().getPending()
+            if (items.isEmpty()) {
+                outboxMightHaveItems = false
+                return
+            }
+            val mailboxId = crypto.computeRelayMailboxId(partnerPub)
+            val myTag = crypto.computeRelayTag(crypto.getPublicKeyBase64())
+            val partnerTag = crypto.computeRelayTag(partnerPub)
+            val token = crypto.getPrivateRelayToken()
+
+            for (item in items) {
+                if (item.action == ACTION_VOICE_SIGNAL || item.action == ACTION_TYPING || item.action == ACTION_PRESENCE) {
+                    continue
+                }
+                val isOffloaded = item.jsonBody.startsWith(PENDING_FILE_PREFIX)
+                val resolvedBody = if (isOffloaded) {
+                    val file = File(item.jsonBody.removePrefix(PENDING_FILE_PREFIX))
+                    if (!file.exists()) {
+                        db.pendingSyncDao().remove(item.id)
+                        continue
+                    }
+                    runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+                } else {
+                    item.jsonBody
+                }
+                val inner = InnerAction(item.action, item.itemId, resolvedBody)
+                val enc = crypto.encryptString(innerAdapter.toJson(inner), relayKey)
+                val env = RelayPushEnvelope(
+                    id = item.id,
+                    mailboxId = mailboxId,
+                    senderTag = myTag,
+                    recipientTag = partnerTag,
+                    encryptedPayload = enc,
+                    createdAt = item.createdAt
+                )
+                val pushed = PrivateRelayClient.pushEnvelope(relayUrl, token, env)
+                if (pushed) {
+                    db.pendingSyncDao().remove(item.id)
+                    if (isOffloaded) {
+                        runCatching { File(item.jsonBody.removePrefix(PENDING_FILE_PREFIX)).delete() }
+                    }
+                } else {
+                    break
+                }
+            }
+            outboxMightHaveItems = db.pendingSyncDao().getPending().isNotEmpty()
+        }
+    }
+
+    suspend fun pullFromPrivateRelayIfEnabled() {
+        val settings = prefs.settingsFlow.first()
+        if (!settings.privateRelayEnabled) return
+        val relayUrl = PrivateRelayClient.normalizeAndValidateBaseUrl(settings.privateRelayUrl) ?: return
+        val partnerPub = crypto.getSavedPartnerPublicKey() ?: return
+        val relayKey = sessionKey ?: runCatching { crypto.deriveSharedSessionKey(partnerPub) }.getOrNull() ?: return
+
+        relayPullMutex.withLock {
+            val mailboxId = crypto.computeRelayMailboxId(partnerPub)
+            val myTag = crypto.computeRelayTag(crypto.getPublicKeyBase64())
+            val token = crypto.getPrivateRelayToken()
+            val items = PrivateRelayClient.pullEnvelopes(relayUrl, token, mailboxId, myTag)
+            if (items.isEmpty()) return
+
+            val ackIds = mutableListOf<String>()
+            for (item in items) {
+                ackIds += item.id
+                if (!processedRelayEnvelopeIds.add(item.id)) {
+                    continue
+                }
+                while (processedRelayEnvelopeIds.size > 500) {
+                    val it = processedRelayEnvelopeIds.iterator()
+                    if (it.hasNext()) {
+                        it.next()
+                        it.remove()
+                    }
+                }
+                val plain = runCatching { crypto.decryptString(item.encryptedPayload, relayKey) }.getOrNull() ?: continue
+                val inner = runCatching { innerAdapter.fromJson(plain) }.getOrNull() ?: continue
+                dispatchInnerAction(inner)
+            }
+            if (ackIds.isNotEmpty()) {
+                PrivateRelayClient.ackEnvelopes(relayUrl, token, mailboxId, myTag, ackIds)
             }
         }
     }

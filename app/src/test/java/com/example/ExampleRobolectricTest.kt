@@ -293,32 +293,35 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `holiday catalog provides preset holidays and enforces max two countries`() {
+  fun `holiday catalog provides Egypt holidays and Valentine dates only`() {
+    assertEquals(listOf("EG"), HolidayCatalog.availableCountries.map { it.code })
+
     val eg = HolidayCatalog.holidaysForYear(2026, setOf("EG"))
     assertTrue(eg.any { it.titleEn.contains("Sham El-Nessim") })
     assertTrue(eg.any { it.titleEn.contains("Armed Forces Day") })
+    assertTrue(eg.any { it.titleEn.contains("Global Valentine") })
+    assertTrue(eg.any { it.titleEn.contains("Egyptian Valentine") })
 
-    val intl = HolidayCatalog.holidaysForYear(2026, setOf("INTL"))
-    assertTrue(intl.any { it.titleEn.contains("Valentine") })
-
-    val capped = HolidayCatalog.holidaysForYear(2026, linkedSetOf("SA", "AE", "EG"))
-    assertTrue("SA National Day should appear", capped.any { it.countryCode == "SA" })
-    assertTrue("AE National Day should appear", capped.any { it.countryCode == "AE" })
-    assertFalse("3rd country must be capped at MAX_SELECTED_COUNTRIES=2", capped.any { it.countryCode == "EG" })
+    val excluded = HolidayCatalog.holidaysForYear(2026, linkedSetOf("SA", "AE", "INTL"))
+    assertTrue("SA, AE, and INTL holidays must not be present", excluded.isEmpty())
   }
 
   @Test
-  fun `preferences store enforces max two holiday countries and persists alert settings`(): Unit = kotlinx.coroutines.runBlocking {
+  fun `preferences store restricts holiday countries to Egypt and persists alert settings`(): Unit = kotlinx.coroutines.runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val prefs = AppPreferencesStore(context)
     prefs.clearAllData()
 
     prefs.toggleHolidayCountry("SA")
     prefs.toggleHolidayCountry("AE")
-    val selected = prefs.settingsFlow.first().holidayCountries
-    assertEquals(2, selected.size)
-    assertTrue("SA" in selected)
-    assertTrue("AE" in selected)
+    val afterUnsupported = prefs.settingsFlow.first().holidayCountries
+    assertEquals(setOf("EG"), afterUnsupported)
+
+    prefs.toggleHolidayCountry("EG")
+    assertTrue(prefs.settingsFlow.first().holidayCountries.isEmpty())
+
+    prefs.toggleHolidayCountry("EG")
+    assertEquals(setOf("EG"), prefs.settingsFlow.first().holidayCountries)
 
     prefs.setAlertSettings(
       notifyChat = false,
@@ -758,6 +761,503 @@ class ExampleRobolectricTest {
     prefs.clearAllData()
     prefs.setThemeMode(com.example.ui.theme.ThemeMode.ROMANTIC_AUTO)
     assertEquals(com.example.ui.theme.ThemeMode.ROMANTIC_AUTO, prefs.settingsFlow.first().themeMode)
+  }
+
+  @Test
+  fun `private relay url validator accepts http-https and rejects unsafe schemes`() {
+    assertEquals(
+      "https://relay.example.com",
+      com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("  https://relay.example.com/ ")
+    )
+    assertEquals(
+      "http://10.147.20.10:8787",
+      com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://10.147.20.10:8787///")
+    )
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl(""))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("javascript:alert(1)"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("file:///etc/passwd"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("ftp://example.com"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://"))
+  }
+
+  @Test
+  fun `preferences store defaults private relay off and roundtrips keystore token and config`(): Unit =
+    kotlinx.coroutines.runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val prefs = AppPreferencesStore(context)
+      prefs.clearAllData()
+      val initial = prefs.settingsFlow.first()
+      assertFalse("Private relay must be disabled by default", initial.privateRelayEnabled)
+      assertEquals("", initial.privateRelayUrl)
+
+      prefs.setPrivateRelayConfig(enabled = true, url = "https://relay.example.com")
+      val updated = prefs.settingsFlow.first()
+      assertTrue(updated.privateRelayEnabled)
+      assertEquals("https://relay.example.com", updated.privateRelayUrl)
+
+      val crypto = CryptoManager(context)
+      crypto.savePrivateRelayToken("super-secret-relay-token-123")
+      assertEquals("super-secret-relay-token-123", crypto.getPrivateRelayToken())
+      crypto.savePrivateRelayToken("")
+      assertEquals("", crypto.getPrivateRelayToken())
+    }
+
+  @Test
+  fun `reconnect backoff saves battery in background while staying responsive in foreground`() {
+    // Connected background uses 75s instead of 15s
+    assertEquals(
+      75_000L,
+      com.example.core.p2p.computeReconnectSleepMs(
+        isConnected = true,
+        isVerifiedSession = true,
+        hasSasPrompt = false,
+        hasSavedPartner = true,
+        isAppForeground = false,
+        isPairingUiActive = false,
+        inCall = false,
+        offlineLoopCount = 0
+      )
+    )
+    // Connected in foreground stays 15s
+    assertEquals(
+      15_000L,
+      com.example.core.p2p.computeReconnectSleepMs(
+        isConnected = true,
+        isVerifiedSession = true,
+        hasSasPrompt = false,
+        hasSavedPartner = true,
+        isAppForeground = true,
+        isPairingUiActive = false,
+        inCall = false,
+        offlineLoopCount = 0
+      )
+    )
+    // Offline background scales up to 300s (5 minutes)
+    assertEquals(
+      20_000L,
+      com.example.core.p2p.computeReconnectSleepMs(
+        isConnected = false,
+        isVerifiedSession = false,
+        hasSasPrompt = false,
+        hasSavedPartner = true,
+        isAppForeground = false,
+        isPairingUiActive = false,
+        inCall = false,
+        offlineLoopCount = 0
+      )
+    )
+    assertEquals(
+      300_000L,
+      com.example.core.p2p.computeReconnectSleepMs(
+        isConnected = false,
+        isVerifiedSession = false,
+        hasSasPrompt = false,
+        hasSavedPartner = true,
+        isAppForeground = false,
+        isPairingUiActive = false,
+        inCall = false,
+        offlineLoopCount = 4
+      )
+    )
+    // Active pairing UI stays responsive at 4s
+    assertEquals(
+      4_000L,
+      com.example.core.p2p.computeReconnectSleepMs(
+        isConnected = false,
+        isVerifiedSession = false,
+        hasSasPrompt = false,
+        hasSavedPartner = true,
+        isAppForeground = false,
+        isPairingUiActive = true,
+        inCall = false,
+        offlineLoopCount = 4
+      )
+    )
+  }
+
+  @Test
+  fun `private relay client performs e2ee push pull and ack without exposing plaintext`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val aliceCrypto = CryptoManager(context)
+    val aliceKp = aliceCrypto.getOrCreateIdentityKeyPair()
+    val aliceEcSpec = (aliceKp.public as java.security.interfaces.ECPublicKey).params
+    val bobKp = java.security.KeyPairGenerator.getInstance("EC").apply {
+      initialize(aliceEcSpec)
+    }.generateKeyPair()
+    val alicePub = aliceCrypto.getPublicKeyBase64()
+    val bobPub = android.util.Base64.encodeToString(bobKp.public.encoded, android.util.Base64.NO_WRAP)
+
+    val aliceSessionKey = aliceCrypto.deriveSharedSessionKey(bobPub)
+    // Compute Bob's perspective shared key via ECDH
+    val bobKa = javax.crypto.KeyAgreement.getInstance("ECDH").apply {
+      init(bobKp.private)
+      doPhase(
+        java.security.KeyFactory.getInstance("EC").generatePublic(
+          java.security.spec.X509EncodedKeySpec(android.util.Base64.decode(alicePub, android.util.Base64.NO_WRAP))
+        ),
+        true
+      )
+    }
+    val bobRawSecret = bobKa.generateSecret()
+    val aBytes = android.util.Base64.decode(alicePub, android.util.Base64.NO_WRAP)
+    val bBytes = bobKp.public.encoded
+    val ordered = if (alicePub <= bobPub) aBytes + bBytes else bBytes + aBytes
+    val bobSessionKey = com.example.core.crypto.ParanoiaC4Cipher.hkdfSha512Expand(
+      ikm = bobRawSecret,
+      salt = "Baynana-C4-2048-E2EE-v2".toByteArray(Charsets.UTF_8),
+      info = ordered,
+      length = com.example.core.crypto.ParanoiaC4Cipher.MASTER_KEY_BYTES
+    )
+
+    val serverSocket = java.net.ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
+    val storedItems = java.util.concurrent.CopyOnWriteArrayList<org.json.JSONObject>()
+    val expectedToken = "Bearer relay_secret_token"
+    val running = java.util.concurrent.atomic.AtomicBoolean(true)
+
+    val serverThread = Thread {
+      while (running.get() && !serverSocket.isClosed) {
+        val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+        runCatching {
+          client.use { sock ->
+            val inp = sock.getInputStream()
+            val reader = java.io.BufferedInputStream(inp)
+            val headerBuf = java.io.ByteArrayOutputStream()
+            var prev4 = 0
+            while (true) {
+              val b = reader.read()
+              if (b == -1) break
+              headerBuf.write(b)
+              prev4 = ((prev4 shl 8) or (b and 0xFF))
+              if (prev4 == 0x0D0A0D0A) break
+            }
+            val headerText = headerBuf.toString(Charsets.UTF_8.name())
+            val lines = headerText.split("\r\n")
+            val reqLine = lines.firstOrNull().orEmpty().split(" ")
+            val method = reqLine.getOrNull(0).orEmpty()
+            val pathWithQuery = reqLine.getOrNull(1).orEmpty()
+            val headers = lines.drop(1).mapNotNull { line ->
+              val idx = line.indexOf(':')
+              if (idx > 0) line.substring(0, idx).trim().lowercase() to line.substring(idx + 1).trim() else null
+            }.toMap()
+            val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            val bodyBytes = ByteArray(contentLength)
+            var off = 0
+            while (off < contentLength) {
+              val r = reader.read(bodyBytes, off, contentLength - off)
+              if (r == -1) break
+              off += r
+            }
+            val bodyStr = String(bodyBytes, 0, off, Charsets.UTF_8)
+            val authOk = headers["authorization"] == expectedToken
+
+            val (status, respJson) = if (!authOk) {
+              "401 Unauthorized" to """{"error":"unauthorized"}"""
+            } else if (method == "GET" && pathWithQuery.startsWith("/api/v1/relay/health")) {
+              "200 OK" to """{"ok":true}"""
+            } else if (method == "POST" && pathWithQuery == "/api/v1/relay/push") {
+              storedItems.add(org.json.JSONObject(bodyStr))
+              "200 OK" to """{"ok":true}"""
+            } else if (method == "GET" && pathWithQuery.startsWith("/api/v1/relay/pull")) {
+              val arr = org.json.JSONArray()
+              storedItems.forEach { arr.put(it) }
+              "200 OK" to org.json.JSONObject().put("items", arr).toString()
+            } else if (method == "POST" && pathWithQuery == "/api/v1/relay/ack") {
+              val ackObj = org.json.JSONObject(bodyStr)
+              val ids = ackObj.getJSONArray("ids")
+              val ackSet = (0 until ids.length()).map { ids.getString(it) }.toSet()
+              storedItems.removeAll { it.getString("id") in ackSet }
+              "200 OK" to """{"ok":true}"""
+            } else {
+              "404 Not Found" to """{"error":"not_found"}"""
+            }
+
+            val respBytes = respJson.toByteArray(Charsets.UTF_8)
+            val respHeader = "HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${respBytes.size}\r\nConnection: close\r\n\r\n"
+            sock.getOutputStream().apply {
+              write(respHeader.toByteArray(Charsets.US_ASCII))
+              write(respBytes)
+              flush()
+            }
+          }
+        }
+      }
+    }
+    serverThread.start()
+
+    try {
+      val baseUrl = "http://127.0.0.1:${serverSocket.localPort}"
+      val token = "relay_secret_token"
+
+      val healthFail = com.example.core.p2p.PrivateRelayClient.checkHealth(baseUrl, "wrong_token")
+      assertTrue(healthFail.isFailure)
+
+      val healthOk = com.example.core.p2p.PrivateRelayClient.checkHealth(baseUrl, token)
+      assertTrue(healthOk.isSuccess)
+
+      val mailboxId = aliceCrypto.computeRelayMailboxId(bobPub)
+      val aliceTag = aliceCrypto.computeRelayTag(alicePub)
+      val bobTag = aliceCrypto.computeRelayTag(bobPub)
+
+      val secretMessage = "بحبك يا شريكي — رسالة سرية حتى والموبايل مقفول"
+      val ciphertext = aliceCrypto.encryptString(secretMessage, aliceSessionKey)
+      assertFalse("Ciphertext must never expose plaintext", ciphertext.contains("رسالة سرية"))
+
+      val pushed = com.example.core.p2p.PrivateRelayClient.pushEnvelope(
+        rawBaseUrl = baseUrl,
+        authToken = token,
+        envelope = com.example.core.p2p.RelayPushEnvelope(
+          id = "env_1",
+          mailboxId = mailboxId,
+          senderTag = aliceTag,
+          recipientTag = bobTag,
+          encryptedPayload = ciphertext,
+          createdAt = 1_700_000_000_000L
+        )
+      )
+      assertTrue(pushed)
+      assertEquals(1, storedItems.size)
+      assertFalse("Relay store must not contain plaintext", storedItems.first().toString().contains("رسالة سرية"))
+
+      val pulled = com.example.core.p2p.PrivateRelayClient.pullEnvelopes(
+        rawBaseUrl = baseUrl,
+        authToken = token,
+        mailboxId = mailboxId,
+        recipientTag = bobTag
+      )
+      assertEquals(1, pulled.size)
+      val decrypted = String(
+        com.example.core.crypto.ParanoiaC4Cipher.decryptC42048(
+          android.util.Base64.decode(pulled.first().encryptedPayload, android.util.Base64.NO_WRAP),
+          bobSessionKey
+        ),
+        Charsets.UTF_8
+      )
+      assertEquals(secretMessage, decrypted)
+
+      val acked = com.example.core.p2p.PrivateRelayClient.ackEnvelopes(
+        rawBaseUrl = baseUrl,
+        authToken = token,
+        mailboxId = mailboxId,
+        recipientTag = bobTag,
+        ids = listOf("env_1")
+      )
+      assertTrue(acked)
+      assertTrue("Relay queue must be empty after ack", storedItems.isEmpty())
+    } finally {
+      running.set(false)
+      runCatching { serverSocket.close() }
+      serverThread.join(1000)
+    }
+  }
+
+  @Test
+  fun `encrypted app backup exports and restores complete chat history including media batches edits and settings`(): Unit = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.example.data.db.BaynanaDatabase::class.java
+    ).allowMainThreadQueries().build()
+    val prefs = AppPreferencesStore(context)
+    prefs.clearAllData()
+    val crypto = CryptoManager(context)
+    val backupManager = com.example.data.backup.BackupAndTransferManager(context, db, prefs, crypto)
+
+    val tempDir = java.io.File(context.cacheDir, "backup_test_${System.nanoTime()}").apply { mkdirs() }
+    val backupFile = java.io.File(tempDir, "full_app.baynana")
+    val coverFile = java.io.File(tempDir, "cover_src.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4, 5)) }
+    val batchPhotoFile = java.io.File(tempDir, "batch_photo.jpg").apply { writeBytes(byteArrayOf(10, 20, 30, 40)) }
+    val batchVideoFile = java.io.File(tempDir, "batch_video.mp4").apply { writeBytes(byteArrayOf(50, 60, 70, 80)) }
+    val memPhotoFile = java.io.File(tempDir, "memory_photo.jpg").apply { writeBytes(byteArrayOf(9, 8, 7, 6)) }
+
+    try {
+      prefs.updateMyProfile(
+        displayName = "Omar",
+        myNickname = "Omari",
+        age = 27,
+        governorate = "القاهرة",
+        city = "المعادي",
+        mood = "🥰",
+        statusMessage = "مبسوط بوجودك",
+        statusEmoji = "✨",
+        gender = "M",
+        partnerCustomNickname = "حبيبتي",
+        weather = "☀️",
+        locationLabel = "المعادي، القاهرة",
+        birthdayEpochDay = 10000L,
+        socialLinks = emptyList(),
+        avatarPath = null
+      )
+      prefs.addHomeCoverEntry(
+        com.example.data.prefs.HomeCoverEntry(id = "cov_1", path = coverFile.absolutePath, addedBy = "ME")
+      )
+      prefs.setFloatingHomeHearts(true)
+      prefs.setSoundEffectsEnabled(false)
+
+      db.chatDao().upsert(
+        com.example.data.db.ChatMessageEntity(
+          id = "msg_text_1",
+          senderId = "ME",
+          msgType = "TEXT",
+          text = "Edited favorite text",
+          isFavorite = true,
+          isEdited = true,
+          editedAt = 1_700_000_555_000L,
+          status = "READ",
+          epochDay = 20500L,
+          createdAt = 1_700_000_000_000L
+        )
+      )
+      val batchJson = com.example.core.chat.ChatMediaBatchUtils.serializeAttachments(
+        listOf(
+          com.example.core.chat.ChatMediaAttachment(
+            id = "att_p1",
+            localPath = batchPhotoFile.absolutePath,
+            mediaName = "batch_photo.jpg",
+            isVideo = false
+          ),
+          com.example.core.chat.ChatMediaAttachment(
+            id = "att_v1",
+            localPath = batchVideoFile.absolutePath,
+            mediaName = "batch_video.mp4",
+            isVideo = true
+          )
+        )
+      )
+      db.chatDao().upsert(
+        com.example.data.db.ChatMessageEntity(
+          id = "msg_batch_1",
+          senderId = "PARTNER",
+          msgType = "MEDIA_BATCH",
+          text = "Trip shots",
+          localFilePath = batchPhotoFile.absolutePath,
+          mediaName = "batch_photo.jpg",
+          mediaItemsJson = batchJson,
+          isFavorite = true,
+          status = "READ",
+          epochDay = 20501L,
+          createdAt = 1_700_000_100_000L
+        )
+      )
+      db.memoryPhotoDao().upsert(
+        com.example.data.db.MemoryPhotoEntity(
+          id = "mem_1",
+          storyDateEpochDay = 20501L,
+          albumName = "Dates",
+          caption = "Coffee together",
+          localImagePath = memPhotoFile.absolutePath,
+          isFavorite = true,
+          createdAt = 1_700_000_200_000L,
+          updatedAt = 1_700_000_200_000L
+        )
+      )
+      db.albumDao().upsert(
+        com.example.data.db.AlbumEntity(id = "alb_1", name = "Dates", coverPath = null, updatedAt = 1_700_000_200_000L)
+      )
+      db.loveLetterDao().upsert(
+        com.example.data.db.LoveLetterEntity(
+          id = "let_1",
+          senderId = "ME",
+          senderName = "Omar",
+          title = "Always",
+          body = "Forever yours",
+          stationeryId = "rose",
+          musicTrackId = "piano",
+          deliverAt = 1_700_000_300_000L,
+          isOpened = true,
+          createdAt = 1_700_000_300_000L
+        )
+      )
+      db.sharedNoteDao().upsert(
+        com.example.data.db.SharedNoteEntity(
+          id = "note_1",
+          title = "Wish list",
+          content = "Alexandria trip",
+          mode = "TOGETHER",
+          authorId = "ME",
+          displayEpochDay = 20501L,
+          isFavorite = true,
+          updatedAt = 1_700_000_400_000L
+        )
+      )
+      db.calendarDao().upsert(
+        com.example.data.db.CalendarItemEntity(
+          id = "cal_1",
+          kind = "SPECIAL_DAY",
+          title = "Anniversary",
+          notes = "First day",
+          epochDay = 20100L,
+          showOnHome = true,
+          updatedAt = 1_700_000_400_000L
+        )
+      )
+      db.notificationDao().insert(
+        com.example.data.db.ActivityNotificationEntity(
+          id = "notif_1",
+          kind = "HEART",
+          titleAr = "نبضة حب",
+          titleEn = "Heart pulse",
+          bodyAr = "بعتلك قلب",
+          bodyEn = "Sent you a heart",
+          isRead = false,
+          createdAt = 1_700_000_500_000L
+        )
+      )
+
+      val backupUri = android.net.Uri.fromFile(backupFile)
+      val exported = backupManager.exportEncryptedArchive(backupUri, "SecretPass#2026")
+      assertTrue("Encrypted app archive export must succeed", exported)
+      assertTrue("Backup archive file must be non-empty", backupFile.length() > 100L)
+
+      // Wipe DB, preferences, and original media files before restoring
+      db.clearAllTables()
+      prefs.clearAllData()
+      coverFile.delete()
+      batchPhotoFile.delete()
+      batchVideoFile.delete()
+      memPhotoFile.delete()
+
+      val wrongPassCount = backupManager.importEncryptedArchive(backupUri, "WrongPass")
+      assertEquals(-1, wrongPassCount)
+
+      val importedCount = backupManager.importEncryptedArchive(backupUri, "SecretPass#2026")
+      assertEquals(8, importedCount) // 2 msgs + 1 mem + 1 album + 1 letter + 1 note + 1 cal + 1 notif
+
+      val restoredSettings = prefs.settingsFlow.first()
+      assertEquals("Omar", restoredSettings.myDisplayName)
+      assertEquals("✨", restoredSettings.myStatusEmoji)
+      assertEquals("حبيبتي", restoredSettings.partnerCustomNickname)
+      assertTrue(restoredSettings.floatingHomeHeartsEnabled)
+      assertFalse(restoredSettings.soundEffectsEnabled)
+      assertEquals(1, restoredSettings.homeCoverGallery.size)
+      assertTrue(java.io.File(restoredSettings.homeCoverGallery.first().path).exists())
+
+      val restoredTextMsg = db.chatDao().getById("msg_text_1")
+      assertNotNull(restoredTextMsg)
+      assertEquals("Edited favorite text", restoredTextMsg!!.text)
+      assertTrue(restoredTextMsg.isFavorite)
+      assertTrue(restoredTextMsg.isEdited)
+      assertEquals(1_700_000_555_000L, restoredTextMsg.editedAt)
+
+      val restoredBatchMsg = db.chatDao().getById("msg_batch_1")
+      assertNotNull(restoredBatchMsg)
+      val restoredAtts = com.example.core.chat.ChatMediaBatchUtils.parseAttachments(restoredBatchMsg!!.mediaItemsJson)
+      assertEquals(2, restoredAtts.size)
+      assertFalse(restoredAtts[0].isVideo)
+      assertTrue(restoredAtts[1].isVideo)
+      assertEquals(byteArrayOf(10, 20, 30, 40).toList(), java.io.File(restoredAtts[0].localPath).readBytes().toList())
+      assertEquals(byteArrayOf(50, 60, 70, 80).toList(), java.io.File(restoredAtts[1].localPath).readBytes().toList())
+
+      val restoredNotifs = db.notificationDao().getAllNotifications()
+      assertEquals(1, restoredNotifs.size)
+      assertEquals("notif_1", restoredNotifs.first().id)
+
+      val restoredMemories = db.memoryPhotoDao().getAllMemories()
+      assertEquals(1, restoredMemories.size)
+      assertTrue(java.io.File(restoredMemories.first().localImagePath).exists())
+    } finally {
+      db.close()
+      tempDir.deleteRecursively()
+    }
   }
 }
 

@@ -203,6 +203,9 @@ interface NotificationDao {
     @Query("SELECT * FROM activity_notifications ORDER BY createdAt DESC LIMIT 50")
     fun observeNotifications(): Flow<List<ActivityNotificationEntity>>
 
+    @Query("SELECT * FROM activity_notifications ORDER BY createdAt DESC")
+    suspend fun getAllNotifications(): List<ActivityNotificationEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(item: ActivityNotificationEntity)
 

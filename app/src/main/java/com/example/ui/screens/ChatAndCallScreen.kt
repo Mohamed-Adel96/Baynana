@@ -13,7 +13,6 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import com.example.core.time.EpochDayUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -53,6 +52,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -172,9 +172,11 @@ import com.example.ui.components.BaynanaTabRow
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.EqualWidthDialogActionRow
+import com.example.ui.components.ImmersiveDialogWindowEffect
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
+import com.example.ui.components.rememberSafeMultiMediaPicker
 import com.example.ui.i18n.AppStrings
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.stickers.AnimatedRomanticStickerView
@@ -297,24 +299,24 @@ fun ChatScreen(
         }
     }
 
-    val mediaBatchPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(12)
+    val openMediaBatchPicker = rememberSafeMultiMediaPicker(
+        allowVideo = true,
+        maxItems = 12,
+        noPickerAppMessage = if (isArabic) "لا يوجد تطبيق معرض لاختيار الصور أو الفيديوهات" else "No gallery app available"
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            coroutineScope.launch {
-                val copied = uris.mapNotNull { uri ->
-                    val isVid = ChatMediaBatchUtils.isVideoUri(context, uri)
-                    val path = onCopyChatDraftMedia(uri, isVid) ?: return@mapNotNull null
-                    DraftChatMediaItem(
-                        id = UUID.randomUUID().toString(),
-                        localPath = path,
-                        isVideo = isVid
-                    )
-                }
-                if (copied.isNotEmpty()) {
-                    draftBatchItems = draftBatchItems + copied
-                    showBatchComposer = true
-                }
+        coroutineScope.launch {
+            val copied = uris.mapNotNull { uri ->
+                val isVid = ChatMediaBatchUtils.isVideoUri(context, uri)
+                val path = onCopyChatDraftMedia(uri, isVid) ?: return@mapNotNull null
+                DraftChatMediaItem(
+                    id = UUID.randomUUID().toString(),
+                    localPath = path,
+                    isVideo = isVid
+                )
+            }
+            if (copied.isNotEmpty()) {
+                draftBatchItems = draftBatchItems + copied
+                showBatchComposer = true
             }
         }
     }
@@ -1132,9 +1134,7 @@ fun ChatScreen(
                         onClick = {
                             showPlusActions = false
                             draftBatchItems = emptyList()
-                            mediaBatchPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
+                            openMediaBatchPicker()
                         },
                         modifier = Modifier.testTag("chat_media_picker_button")
                     ) {
@@ -1873,9 +1873,7 @@ fun ChatScreen(
                 if (remaining.isEmpty()) showBatchComposer = false
             },
             onAddMore = {
-                mediaBatchPicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                )
+                openMediaBatchPicker()
             },
             onPreviewVideo = { path ->
                 playingVideoIsPartner = false
@@ -1955,7 +1953,7 @@ fun ChatScreen(
                     isDay,
                     isArabic
                 ),
-                conditionText = settings.partnerWeatherCondition,
+                conditionText = EgyptLocationsCatalog.localizeWeatherCondition(settings.partnerWeatherCondition, isArabic),
                 statusMessage = settings.partnerStatusMessage,
                 statusEmoji = settings.partnerStatusEmoji,
                 gender = settings.partnerGender,
@@ -1981,7 +1979,7 @@ fun ChatScreen(
         } else {
             val localizedLoc = remember(settings.myLocationLabel, settings.myCity, settings.myGovernorate, isArabic) {
                 val raw = settings.myLocationLabel.ifBlank {
-                    listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+                    listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString(", ")
                 }
                 EgyptLocationsCatalog.localizeLocationLabel(raw, settings.myGovernorate, settings.myCity, isArabic)
             }
@@ -2001,7 +1999,7 @@ fun ChatScreen(
                     isDay,
                     isArabic
                 ),
-                conditionText = settings.myWeatherCondition,
+                conditionText = EgyptLocationsCatalog.localizeWeatherCondition(settings.myWeatherCondition, isArabic),
                 statusMessage = settings.myStatusMessage,
                 statusEmoji = settings.myStatusEmoji,
                 gender = settings.myGender,
@@ -2042,11 +2040,16 @@ fun ChatScreen(
                             showPartnerCallTypeDialog = false
                             onStartVoiceCall()
                         },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.callVoiceAnsweredLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            strings.callVoiceAnsweredLabel,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Button(
                         onClick = {
@@ -2054,11 +2057,16 @@ fun ChatScreen(
                             showPartnerCallTypeDialog = false
                             onStartVideoCall()
                         },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.videoCallBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            strings.videoCallBtn,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             },
@@ -2794,13 +2802,21 @@ private fun BatchMediaComposerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ImmersiveDialogWindowEffect()
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars)
+            ) {
                 Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -3009,13 +3025,21 @@ fun BatchMediaViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ImmersiveDialogWindowEffect()
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars)
+            ) {
                 Surface(
                     tonalElevation = 4.dp,
                     color = if (selectionMode) {

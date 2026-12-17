@@ -791,7 +791,10 @@ fun ChatFavoritesScreen(
                     isDay,
                     isArabic
                 ),
-                conditionText = settings.partnerWeatherCondition,
+                conditionText = EgyptLocationsCatalog.localizeWeatherCondition(
+                    settings.partnerWeatherCondition,
+                    isArabic
+                ),
                 statusMessage = settings.partnerStatusMessage,
                 statusEmoji = settings.partnerStatusEmoji,
                 gender = settings.partnerGender,
@@ -817,7 +820,7 @@ fun ChatFavoritesScreen(
         } else {
             val localizedLoc = remember(settings.myLocationLabel, settings.myCity, settings.myGovernorate, isArabic) {
                 val raw = settings.myLocationLabel.ifBlank {
-                    listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+                    listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString(", ")
                 }
                 EgyptLocationsCatalog.localizeLocationLabel(raw, settings.myGovernorate, settings.myCity, isArabic)
             }
@@ -837,7 +840,10 @@ fun ChatFavoritesScreen(
                     isDay,
                     isArabic
                 ),
-                conditionText = settings.myWeatherCondition,
+                conditionText = EgyptLocationsCatalog.localizeWeatherCondition(
+                    settings.myWeatherCondition,
+                    isArabic
+                ),
                 statusMessage = settings.myStatusMessage,
                 statusEmoji = settings.myStatusEmoji,
                 gender = settings.myGender,
@@ -882,7 +888,12 @@ fun ChatFavoritesScreen(
                     ) {
                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.callVoiceAnsweredLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            strings.callVoiceAnsweredLabel,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
                     }
                     Button(
                         onClick = {
@@ -894,7 +905,12 @@ fun ChatFavoritesScreen(
                     ) {
                         Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.videoCallBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            strings.videoCallBtn,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
                     }
                 }
             },

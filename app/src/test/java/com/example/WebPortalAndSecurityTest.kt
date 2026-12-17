@@ -145,6 +145,7 @@ class WebPortalAndSecurityTest {
         assertTrue(homeRes.second.contains("profileSubResources"))
         assertTrue(homeRes.second.contains("hubBtnAbout"))
         assertTrue(homeRes.second.contains("profileSubAbout"))
+        assertTrue(homeRes.second.contains("aboutAppDescTxt"))
         assertTrue(homeRes.second.contains("lightboxVidSpeedSelect"))
         assertTrue(homeRes.second.contains("lightboxVidLoopBtn"))
         assertTrue(homeRes.second.contains("chatFavSelectedBtn"))
@@ -158,6 +159,12 @@ class WebPortalAndSecurityTest {
         assertTrue(homeRes.second.contains("memChooseAlbumModal"))
         assertTrue(homeRes.second.contains("memPickFromStoryModal"))
         assertTrue(homeRes.second.contains("memBatchCommentModal"))
+        val homeTabSlice = homeRes.second.substringAfter("id=\"tabHome\"").substringBefore("id=\"tabNotifications\"")
+        assertFalse("Status card must be removed from Home tab", homeTabSlice.contains("quickStatusForm"))
+        assertFalse("Status emoji drawer must be removed from Home tab", homeTabSlice.contains("webEmojiDrawer"))
+        val profileAccountSlice = homeRes.second.substringAfter("id=\"profileViewAccount\"").substringBefore("id=\"profileViewHub\"")
+        assertTrue("Status card must live in My Account edit view", profileAccountSlice.contains("quickStatusForm"))
+        assertTrue("Status emoji drawer must live in My Account edit view", profileAccountSlice.contains("webEmojiDrawer"))
         assertFalse("Single photo choice modal must be removed", homeRes.second.contains("memSinglePhotoChoiceModal"))
         assertFalse("Memory album input must be removed", homeRes.second.contains("memAlbumInput"))
         assertFalse("Memory meta album select must be removed", homeRes.second.contains("memMetaAlbumSelect"))
@@ -241,6 +248,9 @@ class WebPortalAndSecurityTest {
         assertTrue(stateJson.has("alertSettings"))
         assertTrue(stateJson.has("deviceInfo"))
         assertTrue(stateJson.has("appVersion"))
+        assertTrue(stateJson.optString("aboutAppDescription").isNotBlank())
+        assertEquals(1, stateJson.getJSONArray("availableHolidayCountries").length())
+        assertEquals("EG", stateJson.getJSONArray("availableHolidayCountries").getJSONObject(0).getString("code"))
         assertTrue(stateJson.getJSONObject("me").has("gender"))
         assertTrue(stateJson.getJSONObject("partner").has("customNickname"))
 
@@ -378,14 +388,22 @@ class WebPortalAndSecurityTest {
             assertEquals("My Love", capturedPartnerNick)
 
             assertEquals(
-                200,
+                400,
                 httpPostJson(
                     "$baseUrl/api/calendar/holidays",
                     JSONObject().put("countryCode", "SA").toString(),
                     bearerToken = token
                 ).first
             )
-            assertEquals("SA", capturedCountry)
+            assertEquals(
+                200,
+                httpPostJson(
+                    "$baseUrl/api/calendar/holidays",
+                    JSONObject().put("countryCode", "EG").toString(),
+                    bearerToken = token
+                ).first
+            )
+            assertEquals("EG", capturedCountry)
 
             assertEquals(
                 200,

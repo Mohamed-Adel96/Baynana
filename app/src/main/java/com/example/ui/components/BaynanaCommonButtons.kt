@@ -65,16 +65,15 @@ fun CircularCancelButton(
         shape = CircleShape,
         border = BorderStroke(1.3.dp, borderColor),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         modifier = modifier
             .padding(horizontal = 4.dp)
-            .defaultMinSize(minWidth = 108.dp, minHeight = 44.dp)
-            .height(44.dp)
+            .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
     ) {
         Text(
             text = text,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -96,16 +95,15 @@ fun CircularConfirmButton(
         enabled = enabled,
         shape = CircleShape,
         colors = colors,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         modifier = modifier
             .padding(horizontal = 4.dp)
-            .defaultMinSize(minWidth = 108.dp, minHeight = 44.dp)
-            .height(44.dp)
+            .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
     ) {
         Text(
             text = text,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -125,6 +123,7 @@ fun EqualWidthDialogActionRow(
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth()
     ) {
         OutlinedButton(
@@ -132,17 +131,16 @@ fun EqualWidthDialogActionRow(
             shape = CircleShape,
             border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier
                 .weight(1f)
                 .defaultMinSize(minHeight = 44.dp)
-                .height(44.dp)
                 .then(if (cancelTag != null) Modifier.testTag(cancelTag) else Modifier)
         ) {
             Text(
                 text = cancelText,
-                maxLines = 1,
-                softWrap = false,
+                maxLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -151,17 +149,16 @@ fun EqualWidthDialogActionRow(
             enabled = confirmEnabled,
             shape = CircleShape,
             colors = confirmColors,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier
                 .weight(1f)
                 .defaultMinSize(minHeight = 44.dp)
-                .height(44.dp)
                 .then(if (confirmTag != null) Modifier.testTag(confirmTag) else Modifier)
         ) {
             Text(
                 text = confirmText,
-                maxLines = 1,
-                softWrap = false,
+                maxLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -207,15 +204,16 @@ fun BaynanaTabRow(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .then(tagModifier)
-                            .clickable(role = Role.Tab) { onSelectTab(idx) },
+                            .clickable(role = Role.Tab) { onSelectTab(idx) }
+                            .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp)
                         ) {
                             if (icon != null) {
                                 Icon(
@@ -224,11 +222,12 @@ fun BaynanaTabRow(
                                     tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(5.dp))
                             }
                             Text(
                                 text = title,
-                                maxLines = 1,
+                                maxLines = 2,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 overflow = TextOverflow.Ellipsis,
                                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelLarge.copy(

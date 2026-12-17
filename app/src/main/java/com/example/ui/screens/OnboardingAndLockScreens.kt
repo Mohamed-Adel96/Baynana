@@ -25,7 +25,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -74,6 +73,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cake
@@ -85,6 +86,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
@@ -185,6 +187,7 @@ import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
+import com.example.ui.components.rememberSafeSingleImagePicker
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import com.example.ui.theme.SoftSageOnline
@@ -488,6 +491,7 @@ fun SplashLaunchScreen(strings: AppStrings) {
 
 private enum class WalkthroughArt {
     CHAT_CALLS,
+    HOME_SPACE,
     LETTERS_MEMORIES,
     CALENDAR_NOTES,
     SECURITY_WEB
@@ -545,6 +549,7 @@ private fun WalkthroughHeartLogoIllustration(art: WalkthroughArt) {
     val colors = MaterialTheme.colorScheme
     val (mainIcon, badgeIcon) = when (art) {
         WalkthroughArt.CHAT_CALLS -> Icons.AutoMirrored.Filled.Chat to Icons.Default.Wifi
+        WalkthroughArt.HOME_SPACE -> Icons.Default.Home to Icons.Default.Favorite
         WalkthroughArt.LETTERS_MEMORIES -> Icons.Default.PhotoLibrary to Icons.Default.Favorite
         WalkthroughArt.CALENDAR_NOTES -> Icons.Default.CalendarMonth to Icons.Default.Cake
         WalkthroughArt.SECURITY_WEB -> Icons.Default.Shield to Icons.Default.Computer
@@ -672,25 +677,32 @@ fun OnboardingWalkthroughScreen(
         listOf(
             WalkthroughSlide(
                 art = WalkthroughArt.CHAT_CALLS,
-                titleAr = "شات ومكالمات مجانية بدون نت",
-                titleEn = "Offline Chat & Voice Calls",
-                descAr = "اتكلموا سوا على نفس الواي فاي أو عن بُعد عبر ZeroTier، وابعتوا فويس نوت، صور، فيديوهات، وسيلفي متحرك GIF من غير أي اشتراكات.",
-                descEn = "Chat and talk over local Wi-Fi or ZeroTier with voice notes, photos, videos, and GIF selfies—zero fees."
+                titleAr = "شات ومكالمات مشفرة بخصوصية تامة",
+                titleEn = "Encrypted Chat, Calls & Screen Share",
+                descAr = "اتكلموا سوا على نفس الواي فاي أو عبر ZeroTier أو بالوسيط الخاص الاختياري لو جهاز الشريك مقفول، مع رسائل صوتية، صور، فيديوهات، سيلفي متحرك GIF، ومكالمات صوت وفيديو ومشاركة شاشة.",
+                descEn = "Chat and call over local Wi-Fi, ZeroTier, or the optional Private Relay when your partner is offline—with voice notes, photos, videos, GIF selfies, and screen sharing."
+            ),
+            WalkthroughSlide(
+                art = WalkthroughArt.HOME_SPACE,
+                titleAr = "شاشة رئيسية حية ليكم لوحدكم",
+                titleEn = "Living Home Screen & Live Status",
+                descAr = "زّينوا الرئيسية بألبوم صور الخلفية مع قلوب متحركة ناعمة، وشوفوا الطقس والمكان وحالة كل واحد فيكم وعدّاد الأيام المميزة مباشرة.",
+                descEn = "Personalize Home with shared cover photos and floating hearts, and see live weather, location, status moods, and pinned day counters together."
             ),
             WalkthroughSlide(
                 art = WalkthroughArt.LETTERS_MEMORIES,
-                titleAr = "ذكرياتكم وجوابات الحب",
-                titleEn = "Stories, Albums & Love Letters",
-                descAr = "احفظوا صوركم وفيديوهاتكم في القصة والألبومات، وابعتوا جوابات حب مع موسيقى هادية وميعاد فتح متأجل.",
-                descEn = "Organize photos and videos in Story & Albums, and send scheduled love letters with ambient music."
+                titleAr = "ذكرياتكم ومحرر الصور وجوابات الحب",
+                titleEn = "Memories, Photo Editor & Love Letters",
+                descAr = "رتّبوا صوركم وفيديوهاتكم في القصة والألبومات، عدّلوا الصور بالنصوص والإطارات الدائرية والملصقات، واستمتعوا بمشغل فيديو كامل وجوابات حب مؤجلة.",
+                descEn = "Organize photos and videos in Story & Albums, decorate photos with rounded text frames and stickers, watch full-screen videos, and send scheduled love letters."
             ),
             CalendarSlide(),
             WalkthroughSlide(
                 art = WalkthroughArt.SECURITY_WEB,
-                titleAr = "تشفير تام ومتصفح للكمبيوتر",
-                titleEn = "Paranoia C4 E2EE & Desktop Access",
-                descAr = "تشفير 2048-bit مع كود تحقق 15 رقم وقفل بالبصمة ونسخ احتياطي مشفر — وكمان فتح التطبيق من متصفح الكمبيوتر بكود 5 أرقام.",
-                descEn = "2048-bit end-to-end encryption, 15-digit verification, biometrics, encrypted backups, plus PIN-approved Computer Browser Mode."
+                titleAr = "متصفح الموبايل ونسخ احتياطي مشفر",
+                titleEn = "Mobile Browser Portal & Encrypted Backups",
+                descAr = "تشفير 2048-bit مع كود تحقق 15 رقم وبصمة ونسخ احتياطي مشفر .baynana، مع فتح المساحة من متصفح الموبايل عبر QR وموارد لبناء الأسرة المصرية.",
+                descEn = "2048-bit E2EE with 15-digit verification, biometric lock, encrypted .baynana backups, QR-secured Mobile Browser Mode, and Egyptian family resources."
             )
         )
     }
@@ -728,19 +740,20 @@ fun OnboardingWalkthroughScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
                 WalkthroughHeartLogoIllustration(art = slide.art)
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(24.dp))
                 Text(
                     text = if (isArabic) slide.titleAr else slide.titleEn,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (isArabic) slide.descAr else slide.descEn,
                     style = MaterialTheme.typography.bodyLarge,
@@ -807,12 +820,13 @@ fun OnboardingWalkthroughScreen(
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .defaultMinSize(minHeight = 54.dp)
                     .testTag("onboarding_next_or_start_button")
             ) {
                 Text(
                     text = if (isLast) strings.startSpaceBtn else strings.nextBtn,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -822,10 +836,10 @@ fun OnboardingWalkthroughScreen(
 
 private fun CalendarSlide() = WalkthroughSlide(
     art = WalkthroughArt.CALENDAR_NOTES,
-    titleAr = "تقويمكم والأيام المميزة",
-    titleEn = "Shared Calendar & Milestones",
-    descAr = "احسبوا أيامكم سوا من أول يوم، والعد التنازلي للمناسبات وأعياد الميلاد مع ملاحظاتكم المشتركة.",
-    descEn = "Track Day 1 milestones, anniversaries, birthdays, countdowns, and shared notes together."
+    titleAr = "التقويم والمناسبات والأعياد المصرية",
+    titleEn = "Calendar, Milestones & Egyptian Holidays",
+    descAr = "احسبوا أيامكم سوا ومضاعفات الـ 100 يوم، وثبّتوا أي مناسبة على الرئيسية مع الأعياد والمناسبات المصرية الرسمية وعيدي الحب والملاحظات المشتركة.",
+    descEn = "Track Day 1 milestones, 100-day anniversaries, pinned countdowns, official Egyptian holidays plus Valentine's dates, and shared notes."
 )
 
 @Composable
@@ -1048,8 +1062,7 @@ fun OnboardingChoiceScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
-                        .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
-                        .height(44.dp),
+                        .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp),
                     onClick = {
                         errorMessage = null
                         isImporting = true
@@ -1114,10 +1127,10 @@ fun ProfileSetupScreen(
 
     var avatarUri by remember { mutableStateOf<Uri?>(null) }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
+    val openAvatarPhotoPicker = rememberSafeSingleImagePicker(
+        noPickerAppMessage = if (isArabic) "لا يوجد تطبيق معرض لاختيار الصورة" else "No gallery app available to pick a photo"
     ) { uri ->
-        if (uri != null) avatarUri = uri
+        avatarUri = uri
     }
 
     Box(
@@ -1154,9 +1167,7 @@ fun ProfileSetupScreen(
                         .background(MaterialTheme.colorScheme.primaryContainer)
                         .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
                         .clickable {
-                            photoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            openAvatarPhotoPicker()
                         }
                         .testTag("setup_avatar_circle"),
                     contentAlignment = Alignment.Center
@@ -1589,10 +1600,19 @@ fun PairingSuccessHeartsScreen(
         initialValue = 0.90f,
         targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
-            animation = tween(720, easing = FastOutSlowInEasing),
+            animation = tween(700, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "paired_heartbeat"
+    )
+    val arrowShiftPx by pulseTransition.animateFloat(
+        initialValue = -2f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "paired_arrow_shift"
     )
 
     val myAvatarFile = remember(myAvatarPath) {
@@ -1609,7 +1629,7 @@ fun PairingSuccessHeartsScreen(
         launch {
             scaleAnim.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 280f))
         }
-        delay(2100)
+        delay(2200)
         latestOnFinished()
     }
 
@@ -1632,74 +1652,151 @@ fun PairingSuccessHeartsScreen(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(28.dp)
+                .padding(horizontal = 16.dp, vertical = 28.dp)
                 .scale(scaleAnim.value)
                 .alpha(alphaAnim.value)
         ) {
-            // Forced physical LTR order: Partner photo on the Left, Heart in Center, My photo on the Right
+            // Forced physical LTR order: [Partner + Name] -> [Animated Baynana Logo (no bg)] <- [Me + Name]
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.testTag("pairing_success_couple_row")
                 ) {
-                    PairingSuccessAvatarBadge(
-                        name = partnerName,
-                        avatarFile = partnerAvatarFile,
-                        contentDesc = partnerName ?: strings.pairedSuccessTitle,
-                        modifier = Modifier.testTag("pairing_success_partner_avatar")
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.widthIn(min = 82.dp, max = 96.dp)
+                    ) {
+                        PairingSuccessAvatarBadge(
+                            name = partnerName,
+                            avatarFile = partnerAvatarFile,
+                            contentDesc = partnerName ?: strings.pairedSuccessTitle,
+                            modifier = Modifier.testTag("pairing_success_partner_avatar")
+                        )
+                        if (!partnerName.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = partnerName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("pairing_success_partner_name")
+                            )
+                        }
+                    }
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(56.dp)
-                            .scale(heartBeat)
-                            .shadow(6.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        HeartGlow.copy(alpha = 0.28f),
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    )
-                                )
-                            )
-                            .border(2.dp, HeartGlow, CircleShape)
-                            .testTag("pairing_success_center_heart")
+                            .height(82.dp)
+                            .width(22.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Favorite,
-                            contentDescription = strings.pairedSuccessTitle,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
                             tint = HeartGlow,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier
+                                .size(22.dp)
+                                .offset(x = arrowShiftPx.dp)
+                                .testTag("pairing_success_left_arrow")
                         )
                     }
 
-                    PairingSuccessAvatarBadge(
-                        name = myName,
-                        avatarFile = myAvatarFile,
-                        contentDesc = myName ?: strings.pairedSuccessTitle,
-                        modifier = Modifier.testTag("pairing_success_my_avatar")
-                    )
+                    // Background-free animated Baynana intertwined hearts logo
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(width = 68.dp, height = 82.dp)
+                            .scale(heartBeat)
+                            .testTag("pairing_success_center_logo")
+                    ) {
+                        val primaryLogoColor = HeartGlow
+                        val secondaryLogoColor = MaterialTheme.colorScheme.primary
+                        val overlapStrokeColor = MaterialTheme.colorScheme.background
+                        Canvas(modifier = Modifier.size(width = 64.dp, height = 58.dp)) {
+                            val mainW = size.width * 0.72f
+                            val mainH = size.height * 0.74f
+                            val mainPath = buildBaynanaLogoHeartPath(mainW, mainH)
+                            val accentW = size.width * 0.56f
+                            val accentH = size.height * 0.58f
+                            val accentPath = buildBaynanaLogoHeartPath(accentW, accentH)
+
+                            // Left romantic heart
+                            drawPath(
+                                path = mainPath,
+                                color = primaryLogoColor
+                            )
+                            // Right intertwined heart shifted diagonally down-right
+                            val offsetX = size.width - accentW
+                            val offsetY = size.height - accentH
+                            accentPath.translate(androidx.compose.ui.geometry.Offset(offsetX, offsetY))
+                            drawPath(
+                                path = accentPath,
+                                color = overlapStrokeColor,
+                                style = Stroke(
+                                    width = 3.dp.toPx(),
+                                    join = StrokeJoin.Round,
+                                    cap = StrokeCap.Round
+                                )
+                            )
+                            drawPath(
+                                path = accentPath,
+                                color = secondaryLogoColor
+                            )
+                        }
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(82.dp)
+                            .width(22.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            tint = HeartGlow,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .offset(x = (-arrowShiftPx).dp)
+                                .testTag("pairing_success_right_arrow")
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.widthIn(min = 82.dp, max = 96.dp)
+                    ) {
+                        PairingSuccessAvatarBadge(
+                            name = myName,
+                            avatarFile = myAvatarFile,
+                            contentDesc = myName ?: strings.pairedSuccessTitle,
+                            modifier = Modifier.testTag("pairing_success_my_avatar")
+                        )
+                        if (!myName.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = myName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("pairing_success_my_name")
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
             Text(
                 text = strings.pairedSuccessTitle,
                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center
             )
-            if (!partnerName.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = partnerName,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = HeartGlow,
-                    textAlign = TextAlign.Center
-                )
-            }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = strings.pairedSuccessSubtitle,
@@ -1721,7 +1818,7 @@ private fun PairingSuccessAvatarBadge(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(96.dp)
+            .size(82.dp)
             .shadow(8.dp, CircleShape)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.primaryContainer)
@@ -1739,7 +1836,7 @@ private fun PairingSuccessAvatarBadge(
             if (initial.isNotEmpty()) {
                 Text(
                     text = initial,
-                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             } else {
@@ -1747,7 +1844,7 @@ private fun PairingSuccessAvatarBadge(
                     imageVector = Icons.Default.Person,
                     contentDescription = contentDesc,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(38.dp)
                 )
             }
         }
@@ -1884,10 +1981,10 @@ fun AppLockScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("lock_unlock_button")
                     ) {
-                        Text(strings.unlockBtn)
+                        Text(strings.unlockBtn, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
 
@@ -1897,7 +1994,7 @@ fun AppLockScreen(
                         onClick = { triggerBiometric() },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("lock_biometric_button")
                     ) {
                         Icon(Icons.Default.Fingerprint, contentDescription = null)
@@ -2131,6 +2228,7 @@ private fun PairingContentBody(
     onUnpairPartner: (() -> Unit)?
 ) {
     val context = LocalContext.current
+    val isArabic = strings === com.example.ui.i18n.EgyptianArabicStrings
     val scope = rememberCoroutineScope()
     val themeColor = MaterialTheme.colorScheme.primary
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -2147,26 +2245,24 @@ private fun PairingContentBody(
         if (granted) showQrScanner = true
     }
 
-    val qrImagePickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
+    val openQrImagePicker = rememberSafeSingleImagePicker(
+        noPickerAppMessage = if (isArabic) "لا يوجد تطبيق معرض لاختيار صورة QR" else "No gallery app available to pick QR image"
     ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val decoded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.let { bmp ->
-                                QrCodeUtils.decodeQrFromBitmap(bmp)
-                            }
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.let { bmp ->
+                            QrCodeUtils.decodeQrFromBitmap(bmp)
                         }
-                    }.getOrNull()
-                }
-                if (!decoded.isNullOrBlank()) {
-                    if (onConnectByCode != null) onConnectByCode(decoded)
-                    else onQrScanned(decoded)
-                } else {
-                    Toast.makeText(context, strings.qrNotFoundInImageMsg, Toast.LENGTH_SHORT).show()
-                }
+                    }
+                }.getOrNull()
+            }
+            if (!decoded.isNullOrBlank()) {
+                if (onConnectByCode != null) onConnectByCode(decoded)
+                else onQrScanned(decoded)
+            } else {
+                Toast.makeText(context, strings.qrNotFoundInImageMsg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -2294,9 +2390,9 @@ private fun PairingContentBody(
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(62.dp)
+                                .defaultMinSize(minHeight = 62.dp)
                                 .clickable { selectedTab = idx }
-                                .padding(horizontal = 4.dp)
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
                                 .testTag("pairing_tab_$idx")
                         ) {
                             Icon(
@@ -2312,7 +2408,8 @@ private fun PairingContentBody(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (active) themeColor else themeColor.copy(alpha = 0.65f),
-                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -2650,10 +2747,9 @@ private fun PairingContentBody(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                qrImagePickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                openQrImagePicker()
                             },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("pairing_upload_qr_image_button")
@@ -2663,7 +2759,8 @@ private fun PairingContentBody(
                             Text(
                                 strings.uploadQrImageBtn,
                                 color = themeColor,
-                                maxLines = 1,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -2675,6 +2772,7 @@ private fun PairingContentBody(
                                 if (granted) showQrScanner = true
                                 else cameraPermLauncher.launch(Manifest.permission.CAMERA)
                             },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("pairing_scan_qr_camera_button")
@@ -2684,7 +2782,8 @@ private fun PairingContentBody(
                             Text(
                                 strings.scanPartnerQrBtn,
                                 color = themeColor,
-                                maxLines = 1,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

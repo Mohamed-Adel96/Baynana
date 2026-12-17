@@ -202,6 +202,46 @@ class CryptoManager(private val context: Context) {
         return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
     }
 
+    fun computeRelayMailboxId(partnerPublicKeyBase64: String): String {
+        val kp = getOrCreateIdentityKeyPair()
+        val partnerBytes = Base64.decode(partnerPublicKeyBase64, Base64.NO_WRAP)
+        val ordered = sortPairBytes(kp.public.encoded, partnerBytes)
+        val digest = MessageDigest.getInstance("SHA-256").digest(
+            "baynana-relay-mailbox:".toByteArray(Charsets.UTF_8) + ordered
+        )
+        return digest.joinToString("") { "%02x".format(it) }.take(32)
+    }
+
+    fun computeRelayTag(publicKeyBase64: String): String {
+        val bytes = Base64.decode(publicKeyBase64, Base64.NO_WRAP)
+        val digest = MessageDigest.getInstance("SHA-256").digest(
+            "baynana-relay-tag:".toByteArray(Charsets.UTF_8) + bytes
+        )
+        return digest.joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    @Synchronized
+    fun savePrivateRelayToken(token: String) {
+        val clean = token.trim()
+        prefs.edit {
+            if (clean.isEmpty()) {
+                remove(KEY_PRIVATE_RELAY_TOKEN_WRAPPED)
+            } else {
+                val wrapped = wrapWithKeystore(clean.toByteArray(Charsets.UTF_8))
+                putString(KEY_PRIVATE_RELAY_TOKEN_WRAPPED, Base64.encodeToString(wrapped, Base64.NO_WRAP))
+            }
+        }
+    }
+
+    @Synchronized
+    fun getPrivateRelayToken(): String {
+        val wrappedStr = prefs.getString(KEY_PRIVATE_RELAY_TOKEN_WRAPPED, null) ?: return ""
+        return runCatching {
+            val wrapped = Base64.decode(wrappedStr, Base64.NO_WRAP)
+            String(unwrapWithKeystore(wrapped), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+
     @Synchronized
     fun savePinHash(pin: String) {
         val salt = ByteArray(16)
@@ -435,5 +475,6 @@ class CryptoManager(private val context: Context) {
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_PIN_FAILED_COUNT = "pin_failed_count"
         private const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until"
+        private const val KEY_PRIVATE_RELAY_TOKEN_WRAPPED = "private_relay_token_wrapped"
     }
 }

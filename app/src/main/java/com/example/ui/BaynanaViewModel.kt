@@ -364,6 +364,45 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    fun getPrivateRelayToken(): String = crypto.getPrivateRelayToken()
+
+    fun savePrivateRelaySettings(
+        enabled: Boolean,
+        url: String,
+        token: String
+    ) {
+        container.appScope.launch(Dispatchers.IO) {
+            val trimmedUrl = url.trim().trimEnd('/')
+            val validUrl = com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl(trimmedUrl)
+            val finalEnabled = enabled && validUrl != null
+            prefsStore.setPrivateRelayConfig(
+                enabled = finalEnabled,
+                url = validUrl ?: trimmedUrl
+            )
+            crypto.savePrivateRelayToken(token)
+            if (finalEnabled) {
+                p2p.triggerPrivateRelaySync()
+            }
+        }
+    }
+
+    fun testPrivateRelayConnection(
+        url: String,
+        token: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = p2p.testPrivateRelay(url, token)
+            withContext(Dispatchers.Main) {
+                if (res.isSuccess) {
+                    onResult(true, res.getOrNull() ?: "OK")
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Connection failed")
+                }
+            }
+        }
+    }
+
     fun toggleStickerPack(packId: String) {
         container.appScope.launch { prefsStore.toggleStickerPack(packId) }
     }
@@ -944,26 +983,6 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteNotifications(ids: Collection<String>) {
         container.deleteNotificationsByIds(ids)
-    }
-
-    fun exportChatTxt(uri: Uri, doneMsg: String) {
-        container.appScope.launch(Dispatchers.IO) {
-            val ok = backupManager.exportChatHistoryTxt(
-                uri,
-                settings.value.myDisplayName,
-                settings.value.partnerCustomNickname
-                    .ifBlank { settings.value.partnerNickname }
-                    .ifBlank { settings.value.partnerName }
-            )
-            if (ok) container.statusBanner.value = doneMsg
-        }
-    }
-
-    fun importExternalChat(uri: Uri, donePrefix: String) {
-        container.appScope.launch(Dispatchers.IO) {
-            val count = backupManager.importExternalChatTxt(uri, settings.value.myDisplayName)
-            container.statusBanner.value = "$donePrefix ($count)"
-        }
     }
 
     fun exportEncryptedBackup(uri: Uri, password: String, doneMsg: String, errMsg: String) {

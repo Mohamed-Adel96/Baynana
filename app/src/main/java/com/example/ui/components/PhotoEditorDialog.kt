@@ -723,19 +723,17 @@ fun PhotoEditorDialog(
         applySnapshot(next)
     }
 
-    val addPhotoLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
+    val launchAddPhotoPicker = rememberSafeSingleImagePicker(
+        noPickerAppMessage = if (isArabic) "لا يوجد تطبيق معرض لاختيار الصورة" else "No gallery app available"
     ) { pickedUri ->
-        if (pickedUri != null) {
-            scope.launch {
-                val bmp = withContext(Dispatchers.IO) { decodeSampledBitmap(context, pickedUri, 1080) }
-                if (bmp != null) {
-                    pushUndoCheckpoint()
-                    val created = PhotoOverlayItem(bitmap = bmp)
-                    overlayPhotos.add(created)
-                    selectedStickerId = created.id
-                    activeTool = EditorTool.NONE
-                }
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) { decodeSampledBitmap(context, pickedUri, 1080) }
+            if (bmp != null) {
+                pushUndoCheckpoint()
+                val created = PhotoOverlayItem(bitmap = bmp)
+                overlayPhotos.add(created)
+                selectedStickerId = created.id
+                activeTool = EditorTool.NONE
             }
         }
     }
@@ -1564,9 +1562,7 @@ fun PhotoEditorDialog(
                                     onClick = {
                                         playSound(AppSoundEffect.TAP)
                                         activeTool = EditorTool.NONE
-                                        addPhotoLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        launchAddPhotoPicker()
                                     }
                                 )
                             }
@@ -1916,7 +1912,7 @@ fun PhotoEditorDialog(
                         items(filteredEntries, key = { (gov, city) -> "${gov.id}_${city.nameEn}_${city.lat}_${city.lon}" }) { (gov, city) ->
                             val cityLabel = if (isArabic) city.nameAr else city.nameEn
                             val govLabel = if (isArabic) gov.nameAr else gov.nameEn
-                            val fullPlace = "$cityLabel، $govLabel"
+                            val fullPlace = if (isArabic) "$cityLabel، $govLabel" else "$cityLabel, $govLabel"
                             OutlinedButton(
                                 onClick = {
                                     pushUndoCheckpoint()

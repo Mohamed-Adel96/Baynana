@@ -516,6 +516,39 @@ object EgyptLocationsCatalog {
         }
         return rawLabel
     }
+
+    fun localizeWeatherCondition(rawCondition: String, isArabic: Boolean): String {
+        val clean = rawCondition.trim()
+        if (clean.isEmpty()) return ""
+        val lower = clean.lowercase(Locale.US)
+        val pairs = listOf(
+            "عاصفة رعدية" to "Thunderstorm",
+            "غائم جزئياً" to "Partly Cloudy",
+            "غائم جزئيا" to "Partly Cloudy",
+            "سماء صافية" to "Clear Night",
+            "معتدل" to "Fair",
+            "صافي" to "Clear",
+            "غائم" to "Cloudy",
+            "شبورة" to "Foggy",
+            "مطر" to "Rainy"
+        )
+        for ((ar, en) in pairs) {
+            if (clean.equals(ar, ignoreCase = true) || lower == en.lowercase(Locale.US)) {
+                return if (isArabic) ar else en
+            }
+        }
+        return when {
+            lower.contains("thunder") || lower.contains("storm") -> if (isArabic) "عاصفة رعدية" else "Thunderstorm"
+            lower.contains("rain") || lower.contains("shower") || lower.contains("drizzle") -> if (isArabic) "مطر" else "Rainy"
+            lower.contains("fog") || lower.contains("mist") || lower.contains("haze") -> if (isArabic) "شبورة" else "Foggy"
+            lower.contains("partly") -> if (isArabic) "غائم جزئياً" else "Partly Cloudy"
+            lower.contains("cloud") || lower.contains("overcast") -> if (isArabic) "غائم" else "Cloudy"
+            lower.contains("clear night") -> if (isArabic) "سماء صافية" else "Clear Night"
+            lower.contains("clear") || lower.contains("sunny") -> if (isArabic) "صافي" else "Clear"
+            lower.contains("fair") -> if (isArabic) "معتدل" else "Fair"
+            else -> clean
+        }
+    }
 }
 
 object EgyptWeatherService {

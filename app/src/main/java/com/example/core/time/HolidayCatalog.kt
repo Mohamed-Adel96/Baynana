@@ -28,7 +28,7 @@ data class HolidayPresetOption(
 )
 
 object HolidayCatalog {
-    const val MAX_SELECTED_COUNTRIES = 2
+    const val MAX_SELECTED_COUNTRIES = 1
 
     private const val GOOGLE_EG_ICS_EN =
         "https://calendar.google.com/calendar/ical/en.eg%23holiday%40group.v.calendar.google.com/public/basic.ics"
@@ -46,10 +46,7 @@ object HolidayCatalog {
     val holidayUpdateVersion = MutableStateFlow(0)
 
     val availableCountries: List<HolidayPresetOption> = listOf(
-        HolidayPresetOption("EG", "مصر", "Egypt"),
-        HolidayPresetOption("SA", "السعودية", "Saudi Arabia"),
-        HolidayPresetOption("AE", "الإمارات", "UAE"),
-        HolidayPresetOption("INTL", "مناسبات عالمية", "International")
+        HolidayPresetOption("EG", "مصر", "Egypt")
     )
 
     fun syncEgyptHolidaysFromGoogleAsync(context: Context, scope: CoroutineScope) {
@@ -250,27 +247,6 @@ object HolidayCatalog {
                         list += cached
                     }
                 }
-        }
-
-        if ("SA" in active) {
-            list += fixed("SA", "يوم التأسيس السعودي", "Saudi Founding Day", year, Calendar.FEBRUARY, 22)
-            list += fixed("SA", "اليوم الوطني السعودي", "Saudi National Day", year, Calendar.SEPTEMBER, 23)
-            list += islamicHolidays("SA", year)
-        }
-
-        if ("AE" in active) {
-            list += fixed("AE", "يوم الشهيد الإماراتي", "UAE Commemoration Day", year, Calendar.NOVEMBER, 30)
-            list += fixed("AE", "اليوم الوطني الإماراتي", "UAE National Day", year, Calendar.DECEMBER, 2)
-            list += islamicHolidays("AE", year)
-        }
-
-        if ("INTL" in active) {
-            list += fixed("INTL", "رأس السنة الجديدة", "New Year's Day", year, Calendar.JANUARY, 1)
-            list += fixed("INTL", "عيد الحب (الفلانتين)", "Valentine's Day", year, Calendar.FEBRUARY, 14)
-            list += fixed("INTL", "اليوم العالمي للمرأة", "International Women's Day", year, Calendar.MARCH, 8)
-            list += fixed("INTL", "عيد الأم", "Mother's Day", year, Calendar.MARCH, 21)
-            list += fixed("INTL", "اليوم العالمي للحب", "International Kissing Day", year, Calendar.JULY, 6)
-            list += fixed("INTL", "ليلة رأس السنة", "New Year's Eve", year, Calendar.DECEMBER, 31)
         }
 
         return list.distinctBy { "${it.epochDay}|${it.titleEn}" }.sortedBy { it.epochDay }

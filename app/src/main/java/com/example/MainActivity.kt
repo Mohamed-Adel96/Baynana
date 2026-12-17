@@ -228,6 +228,7 @@ private data class SkyHeartParticle(
 class MainActivity : FragmentActivity() {
     private var intentRouteState by mutableStateOf<String?>(null)
     private var intentIncomingCallState by mutableStateOf(false)
+    private var isShowcaseWindowActive: Boolean = false
     private val activityVm: BaynanaViewModel by lazy {
         ViewModelProvider(this)[BaynanaViewModel::class.java]
     }
@@ -235,7 +236,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        applyImmersiveStatusBar()
+        applyImmersiveStatusBar(isShowcaseWindowActive)
         handleLaunchIntent(intent)
         setContent {
             BaynanaRootApp(
@@ -245,6 +246,9 @@ class MainActivity : FragmentActivity() {
                 onConsumeOpenRoute = {
                     intentRouteState = null
                     intentIncomingCallState = false
+                },
+                onShowcaseModeChanged = { active ->
+                    isShowcaseWindowActive = active
                 }
             )
         }
@@ -252,32 +256,44 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        applyImmersiveStatusBar()
+        applyImmersiveStatusBar(isShowcaseWindowActive)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyImmersiveStatusBar()
+            applyImmersiveStatusBar(isShowcaseWindowActive)
         }
     }
 
-    private fun applyImmersiveStatusBar() {
+    private fun applyImmersiveStatusBar(hideNavigationBar: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 35) {
             window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
         }
         val ctrl = WindowCompat.getInsetsController(window, window.decorView)
         ctrl.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        ctrl.hide(WindowInsetsCompat.Type.statusBars())
+        if (hideNavigationBar) {
+            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            ctrl.hide(WindowInsetsCompat.Type.statusBars())
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -315,7 +331,8 @@ fun BaynanaRootApp(
     vm: BaynanaViewModel = viewModel(),
     pendingOpenRoute: String? = null,
     pendingIncomingCall: Boolean = false,
-    onConsumeOpenRoute: () -> Unit = {}
+    onConsumeOpenRoute: () -> Unit = {},
+    onShowcaseModeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -669,14 +686,16 @@ fun BaynanaRootApp(
             val activeThemeVariant = LocalAppThemeVariant.current
             val isLightVariant = activeThemeVariant == AppThemeVariant.LIGHT ||
                 activeThemeVariant == AppThemeVariant.ROMANTIC_DAY
-            val lightStatusIcons = !showSplash && !isHomeShowcaseMode && isLightVariant
+            val lightStatusIcons = !showSplash && isLightVariant
             if (!hostView.isInEditMode) {
                 SideEffect {
+                    onShowcaseModeChanged(isHomeShowcaseMode)
                     val win = (hostView.context as? Activity)?.window ?: return@SideEffect
                     val ctrl = WindowCompat.getInsetsController(win, hostView)
                     ctrl.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     ctrl.hide(WindowInsetsCompat.Type.statusBars())
+                    ctrl.show(WindowInsetsCompat.Type.navigationBars())
                     ctrl.isAppearanceLightStatusBars = lightStatusIcons
                     ctrl.isAppearanceLightNavigationBars = isLightVariant
                 }
@@ -928,10 +947,6 @@ fun BaynanaRootApp(
                             }
                         }
 
-                        BackHandler(enabled = isHomeShowcaseMode && currentRoute == ROUTE_HOME) {
-                            isHomeShowcaseMode = false
-                        }
-
                         val fullScreenSubRoutes = setOf(
                             ROUTE_LOVE_LETTERS,
                             ROUTE_CALL_LOG,
@@ -940,8 +955,7 @@ fun BaynanaRootApp(
                             ROUTE_UNPAIR_CHOICE
                         )
                         BackHandler(
-                            enabled = !isHomeShowcaseMode &&
-                                currentRoute != ROUTE_HOME &&
+                            enabled = currentRoute != ROUTE_HOME &&
                                 currentRoute !in fullScreenSubRoutes &&
                                 !showPairingSheet &&
                                 !partnerDisconnectPrompt
@@ -960,8 +974,8 @@ fun BaynanaRootApp(
                         }
 
                         BackHandler(
-                            enabled = !isHomeShowcaseMode &&
-                                currentRoute == ROUTE_HOME &&
+                            enabled = currentRoute == ROUTE_HOME &&
+                                !isHomeShowcaseMode &&
                                 !showPairingSheet &&
                                 !showExitConfirmDialog &&
                                 !partnerDisconnectPrompt
@@ -972,8 +986,7 @@ fun BaynanaRootApp(
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val useRail = maxWidth >= 600.dp
                             val imeVisible = WindowInsets.isImeVisible
-                            val showNavChrome = currentRoute !in fullScreenSubRoutes &&
-                                !(isHomeShowcaseMode && currentRoute == ROUTE_HOME)
+                            val showNavChrome = currentRoute !in fullScreenSubRoutes
 
                             Scaffold(
                                 contentWindowInsets = WindowInsets.navigationBars,
@@ -1009,9 +1022,6 @@ fun BaynanaRootApp(
                                 }
                             ) { innerPadding ->
                                 val contentModifier = when {
-                                    currentRoute == ROUTE_HOME && isHomeShowcaseMode -> {
-                                        Modifier.fillMaxSize()
-                                    }
                                     currentRoute == ROUTE_HOME -> {
                                         Modifier
                                             .fillMaxSize()
@@ -1321,18 +1331,6 @@ fun BaynanaRootApp(
                                                         errMsg = if (isArabic) "كلمة السر أو الملف مش صح" else "Invalid password or backup file"
                                                     )
                                                 },
-                                                onExportChatTxt = { uri ->
-                                                    vm.exportChatTxt(
-                                                        uri,
-                                                        if (isArabic) "تم تصدير الشات بنجاح" else "Chat exported"
-                                                    )
-                                                },
-                                                onImportExternalChat = { uri ->
-                                                    vm.importExternalChat(
-                                                        uri,
-                                                        if (isArabic) "تم استيراد رسائل:" else "Imported messages:"
-                                                    )
-                                                },
                                                 onUnpairKeepLocalData = {
                                                     vm.p2p.unpairKeepLocalData()
                                                     showInitialPairingFlow = true
@@ -1364,7 +1362,13 @@ fun BaynanaRootApp(
                                                     ok
                                                 },
                                                 onRemoveTrustedBrowserDevice = vm::removeTrustedWebDevice,
-                                                onRevokeWebSessions = vm::revokeWebSessions
+                                                onRevokeWebSessions = vm::revokeWebSessions,
+                                                initialPrivateRelayToken = remember(settings.privateRelayEnabled, settings.privateRelayUrl) {
+                                                    vm.getPrivateRelayToken()
+                                                },
+                                                onSavePrivateRelay = vm::savePrivateRelaySettings,
+                                                onTestPrivateRelay = vm::testPrivateRelayConnection,
+                                                onShowBanner = vm::showBanner
                                             )
                                         }
 
@@ -2056,11 +2060,12 @@ private fun HeartChatNavBarItem(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 11.sp
+                fontSize = 10.sp,
+                lineHeight = 12.sp
             ),
             color = labelColor,
-            maxLines = 1,
-            softWrap = false,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -2144,11 +2149,12 @@ private fun HeartTabNavBarItem(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 11.sp
+                fontSize = 10.sp,
+                lineHeight = 12.sp
             ),
             color = labelColor,
-            maxLines = 1,
-            softWrap = false,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }

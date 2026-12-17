@@ -24,6 +24,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -109,6 +115,7 @@ import coil.request.ImageRequest
 import coil.size.Size
 import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.LocalSoundEffects
+import com.example.data.prefs.HomeCoverEntry
 import com.example.ui.screens.HeartCurtainTransitionOverlay
 import com.example.ui.theme.HeartGlow
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +126,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Full-screen Original Quality Image Viewer supporting pinch-to-zoom & double-tap zoom up to 8x,
@@ -132,13 +140,13 @@ fun ZoomableImageDialog(
     closeText: String,
     ownerName: String? = null,
     onOwnerClick: (() -> Unit)? = null,
-    saveText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ الصورة" else "Save Photo",
+    saveText: String = "Save Photo",
     confirmSaveTitle: String = saveText,
-    confirmSaveBody: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تحب تحفظ الصورة دي في المعرض؟" else "Do you want to save this photo to your gallery?",
-    confirmSaveYesText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "حفظ" else "Save",
-    confirmSaveCancelText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "إلغاء" else "Cancel",
-    savedSuccessText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "تم حفظ الصورة في المعرض ✓" else "Photo saved to Gallery ✓",
-    saveFailedText: String = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "مقدرناش نحفظ الصورة" else "Could not save photo",
+    confirmSaveBody: String = "Do you want to save this photo to your gallery?",
+    confirmSaveYesText: String = "Save",
+    confirmSaveCancelText: String = "Cancel",
+    savedSuccessText: String = "Photo saved to Gallery ✓",
+    saveFailedText: String = "Could not save photo",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -313,6 +321,265 @@ fun ZoomableImageDialog(
                 CircularCancelButton(
                     text = confirmSaveCancelText,
                     onClick = { showSaveConfirmDialog = false }
+                )
+            }
+        )
+    }
+}
+
+/**
+ * Full-screen immersive showcase viewer for Home cover photos, unified with ZoomableImageDialog
+ * and VideoPlayerDialog: hides system bars & app chrome completely and uses the full opaque
+ * HeartCurtainTransitionOverlay for entering and exiting.
+ */
+@Composable
+fun HomeCoverShowcaseDialog(
+    covers: List<HomeCoverEntry>,
+    initialPage: Int,
+    myDisplayName: String,
+    partnerDisplayName: String,
+    contentDescription: String,
+    closeText: String,
+    saveText: String,
+    confirmSaveTitle: String,
+    confirmSaveBody: String,
+    confirmSaveYesText: String,
+    confirmSaveCancelText: String,
+    savedSuccessText: String,
+    saveFailedText: String,
+    onPageChanged: (Int) -> Unit,
+    onOwnerClick: (isPartner: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (covers.isEmpty()) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val playSound = LocalSoundEffects.current
+    val safeInitialPage = initialPage.coerceIn(0, (covers.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = safeInitialPage, pageCount = { covers.size })
+
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var isSaving by remember { mutableStateOf(false) }
+    var showSaveConfirmDialog by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var curtainDirection by remember { mutableStateOf<String?>("ENTER") }
+    var isContentRevealed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        scale = 1f
+        offset = Offset.Zero
+        onPageChanged(pagerState.currentPage)
+    }
+
+    val currentCover = covers.getOrNull(pagerState.currentPage)
+    val currentOwnerIsPartner = currentCover?.addedBy?.equals("PARTNER", ignoreCase = true) == true
+    val currentOwnerName = if (currentCover != null) {
+        if (currentOwnerIsPartner) partnerDisplayName else myDisplayName
+    } else null
+
+    val triggerCloseCurtain: () -> Unit = {
+        if (curtainDirection != "EXIT") {
+            curtainDirection = "EXIT"
+        }
+    }
+
+    val executeSavePhoto: () -> Unit = {
+        val coverToSave = currentCover
+        if (!isSaving && coverToSave != null) {
+            isSaving = true
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    saveImageModelToGallery(context, File(coverToSave.path))
+                }
+                isSaving = false
+                if (ok) {
+                    playSound(AppSoundEffect.PHOTO_SAVED)
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) savedSuccessText else saveFailedText,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = triggerCloseCurtain,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        ImmersiveDialogWindowEffect()
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (isContentRevealed) Color.Black else Color.Transparent)
+                .then(
+                    if (isContentRevealed) {
+                        Modifier
+                            .pointerInput(pagerState.currentPage) {
+                                detectTapGestures(
+                                    onTap = { showControls = !showControls },
+                                    onDoubleTap = {
+                                        if (scale > 1.5f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            scale = 4f
+                                        }
+                                    },
+                                    onLongPress = {
+                                        if (!isSaving && currentCover != null) {
+                                            showSaveConfirmDialog = true
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(pagerState.currentPage) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        if (pressedCount > 1 || scale > 1.02f) {
+                                            val nextScale = (scale * zoomChange).coerceIn(1f, 8f)
+                                            val nextOffset = if (nextScale <= 1.01f) {
+                                                Offset.Zero
+                                            } else {
+                                                val maxX = size.width * (nextScale - 1f) * 0.5f
+                                                val maxY = size.height * (nextScale - 1f) * 0.5f
+                                                Offset(
+                                                    x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                    y = (offset.y + panChange.y).coerceIn(-maxY, maxY)
+                                                )
+                                            }
+                                            scale = nextScale
+                                            offset = nextOffset
+                                            if (pressedCount > 1 || abs(panChange.x) > 0.5f || abs(panChange.y) > 0.5f) {
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = isContentRevealed && covers.size > 1 && scale <= 1.02f,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(alpha = if (isContentRevealed) 1f else 0f)
+            ) { page ->
+                val entry = covers.getOrNull(page)
+                if (entry != null) {
+                    val isCurrent = page == pagerState.currentPage
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(File(entry.path))
+                            .size(Size.ORIGINAL)
+                            .build(),
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (isCurrent) {
+                                    Modifier.graphicsLayer(
+                                        scaleX = scale,
+                                        scaleY = scale,
+                                        translationX = offset.x,
+                                        translationY = offset.y
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = isContentRevealed && showControls && scale <= 1.05f,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                HeartViewerOverlayControls(
+                    ownerName = currentOwnerName,
+                    onOwnerClick = currentOwnerName?.let {
+                        {
+                            playSound(AppSoundEffect.TAP)
+                            onOwnerClick(currentOwnerIsPartner)
+                        }
+                    },
+                    closeText = closeText,
+                    saveText = saveText,
+                    isSaving = isSaving,
+                    onSavePhoto = {
+                        if (!isSaving && currentCover != null) {
+                            playSound(AppSoundEffect.TAP)
+                            showSaveConfirmDialog = true
+                        }
+                    },
+                    onDismiss = {
+                        playSound(AppSoundEffect.TAP)
+                        triggerCloseCurtain()
+                    },
+                    closeTestTag = "home_showcase_exit_button",
+                    ownerTestTag = "home_showcase_owner_pill",
+                    saveTestTag = "home_showcase_download_button"
+                )
+            }
+
+            HeartCurtainTransitionOverlay(
+                direction = curtainDirection,
+                onHalfway = {
+                    isContentRevealed = curtainDirection == "ENTER"
+                },
+                onFinished = {
+                    val finishedDir = curtainDirection
+                    curtainDirection = null
+                    if (finishedDir == "EXIT") {
+                        onDismiss()
+                    }
+                },
+                testTag = "home_heart_curtain_overlay"
+            )
+        }
+    }
+
+    if (showSaveConfirmDialog && currentCover != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isSaving) showSaveConfirmDialog = false },
+            title = { Text(confirmSaveTitle) },
+            text = { Text(confirmSaveBody) },
+            confirmButton = {
+                CircularConfirmButton(
+                    text = confirmSaveYesText,
+                    enabled = !isSaving,
+                    onClick = {
+                        showSaveConfirmDialog = false
+                        executeSavePhoto()
+                    }
+                )
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = confirmSaveCancelText,
+                    onClick = { if (!isSaving) showSaveConfirmDialog = false }
                 )
             }
         )
@@ -1114,17 +1381,31 @@ fun ImmersiveDialogWindowEffect() {
     SideEffect {
         val win = dialogWindow ?: return@SideEffect
         win.setDimAmount(0f)
+        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         win.setLayout(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT
         )
+        win.addFlags(
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        )
+        win.decorView.setPadding(0, 0, 0, 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             win.attributes = win.attributes.apply {
-                layoutInDisplayCutoutMode =
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
         }
         WindowCompat.setDecorFitsSystemWindows(win, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            win.isStatusBarContrastEnforced = false
+            win.isNavigationBarContrastEnforced = false
+        }
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 35) {
             win.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -1133,6 +1414,6 @@ fun ImmersiveDialogWindowEffect() {
         val ctrl = WindowCompat.getInsetsController(win, view)
         ctrl.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        ctrl.hide(WindowInsetsCompat.Type.statusBars())
+        ctrl.hide(WindowInsetsCompat.Type.systemBars())
     }
 }

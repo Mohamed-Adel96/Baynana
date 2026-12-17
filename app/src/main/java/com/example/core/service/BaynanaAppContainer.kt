@@ -266,7 +266,7 @@ class BaynanaAppContainer(application: Application) {
                 val cur = prefsStore.settingsFlow.first()
                 val nextGov = governorate?.takeIf { it.isNotBlank() } ?: cur.myGovernorate
                 val nextCity = city?.takeIf { it.isNotBlank() } ?: cur.myCity
-                val nextLocLabel = listOf(nextCity, nextGov).filter { it.isNotBlank() }.joinToString("، ")
+                val nextLocLabel = listOf(nextCity, nextGov).filter { it.isNotBlank() }.joinToString(", ")
                     .ifBlank { cur.myLocationLabel }
                 val profileChanged = displayName != null || nickname != null || mood != null ||
                     statusMessage != null || statusEmoji != null || weather != null ||
@@ -291,12 +291,13 @@ class BaynanaAppContainer(application: Application) {
                     if (governorate != null || city != null) {
                         val snap = EgyptWeatherService.fetchLiveWeather(nextGov, nextCity)
                         if (snap != null) {
+                            val cond = if (isArabicNow()) snap.conditionAr else snap.conditionEn
                             prefsStore.updateLiveWeather(
                                 emoji = snap.emoji,
                                 tempC = snap.tempCelsius,
                                 tempMaxC = snap.tempMaxCelsius,
                                 tempMinC = snap.tempMinCelsius,
-                                condition = snap.conditionAr
+                                condition = cond
                             )
                         }
                     }
@@ -642,18 +643,19 @@ class BaynanaAppContainer(application: Application) {
                             if (snap != null) {
                                 lastWeatherFetchMs = now
                                 lastWeatherLocKey = locKey
+                                val cond = if (isArabicNow()) snap.conditionAr else snap.conditionEn
                                 prefsStore.updateLiveWeather(
                                     emoji = snap.emoji,
                                     tempC = snap.tempCelsius,
                                     tempMaxC = snap.tempMaxCelsius,
                                     tempMinC = snap.tempMinCelsius,
-                                    condition = snap.conditionAr
+                                    condition = cond
                                 )
                                 val latest = prefsStore.settingsFlow.first()
                                 val changed = prevTemp != snap.tempCelsius ||
                                     prevMax != snap.tempMaxCelsius ||
                                     prevMin != snap.tempMinCelsius ||
-                                    prevCond != snap.conditionAr ||
+                                    prevCond != cond ||
                                     prevEmoji != snap.emoji
                                 if (changed && (latest.isPaired || p2p.state.value.isVerifiedSession)) {
                                     pushProfilePacket(latest)

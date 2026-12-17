@@ -1,16 +1,6 @@
 package com.example.ui.screens
 
-import android.content.ContentValues
-import android.content.Context
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import android.widget.Toast
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -29,10 +19,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,8 +47,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Call
@@ -143,17 +131,16 @@ import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.EqualWidthDialogActionRow
-import com.example.ui.components.HeartViewerOverlayControls
+import com.example.ui.components.HomeCoverShowcaseDialog
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
+import com.example.ui.components.rememberSafeMultiMediaPicker
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.PI
@@ -214,20 +201,16 @@ fun HomeScreen(
     var showMyMiniProfile by remember { mutableStateOf(false) }
     var showPartnerMiniProfile by remember { mutableStateOf(false) }
     var showPartnerCallTypeDialog by remember { mutableStateOf(false) }
-    var showSaveShowcaseConfirm by remember { mutableStateOf(false) }
-    var isSavingShowcase by remember { mutableStateOf(false) }
     var zoomImageModel by remember { mutableStateOf<Any?>(null) }
     var zoomImageIsPartner by remember { mutableStateOf(false) }
-    var heartCurtainDirection by remember { mutableStateOf<String?>(null) }
     var oneShotBurstTrigger by remember { mutableIntStateOf(0) }
-    var hudManuallyHidden by remember { mutableStateOf(false) }
-    var showcaseZoom by remember { mutableFloatStateOf(1f) }
-    var showcaseOffset by remember { mutableStateOf(Offset.Zero) }
 
-    val multiCoverPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia()
+    val openCoverPhotoPicker = rememberSafeMultiMediaPicker(
+        allowVideo = false,
+        maxItems = 15,
+        noPickerAppMessage = if (isArabic) "لا يوجد تطبيق معرض لاختيار الصور" else "No gallery app available to pick photos"
     ) { uris ->
-        if (uris.isNotEmpty()) onAddCoverPhotos(uris)
+        onAddCoverPhotos(uris)
     }
 
     val mainSpecial = remember(calendarItems) {
@@ -359,28 +342,10 @@ fun HomeScreen(
         }
     }
 
-    BackHandler(enabled = isShowcaseMode && heartCurtainDirection == null) {
-        heartCurtainDirection = "EXIT"
-    }
-
-    LaunchedEffect(isShowcaseMode) {
-        if (!isShowcaseMode) {
-            hudManuallyHidden = false
-            showcaseZoom = 1f
-            showcaseOffset = Offset.Zero
-        }
-    }
-
     LaunchedEffect(validCovers.isEmpty(), isShowcaseMode) {
         if (isShowcaseMode && validCovers.isEmpty()) {
-            heartCurtainDirection = null
             onSetShowcaseMode(false)
         }
-    }
-
-    LaunchedEffect(pagerState.currentPage) {
-        showcaseZoom = 1f
-        showcaseOffset = Offset.Zero
     }
 
     LaunchedEffect(settings.pendingHeartPulseForHome, canTriggerPendingHeartPulse) {
@@ -398,80 +363,22 @@ fun HomeScreen(
         }
     }
 
-    val currentShowcaseCover = validCovers.getOrNull(pagerState.currentPage)
-    val currentShowcaseOwnerName = remember(currentShowcaseCover, myDisplay, partnerDisplay) {
-        when (currentShowcaseCover?.addedBy?.uppercase(Locale.US)) {
-            "PARTNER" -> partnerDisplay
-            else -> myDisplay
-        }
-    }
-    val showShowcaseHud = isShowcaseMode && !hudManuallyHidden && showcaseZoom <= 1.01f
-
     val unreadNotifCount = remember(notifications) { notifications.count { !it.isRead } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Full-Bleed Romantic Cover Background (long-press opens showcase when cover exists; tap toggles HUD + pinch-to-zoom up to 8x)
+        // 1. Full-Bleed Romantic Cover Background (long-press opens full-screen immersive showcase when cover exists)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .combinedClickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
-                    onClick = {
-                        if (isShowcaseMode) {
-                            hudManuallyHidden = !hudManuallyHidden
-                        }
-                    },
-                    onDoubleClick = {
-                        if (isShowcaseMode && validCovers.isNotEmpty()) {
-                            if (showcaseZoom > 1.5f) {
-                                showcaseZoom = 1f
-                                showcaseOffset = Offset.Zero
-                            } else {
-                                showcaseZoom = 4f
-                            }
-                        }
-                    },
+                    onClick = {},
                     onLongClick = {
-                        if (!isShowcaseMode && heartCurtainDirection == null && validCovers.isNotEmpty()) {
+                        if (!isShowcaseMode && validCovers.isNotEmpty()) {
                             playSound(AppSoundEffect.TAP)
-                            heartCurtainDirection = "ENTER"
+                            onSetShowcaseMode(true)
                         }
-                    }
-                )
-                .then(
-                    if (isShowcaseMode && validCovers.isNotEmpty()) {
-                        Modifier.pointerInput(pagerState.currentPage, isShowcaseMode) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                do {
-                                    val event = awaitPointerEvent()
-                                    val pressedCount = event.changes.count { it.pressed }
-                                    val zoomChange = event.calculateZoom()
-                                    val panChange = event.calculatePan()
-                                    if (pressedCount > 1 || showcaseZoom > 1.02f) {
-                                        val nextScale = (showcaseZoom * zoomChange).coerceIn(1f, 8f)
-                                        val nextOffset = if (nextScale <= 1.01f) {
-                                            Offset.Zero
-                                        } else {
-                                            val maxX = size.width * (nextScale - 1f) * 0.5f
-                                            val maxY = size.height * (nextScale - 1f) * 0.5f
-                                            Offset(
-                                                x = (showcaseOffset.x + panChange.x).coerceIn(-maxX, maxX),
-                                                y = (showcaseOffset.y + panChange.y).coerceIn(-maxY, maxY)
-                                            )
-                                        }
-                                        showcaseZoom = nextScale
-                                        showcaseOffset = nextOffset
-                                        if (pressedCount > 1 || abs(panChange.x) > 0.5f || abs(panChange.y) > 0.5f) {
-                                            event.changes.forEach { it.consume() }
-                                        }
-                                    }
-                                } while (event.changes.any { it.pressed })
-                            }
-                        }
-                    } else {
-                        Modifier
                     }
                 )
                 .testTag("home_background_surface")
@@ -479,31 +386,16 @@ fun HomeScreen(
             if (validCovers.isNotEmpty()) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = validCovers.size > 1 &&
-                        ((!isShowcaseMode && settings.homeCoverMode == "SWIPE") || (isShowcaseMode && showcaseZoom <= 1.02f)),
+                    userScrollEnabled = validCovers.size > 1 && settings.homeCoverMode == "SWIPE" && !isShowcaseMode,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val entry = validCovers.getOrNull(page)
                     if (entry != null) {
-                        val isCurrent = page == pagerState.currentPage && isShowcaseMode
                         AsyncImage(
                             model = File(entry.path),
                             contentDescription = strings.homeGreetingDefault,
-                            contentScale = if (isShowcaseMode) ContentScale.Fit else ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (isCurrent) {
-                                        Modifier.graphicsLayer {
-                                            scaleX = showcaseZoom
-                                            scaleY = showcaseZoom
-                                            translationX = showcaseOffset.x
-                                            translationY = showcaseOffset.y
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
@@ -536,9 +428,7 @@ fun HomeScreen(
                             .padding(horizontal = 28.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .clickable {
-                                multiCoverPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                openCoverPhotoPicker()
                             }
                             .padding(16.dp)
                             .testTag("empty_home_cover_prompt"),
@@ -599,9 +489,9 @@ fun HomeScreen(
             }
         }
 
-        // Continuous upward floating hearts layer strictly when Home has cover photo(s) and not in showcase
+        // Continuous upward floating hearts layer strictly when Home has cover photo(s)
         AnimatedVisibility(
-            visible = !isShowcaseMode && settings.floatingHomeHeartsEnabled && validCovers.isNotEmpty(),
+            visible = settings.floatingHomeHeartsEnabled && validCovers.isNotEmpty(),
             enter = fadeIn(tween(260)),
             exit = fadeOut(tween(220))
         ) {
@@ -609,28 +499,11 @@ fun HomeScreen(
         }
 
         // One-shot burst animation when user taps Love pulse or opens Home with a queued offline pulse
-        if (!isShowcaseMode && oneShotBurstTrigger > 0) {
+        if (oneShotBurstTrigger > 0) {
             OneShotFloatingHeartsBurst(trigger = oneShotBurstTrigger)
         }
 
-        // Animated heart curtain rendered under HUD buttons when entering or exiting Showcase mode
-        HeartCurtainTransitionOverlay(
-            direction = heartCurtainDirection,
-            backdropAlpha = 0.25f,
-            onHalfway = {
-                onSetShowcaseMode(heartCurtainDirection == "ENTER")
-            },
-            onFinished = {
-                heartCurtainDirection = null
-            }
-        )
-
-        AnimatedVisibility(
-            visible = !isShowcaseMode,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(220))
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
                 // Top soft frosted header scrim
                 Box(
                     modifier = Modifier
@@ -873,48 +746,41 @@ fun HomeScreen(
                         )
                     }
                 }
-            }
         }
+    }
 
-        // Fullscreen Showcase Mode HUD: Unified with ZoomableImageViewer (Top-right Close + Bottom Owner & Save pills)
-        AnimatedVisibility(
-            visible = showShowcaseHud,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            HeartViewerOverlayControls(
-                ownerName = if (currentShowcaseCover != null) currentShowcaseOwnerName else null,
-                onOwnerClick = if (currentShowcaseCover != null) {
-                    {
-                        playSound(AppSoundEffect.TAP)
-                        if (currentShowcaseCover.addedBy.equals("PARTNER", ignoreCase = true)) {
-                            showPartnerMiniProfile = true
-                        } else {
-                            showMyMiniProfile = true
-                        }
+    // Full-screen Immersive Home Cover Showcase Dialog (unified with Photos & Videos viewer)
+    if (isShowcaseMode && validCovers.isNotEmpty()) {
+        HomeCoverShowcaseDialog(
+            covers = validCovers,
+            initialPage = pagerState.currentPage,
+            myDisplayName = myDisplay,
+            partnerDisplayName = partnerDisplay,
+            contentDescription = strings.homeGreetingDefault,
+            closeText = strings.exitShowcaseBtn,
+            saveText = strings.savePhotoBtn,
+            confirmSaveTitle = strings.savePhotoConfirmTitle,
+            confirmSaveBody = strings.savePhotoConfirmBody,
+            confirmSaveYesText = strings.saveBtn,
+            confirmSaveCancelText = strings.cancelBtn,
+            savedSuccessText = strings.photoSavedMsg,
+            saveFailedText = strings.photoSaveFailedMsg,
+            onPageChanged = { newPage ->
+                uiScope.launch {
+                    if (newPage in validCovers.indices && pagerState.currentPage != newPage) {
+                        pagerState.scrollToPage(newPage)
                     }
-                } else null,
-                closeText = strings.exitShowcaseBtn,
-                saveText = strings.savePhotoBtn,
-                isSaving = isSavingShowcase,
-                onSavePhoto = {
-                    if (!isSavingShowcase && currentShowcaseCover != null) {
-                        playSound(AppSoundEffect.TAP)
-                        showSaveShowcaseConfirm = true
-                    }
-                },
-                onDismiss = {
-                    playSound(AppSoundEffect.TAP)
-                    if (heartCurtainDirection == null) {
-                        heartCurtainDirection = "EXIT"
-                    }
-                },
-                closeTestTag = "home_showcase_exit_button",
-                ownerTestTag = "home_showcase_owner_pill",
-                saveTestTag = "home_showcase_download_button"
-            )
-        }
+                }
+            },
+            onOwnerClick = { isPartner ->
+                if (isPartner) {
+                    showPartnerMiniProfile = true
+                } else {
+                    showMyMiniProfile = true
+                }
+            },
+            onDismiss = { onSetShowcaseMode(false) }
+        )
     }
 
     // Zoomable Image Dialog (rendered BEFORE MiniProfilePopupDialog so clicking Owner stacks popup cleanly on top)
@@ -941,7 +807,7 @@ fun HomeScreen(
     // Mini Profile Popup Card for ME
     val localizedMyLocation = remember(settings.myLocationLabel, settings.myCity, settings.myGovernorate, isArabic) {
         val raw = settings.myLocationLabel.ifBlank {
-            listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+            listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString(", ")
         }
         EgyptLocationsCatalog.localizeLocationLabel(
             rawLabel = raw,
@@ -960,7 +826,7 @@ fun HomeScreen(
             locationText = localizedMyLocation,
             weatherEmoji = weatherToEmoji(settings.myWeather),
             tempText = myDetailedTempText,
-            conditionText = settings.myWeatherCondition,
+            conditionText = EgyptLocationsCatalog.localizeWeatherCondition(settings.myWeatherCondition, isArabic),
             statusMessage = settings.myStatusMessage,
             statusEmoji = settings.myStatusEmoji,
             gender = settings.myGender,
@@ -1008,7 +874,7 @@ fun HomeScreen(
             locationText = localizedPartnerLocation,
             weatherEmoji = weatherToEmoji(settings.partnerWeather),
             tempText = partnerDetailedTempText,
-            conditionText = settings.partnerWeatherCondition,
+            conditionText = EgyptLocationsCatalog.localizeWeatherCondition(settings.partnerWeatherCondition, isArabic),
             statusMessage = settings.partnerStatusMessage,
             statusEmoji = settings.partnerStatusEmoji,
             gender = settings.partnerGender,
@@ -1048,26 +914,38 @@ fun HomeScreen(
                             showPartnerCallTypeDialog = false
                             onStartVoiceCall()
                         },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("choose_voice_call_btn")
                     ) {
                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.callVoiceAnsweredLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            strings.callVoiceAnsweredLabel,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Button(
                         onClick = {
                             showPartnerCallTypeDialog = false
                             onStartVideoCall()
                         },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("choose_video_call_btn")
                     ) {
                         Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.videoCallBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            strings.videoCallBtn,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             },
@@ -1076,42 +954,6 @@ fun HomeScreen(
                 CircularCancelButton(
                     text = strings.cancelBtn,
                     onClick = { showPartnerCallTypeDialog = false }
-                )
-            }
-        )
-    }
-
-    if (showSaveShowcaseConfirm && currentShowcaseCover != null) {
-        AlertDialog(
-            onDismissRequest = { if (!isSavingShowcase) showSaveShowcaseConfirm = false },
-            title = { Text(strings.savePhotoConfirmTitle) },
-            text = { Text(strings.savePhotoConfirmBody) },
-            confirmButton = {
-                CircularConfirmButton(
-                    text = strings.saveBtn,
-                    enabled = !isSavingShowcase,
-                    onClick = {
-                        isSavingShowcase = true
-                        val filePath = currentShowcaseCover.path
-                        uiScope.launch {
-                            val saved = saveCoverFileToGallery(context, filePath)
-                            isSavingShowcase = false
-                            showSaveShowcaseConfirm = false
-                            if (saved) playSound(AppSoundEffect.PHOTO_SAVED)
-                            Toast.makeText(
-                                context,
-                                if (saved) strings.photoSavedMsg else strings.photoSaveFailedMsg,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                )
-            },
-            dismissButton = {
-                CircularCancelButton(
-                    text = strings.cancelBtn,
-                    enabled = !isSavingShowcase,
-                    onClick = { showSaveShowcaseConfirm = false }
                 )
             }
         )
@@ -1135,12 +977,13 @@ fun HomeScreen(
             },
             title = { Text(strings.customizeHomeBtn) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     Button(
                         onClick = {
-                            multiCoverPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            openCoverPhotoPicker()
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1148,7 +991,11 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Default.Image, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(strings.pickCoverPhoto)
+                        Text(
+                            text = strings.pickCoverPhoto,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center
+                        )
                     }
 
                     if (validCovers.isNotEmpty()) {
@@ -1802,6 +1649,7 @@ internal fun MiniProfilePopupDialog(
                 ) {
                     Button(
                         onClick = onPrimaryAction,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag(if (isPartner) "mini_profile_free_call_button" else "mini_profile_edit_button")
@@ -1814,18 +1662,24 @@ internal fun MiniProfilePopupDialog(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             if (isPartner) strings.freeVoiceCallBtn else strings.editProfileBtn,
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     OutlinedButton(
                         onClick = onDismiss,
                         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("mini_profile_close_button")
                     ) {
-                        Text(strings.closeBtn, maxLines = 1)
+                        Text(
+                            strings.closeBtn,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -1961,7 +1815,7 @@ internal fun HeartCurtainTransitionOverlay(
     direction: String?,
     onHalfway: () -> Unit,
     onFinished: () -> Unit,
-    backdropAlpha: Float = 0.96f,
+    backdropAlpha: Float = 1f,
     testTag: String = "home_heart_curtain_overlay"
 ) {
     if (direction == null) return
@@ -2148,38 +2002,6 @@ private fun FrostedHomeActionCircle(
         }
     }
 }
-
-private suspend fun saveCoverFileToGallery(context: Context, filePath: String): Boolean =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val file = File(filePath)
-            if (!file.exists()) return@withContext false
-            val bytes = file.readBytes()
-            val filename = "Baynana_${System.currentTimeMillis()}.jpg"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Baynana")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext false
-                resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                true
-            } else {
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                    "Baynana"
-                ).apply { mkdirs() }
-                File(dir, filename).writeBytes(bytes)
-                true
-            }
-        }.getOrDefault(false)
-    }
 
 private fun formatTemperature(tempC: Double?, unit: String): String? {
     if (tempC == null) return null

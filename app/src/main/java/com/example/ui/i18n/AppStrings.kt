@@ -129,8 +129,6 @@ interface AppStrings {
     val sendVideoBtn: String
     val stickerSuggestionsLabel: String
     val stickerSuggestionsDesc: String
-    val exportChatBtn: String
-    val importChatBtn: String
     val recalledPlaceholder: String
     val recallForBoth: String
     val deleteForMe: String
@@ -141,7 +139,6 @@ interface AppStrings {
     val copySelectedAction: String
     val saveFavorite: String
     val removeFavorite: String
-    val chatBackupTitle: String
     val noFavoritesChatMsg: String
     val emptyChatTitle: String
     val emptyChatBody: String
@@ -264,6 +261,8 @@ interface AppStrings {
     val setPinPrompt: String
     val deviceInfoBtn: String
     val backupRestoreTitle: String
+    val backupRestoreSubtitle: String
+    val backupIncludesAllDesc: String
     val exportBackupBtn: String
     val restoreBackupBtn: String
     val backupPasswordHint: String
@@ -386,6 +385,7 @@ interface AppStrings {
     val deleteBtn: String
     val aboutAppTitle: String
     val aboutAppSubtitle: String
+    val aboutAppDescription: String
     val versionLabel: String
     val pickMediaBtn: String
     val editOrAddPhotoTitle: String
@@ -420,6 +420,25 @@ interface AppStrings {
     val textBorderFrameLabel: String
     val textBorderColorLabel: String
     val manageBrowserSessionsTitle: String
+    val privateRelayTitle: String
+    val privateRelaySubtitle: String
+    val privateRelayDesc: String
+    val privateRelayToggleLabel: String
+    val privateRelayUrlLabel: String
+    val privateRelayUrlHint: String
+    val privateRelayTokenLabel: String
+    val privateRelayTokenHint: String
+    val privateRelayTestBtn: String
+    val privateRelayTestingLabel: String
+    val privateRelayInvalidUrlMsg: String
+    val privateRelayTestOkPrefix: String
+    val privateRelayTestFailPrefix: String
+    val privateRelaySavedMsg: String
+    val privateRelayViewScriptBtn: String
+    val privateRelayScriptDialogTitle: String
+    val privateRelayScriptDialogNote: String
+    val privateRelayCopyScriptBtn: String
+    val privateRelayScriptCopiedMsg: String
 }
 
 object EgyptianArabicStrings : AppStrings {
@@ -544,8 +563,6 @@ object EgyptianArabicStrings : AppStrings {
     override val sendVideoBtn = "إرسال فيديو"
     override val stickerSuggestionsLabel = "اقتراح الملصقات التلقائي"
     override val stickerSuggestionsDesc = "اقترح ملصقات مناسبة تلقائياً أثناء الكتابة"
-    override val exportChatBtn = "تصدير الشات (TXT)"
-    override val importChatBtn = "استيراد الشات"
     override val recalledPlaceholder = "تم مسح الرسالة دي"
     override val recallForBoth = "مسح من عند الطرفين"
     override val deleteForMe = "مسح من عندي بس"
@@ -556,7 +573,6 @@ object EgyptianArabicStrings : AppStrings {
     override val copySelectedAction = "نسخ المحدد"
     override val saveFavorite = "حفظ في المفضلة"
     override val removeFavorite = "إزالة من المفضلة"
-    override val chatBackupTitle = "تصدير واستيراد الشات"
     override val noFavoritesChatMsg = "مفيش رسايل أو وسائط في المفضلة لسه"
     override val emptyChatTitle = "الشات مستني أول كلمة"
     override val emptyChatBody = "ابعت رسالة، ملصق متحرك، سيلفي GIF أو رسالة صوتية — كله مشفر بينكم بس."
@@ -673,9 +689,11 @@ object EgyptianArabicStrings : AppStrings {
     override val enableBiometric = "فتح بالبصمة"
     override val setPinPrompt = "حدد رمز PIN جديد (4 إلى 6 أرقام)"
     override val deviceInfoBtn = "معلومات الجهاز المقترن والتشفير"
-    override val backupRestoreTitle = "النسخ الاحتياطي ونقل البيانات (أوفلاين)"
-    override val exportBackupBtn = "حفظ نسخة مشفرة (.baynana)"
-    override val restoreBackupBtn = "استعادة نسخة محفوظة"
+    override val backupRestoreTitle = "تصدير واستيراد بيانات التطبيق (أوفلاين)"
+    override val backupRestoreSubtitle = "تصدير واستيراد الشات وبيانات التطبيق بالكامل"
+    override val backupIncludesAllDesc = "بيشمل رسائل ووسائط الشات بالكامل، الذكريات والألبومات، الملاحظات، التقويم، جوابات الحب، وبيانات حسابك في ملف واحد مشفر (.baynana)."
+    override val exportBackupBtn = "تصدير بيانات التطبيق (.baynana)"
+    override val restoreBackupBtn = "استيراد بيانات التطبيق (.baynana)"
     override val backupPasswordHint = "كلمة المرور لحفظ النسخة"
     override val confirmPasswordHint = "تأكيد كلمة المرور"
     override val passwordsMismatchErr = "كلمتا المرور مش متطابقتين"
@@ -712,7 +730,7 @@ object EgyptianArabicStrings : AppStrings {
     override val pinSpecialDayForHomeBtn = "تثبيت على الرئيسية"
     override val openFullCalendarBtn = "فتح التقويم بالكامل"
     override val setHolidaysBtn = "الأعياد الرسمية"
-    override val holidaysDialogDesc = "اختر لحد دولتين لعرض الأعياد والمناسبات الرسمية في التقويم"
+    override val holidaysDialogDesc = "تفعيل أو إيقاف عرض الأعياد والمناسبات والعطلات الرسمية المصرية (ومناسبات عيد الحب) في التقويم"
     override val callVoiceAnsweredLabel = "مكالمة صوتية"
     override val callVideoAnsweredLabel = "مكالمة فيديو"
     override val callCanceledLabel = "تم إلغاء المكالمة"
@@ -795,6 +813,7 @@ object EgyptianArabicStrings : AppStrings {
     override val deleteBtn = "حذف"
     override val aboutAppTitle = "عن التطبيق"
     override val aboutAppSubtitle = "اسم التطبيق ورقم الإصدار"
+    override val aboutAppDescription = "مساحتكم الخاصة المشفّرة بالكامل بين جهازين فقط (E2EE) — شات خاص، مكالمات صوت وفيديو، مشاركة الشاشة، ذكريات وألبومات، تقويم ومناسبات، جوابات حب، وبوابة متصفح محلية مع نسخ احتياطية مشفّرة."
     override val versionLabel = "الإصدار"
     override val pickMediaBtn = "صور وفيديوهات"
     override val editOrAddPhotoTitle = "إضافة الصورة"
@@ -829,6 +848,25 @@ object EgyptianArabicStrings : AppStrings {
     override val textBorderFrameLabel = "إطار دائرى للنص"
     override val textBorderColorLabel = "لون الإطار"
     override val manageBrowserSessionsTitle = "إدارة جلسات المتصفح"
+    override val privateRelayTitle = "الوسيط الخاص (اختياري)"
+    override val privateRelaySubtitle = "تسليم الرسائل لو الشريك أو الموبايل مقفولين"
+    override val privateRelayDesc = "مقفول افتراضياً. لو شغّلت وسيطك الخاص على كمبيوتر أو سيرفر/ZeroTier، الرسايل والذكريات بتوصله مشفّرة 100% (2048-bit) ومبيقدرش يقرأ حرف واحد ولا يعرف مفاتيحكم."
+    override val privateRelayToggleLabel = "تفعيل الوسيط الخاص (اختياري)"
+    override val privateRelayUrlLabel = "رابط الوسيط الخاص (HTTP / HTTPS)"
+    override val privateRelayUrlHint = "مثال: https://relay.mydomain.com أو http://10.147.20.10:8787"
+    override val privateRelayTokenLabel = "كلمة مرور / توكن الوسيط (اختياري)"
+    override val privateRelayTokenHint = "اختياري — بيتحفظ مشفّر جوه أمان الجهاز"
+    override val privateRelayTestBtn = "اختبار الاتصال"
+    override val privateRelayTestingLabel = "جاري الفحص..."
+    override val privateRelayInvalidUrlMsg = "اكتب رابط صحيح يبدأ بـ http:// أو https://"
+    override val privateRelayTestOkPrefix = "الوسيط شغال ومتصل ✓"
+    override val privateRelayTestFailPrefix = "تعذر الاتصال بالوسيط:"
+    override val privateRelaySavedMsg = "تم حفظ إعدادات الوسيط الخاص ✓"
+    override val privateRelayViewScriptBtn = "كود تشغيل الوسيط الخاص (Node.js)"
+    override val privateRelayScriptDialogTitle = "كود خادم الوسيط الخاص"
+    override val privateRelayScriptDialogNote = "شغّل الملف ده على جهازك أو VPS أو ZeroTier مع تفعيل HTTPS أو شبكة ZeroTier المشفّرة:"
+    override val privateRelayCopyScriptBtn = "نسخ الكود"
+    override val privateRelayScriptCopiedMsg = "تم نسخ كود الوسيط الخاص ✓"
 }
 
 object EnglishStrings : AppStrings {
@@ -953,8 +991,6 @@ object EnglishStrings : AppStrings {
     override val sendVideoBtn = "Send Video"
     override val stickerSuggestionsLabel = "Auto Sticker Suggestions"
     override val stickerSuggestionsDesc = "Suggest matching stickers automatically while typing"
-    override val exportChatBtn = "Export Chat (.txt)"
-    override val importChatBtn = "Import Chat"
     override val recalledPlaceholder = "This message was deleted"
     override val recallForBoth = "Delete for Both"
     override val deleteForMe = "Delete for Me"
@@ -965,7 +1001,6 @@ object EnglishStrings : AppStrings {
     override val copySelectedAction = "Copy Selected"
     override val saveFavorite = "Add to Favorites"
     override val removeFavorite = "Remove from Favorites"
-    override val chatBackupTitle = "Export & Import Chat"
     override val noFavoritesChatMsg = "No favorite messages yet"
     override val emptyChatTitle = "Your private chat awaits"
     override val emptyChatBody = "Send an encrypted message, animated sticker, GIF selfie, or voice note."
@@ -1082,9 +1117,11 @@ object EnglishStrings : AppStrings {
     override val enableBiometric = "Biometric Unlock"
     override val setPinPrompt = "Set a 4–6 digit PIN"
     override val deviceInfoBtn = "Paired Device & Key Info"
-    override val backupRestoreTitle = "Offline Backup & Restore"
-    override val exportBackupBtn = "Export Encrypted Backup (.baynana)"
-    override val restoreBackupBtn = "Restore Backup Archive"
+    override val backupRestoreTitle = "App Data Export & Encrypted Backup"
+    override val backupRestoreSubtitle = "Export & import full chat history & app data"
+    override val backupIncludesAllDesc = "Includes all encrypted chat messages & media, memories & albums, notes, calendar events, love letters, and profile data in one .baynana file."
+    override val exportBackupBtn = "Export App Data (.baynana)"
+    override val restoreBackupBtn = "Import App Data (.baynana)"
     override val backupPasswordHint = "Backup password"
     override val confirmPasswordHint = "Confirm backup password"
     override val passwordsMismatchErr = "Passwords do not match"
@@ -1120,8 +1157,8 @@ object EnglishStrings : AppStrings {
     override val homeSpecialDayPickerSubtitle = "Select a special day to display its counter on Home, or add a new one"
     override val pinSpecialDayForHomeBtn = "Show on Home"
     override val openFullCalendarBtn = "Open Full Calendar"
-    override val setHolidaysBtn = "Set Holidays"
-    override val holidaysDialogDesc = "Choose up to 2 holiday calendars to show on your monthly grid"
+    override val setHolidaysBtn = "Official Holidays"
+    override val holidaysDialogDesc = "Show or hide official Egyptian holidays & Valentine's occasions on your calendar"
     override val callVoiceAnsweredLabel = "Voice Call"
     override val callVideoAnsweredLabel = "Video Call"
     override val callCanceledLabel = "Canceled"
@@ -1204,6 +1241,7 @@ object EnglishStrings : AppStrings {
     override val deleteBtn = "Delete"
     override val aboutAppTitle = "About App"
     override val aboutAppSubtitle = "App name and version"
+    override val aboutAppDescription = "A calm, 2-device end-to-end encrypted private space — encrypted chat, voice & video calls, screen share, shared memories & photo editor, calendar milestones, love letters, mobile browser portal, and encrypted .baynana backups."
     override val versionLabel = "Version"
     override val pickMediaBtn = "Photos & Videos"
     override val editOrAddPhotoTitle = "Add Photo"
@@ -1238,4 +1276,23 @@ object EnglishStrings : AppStrings {
     override val textBorderFrameLabel = "Rounded Border Frame"
     override val textBorderColorLabel = "Border Color"
     override val manageBrowserSessionsTitle = "Manage Browser Sessions"
+    override val privateRelayTitle = "Private Relay (Optional)"
+    override val privateRelaySubtitle = "Deliver messages even while partner or phone is off"
+    override val privateRelayDesc = "Disabled by default. If you self-host a private relay on your PC, VPS, or ZeroTier node, queued actions are stored strictly as 2048-bit E2EE ciphertext — your relay can never read plain text or keys."
+    override val privateRelayToggleLabel = "Enable Private Relay (Optional)"
+    override val privateRelayUrlLabel = "Private Relay URL (HTTP / HTTPS)"
+    override val privateRelayUrlHint = "e.g. https://relay.example.com or http://10.147.20.10:8787"
+    override val privateRelayTokenLabel = "Relay Auth Token (Optional)"
+    override val privateRelayTokenHint = "Optional — stored Keystore-wrapped on device"
+    override val privateRelayTestBtn = "Test Connection"
+    override val privateRelayTestingLabel = "Testing..."
+    override val privateRelayInvalidUrlMsg = "Enter a valid URL starting with http:// or https://"
+    override val privateRelayTestOkPrefix = "Relay reachable ✓"
+    override val privateRelayTestFailPrefix = "Relay connection failed:"
+    override val privateRelaySavedMsg = "Private Relay settings saved ✓"
+    override val privateRelayViewScriptBtn = "View Self-Hosted Relay Code (Node.js)"
+    override val privateRelayScriptDialogTitle = "Self-Hosted Relay Script"
+    override val privateRelayScriptDialogNote = "Run this zero-dependency script on your PC, VPS, or ZeroTier node (prefer HTTPS or encrypted ZeroTier):"
+    override val privateRelayCopyScriptBtn = "Copy Script"
+    override val privateRelayScriptCopiedMsg = "Relay script copied to clipboard ✓"
 }

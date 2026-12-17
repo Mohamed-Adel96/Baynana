@@ -126,7 +126,9 @@ data class AppSettings(
     val firstRegisteredAt: Long = 0L,
     val lastAccessAt: Long = 0L,
     val soundEffectsEnabled: Boolean = true,
-    val enabledStickerPacks: Set<String> = DEFAULT_ENABLED_STICKER_PACKS
+    val enabledStickerPacks: Set<String> = DEFAULT_ENABLED_STICKER_PACKS,
+    val privateRelayEnabled: Boolean = false,
+    val privateRelayUrl: String = ""
 )
 
 val DEFAULT_ENABLED_STICKER_PACKS: Set<String> = setOf(
@@ -246,8 +248,7 @@ class AppPreferencesStore(private val context: Context) {
             pendingHeartPulseForHome = prefs[KEY_PENDING_HEART_PULSE_HOME] ?: false,
             webAccessEnabled = prefs[KEY_WEB_ACCESS_ENABLED] ?: false,
             trustedWebDevices = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES]),
-            holidayCountries = (prefs[KEY_HOLIDAY_COUNTRIES] ?: "EG")
-                .split(",").map { it.trim() }.filter { it.isNotBlank() }.take(2).toSet(),
+            holidayCountries = parseHolidayCountries(prefs[KEY_HOLIDAY_COUNTRIES]),
             notifyChat = prefs[KEY_NOTIFY_CHAT] ?: true,
             notifyCalls = prefs[KEY_NOTIFY_CALLS] ?: true,
             notifyCalendar = prefs[KEY_NOTIFY_CALENDAR] ?: true,
@@ -256,7 +257,9 @@ class AppPreferencesStore(private val context: Context) {
             firstRegisteredAt = prefs[KEY_FIRST_REGISTERED_AT] ?: 0L,
             lastAccessAt = prefs[KEY_LAST_ACCESS_AT] ?: 0L,
             soundEffectsEnabled = prefs[KEY_SOUND_EFFECTS_ENABLED] ?: true,
-            enabledStickerPacks = parsedPacks
+            enabledStickerPacks = parsedPacks,
+            privateRelayEnabled = prefs[KEY_PRIVATE_RELAY_ENABLED] ?: false,
+            privateRelayUrl = prefs[KEY_PRIVATE_RELAY_URL] ?: ""
         )
     }
 
@@ -303,7 +306,7 @@ class AppPreferencesStore(private val context: Context) {
             if (birthdayEpochDay != null) it[KEY_MY_BDAY] = birthdayEpochDay else it.remove(KEY_MY_BDAY)
             it[KEY_MY_GOV] = governorate
             it[KEY_MY_CITY] = city
-            it[KEY_MY_LOC] = "$city، $governorate"
+            it[KEY_MY_LOC] = "$city, $governorate"
             if (avatarPath != null) it[KEY_MY_AVATAR] = avatarPath
             it[KEY_ONBOARDED] = true
         }
@@ -311,6 +314,13 @@ class AppPreferencesStore(private val context: Context) {
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.dataStore.edit { it[KEY_ONBOARDED] = completed }
+    }
+
+    suspend fun setPrivateRelayConfig(enabled: Boolean, url: String) {
+        context.dataStore.edit {
+            it[KEY_PRIVATE_RELAY_ENABLED] = enabled
+            it[KEY_PRIVATE_RELAY_URL] = url.trim().trimEnd('/')
+        }
     }
 
     suspend fun updateLiveWeather(
@@ -333,7 +343,7 @@ class AppPreferencesStore(private val context: Context) {
         context.dataStore.edit {
             it[KEY_MY_GOV] = governorate
             it[KEY_MY_CITY] = city
-            it[KEY_MY_LOC] = "$city، $governorate"
+            it[KEY_MY_LOC] = "$city, $governorate"
             it.remove(KEY_MY_LAT)
             it.remove(KEY_MY_LON)
         }
@@ -689,17 +699,19 @@ class AppPreferencesStore(private val context: Context) {
     }
 
     suspend fun toggleHolidayCountry(countryCode: String) {
+        if (countryCode != "EG") return
         context.dataStore.edit { prefs ->
-            val list = (prefs[KEY_HOLIDAY_COUNTRIES] ?: "EG")
-                .split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
-            if (countryCode in list) {
-                list.remove(countryCode)
-            } else {
-                if (list.size >= 2) list.removeAt(0)
-                list.add(countryCode)
-            }
-            prefs[KEY_HOLIDAY_COUNTRIES] = list.joinToString(",")
+            val current = parseHolidayCountries(prefs[KEY_HOLIDAY_COUNTRIES])
+            prefs[KEY_HOLIDAY_COUNTRIES] = if ("EG" in current) "NONE" else "EG"
         }
+    }
+
+    private fun parseHolidayCountries(raw: String?): Set<String> {
+        if (raw == "NONE") return emptySet()
+        if (raw.isNullOrBlank()) return setOf("EG")
+        val tokens = raw.split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() }
+        if (tokens.isEmpty() || "NONE" in tokens) return emptySet()
+        return if ("EG" in tokens) setOf("EG") else setOf("EG")
     }
 
     suspend fun setAlertSettings(
@@ -842,5 +854,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
         private val KEY_STICKER_PACKS_V2_MIGRATED = booleanPreferencesKey("sticker_packs_v2_migrated")
         private val KEY_SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
+        private val KEY_PRIVATE_RELAY_ENABLED = booleanPreferencesKey("private_relay_enabled")
+        private val KEY_PRIVATE_RELAY_URL = stringPreferencesKey("private_relay_url")
     }
 }

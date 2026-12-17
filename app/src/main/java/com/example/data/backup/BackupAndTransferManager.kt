@@ -9,6 +9,8 @@ import android.os.Environment
 import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.util.Base64
+import com.example.core.chat.ChatMediaAttachment
+import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.crypto.CryptoManager
 import com.example.core.time.EpochDayUtils
 import com.example.data.db.ActivityNotificationEntity
@@ -20,7 +22,7 @@ import com.example.data.db.LoveLetterEntity
 import com.example.data.db.MemoryPhotoEntity
 import com.example.data.db.SharedNoteEntity
 import com.example.data.prefs.AppPreferencesStore
-import com.example.data.prefs.AppSettings
+import com.example.data.prefs.HomeCoverEntry
 import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.SocialLinkItem
 import com.example.ui.theme.ThemeMode
@@ -31,10 +33,6 @@ import kotlinx.coroutines.flow.first
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.UUID
 
 @JsonClass(generateAdapter = true)
 data class ProfileBackup(
@@ -48,20 +46,40 @@ data class ProfileBackup(
     val myWeather: String = "☀️",
     val myLocationLabel: String = "",
     val myStatusMessage: String = "",
+    val myStatusEmoji: String = "",
     val myGender: String = "",
     val mySocialLinks: List<SocialLinkItem> = emptyList(),
     val myAvatarBase64: String? = null,
     val homeCoverBase64: String? = null,
     val homeCoverPreset: Int = 0,
+    val homeCoverGallery: List<HomeCoverBackup> = emptyList(),
+    val floatingHomeHeartsEnabled: Boolean = false,
+    val soundEffectsEnabled: Boolean = true,
     val partnerName: String = "",
     val partnerNickname: String = "",
+    val partnerCustomNickname: String = "",
     val themeMode: String = ThemeMode.AUTO.name,
     val languageMode: String = LanguageMode.AUTO.name
 )
 
 @JsonClass(generateAdapter = true)
+data class HomeCoverBackup(
+    val id: String,
+    val addedBy: String = "ME",
+    val imageBase64: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatMediaItemBackup(
+    val id: String,
+    val mediaName: String = "",
+    val isVideo: Boolean = false,
+    val mediaBase64: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class EncryptedArchiveBundle(
-    val version: Int = 3,
+    val version: Int = 4,
     val exportedAt: Long = System.currentTimeMillis(),
     val profile: ProfileBackup? = null,
     val messages: List<ChatMessageBackup> = emptyList(),
@@ -82,9 +100,12 @@ data class ChatMessageBackup(
     val stickerId: String? = null,
     val mediaName: String? = null,
     val mediaBase64: String? = null,
+    val mediaItems: List<ChatMediaItemBackup> = emptyList(),
     val replyToId: String? = null,
     val recalled: Boolean = false,
     val isFavorite: Boolean = false,
+    val isEdited: Boolean = false,
+    val editedAt: Long = 0L,
     val epochDay: Long,
     val createdAt: Long
 )
@@ -189,21 +210,40 @@ class BackupAndTransferManager(
                 myWeather = s.myWeather,
                 myLocationLabel = s.myLocationLabel,
                 myStatusMessage = s.myStatusMessage,
+                myStatusEmoji = s.myStatusEmoji,
                 myGender = s.myGender,
                 mySocialLinks = s.mySocialLinks,
                 myAvatarBase64 = encodeFileSafe(s.myAvatarPath, maxBytes = 12 * 1024 * 1024),
                 homeCoverBase64 = encodeFileSafe(s.homeCoverUri, maxBytes = 12 * 1024 * 1024),
                 homeCoverPreset = s.homeCoverPreset,
+                homeCoverGallery = s.homeCoverGallery.mapNotNull { entry ->
+                    encodeFileSafe(entry.path, maxBytes = 12 * 1024 * 1024)?.let { b64 ->
+                        HomeCoverBackup(id = entry.id, addedBy = entry.addedBy, imageBase64 = b64)
+                    }
+                },
+                floatingHomeHeartsEnabled = s.floatingHomeHeartsEnabled,
+                soundEffectsEnabled = s.soundEffectsEnabled,
                 partnerName = s.partnerName,
                 partnerNickname = s.partnerNickname,
+                partnerCustomNickname = s.partnerCustomNickname,
                 themeMode = s.themeMode.name,
                 languageMode = s.languageMode.name
             )
 
             val bundle = EncryptedArchiveBundle(
-                version = 3,
+                version = 4,
                 profile = profile,
                 messages = db.chatDao().getAllMessages().map {
+                    val batchBackups = ChatMediaBatchUtils.parseAttachments(it.mediaItemsJson).mapNotNull { att ->
+                        encodeFileSafe(att.localPath, maxBytes = 20 * 1024 * 1024)?.let { b64 ->
+                            ChatMediaItemBackup(
+                                id = att.id,
+                                mediaName = att.mediaName,
+                                isVideo = att.isVideo,
+                                mediaBase64 = b64
+                            )
+                        }
+                    }
                     ChatMessageBackup(
                         id = it.id,
                         senderId = it.senderId,
@@ -212,9 +252,12 @@ class BackupAndTransferManager(
                         stickerId = it.stickerId,
                         mediaName = it.mediaName,
                         mediaBase64 = encodeFileSafe(it.localFilePath, maxBytes = 25 * 1024 * 1024),
+                        mediaItems = batchBackups,
                         replyToId = it.replyToId,
                         recalled = it.recalled,
                         isFavorite = it.isFavorite,
+                        isEdited = it.isEdited,
+                        editedAt = it.editedAt,
                         epochDay = it.epochDay,
                         createdAt = it.createdAt
                     )
@@ -259,6 +302,18 @@ class BackupAndTransferManager(
                         it.alertMinutes, it.countFromDayOne, it.repeatAnnually,
                         it.showOnHome, it.colorTag, it.updatedAt
                     )
+                },
+                notifications = db.notificationDao().getAllNotifications().map {
+                    NotificationBackup(
+                        id = it.id,
+                        kind = it.kind,
+                        titleAr = it.titleAr,
+                        titleEn = it.titleEn,
+                        bodyAr = it.bodyAr,
+                        bodyEn = it.bodyEn,
+                        isRead = it.isRead,
+                        createdAt = it.createdAt
+                    )
                 }
             )
             val encrypted = crypto.encryptBackupWithPassword(
@@ -291,34 +346,78 @@ class BackupAndTransferManager(
                     weather = p.myWeather,
                     locationLabel = p.myLocationLabel,
                     statusMessage = p.myStatusMessage,
+                    statusEmoji = p.myStatusEmoji,
                     gender = p.myGender,
+                    partnerCustomNickname = p.partnerCustomNickname,
                     birthdayEpochDay = p.myBirthdayEpochDay,
                     socialLinks = p.mySocialLinks,
                     avatarPath = avatarPath
                 )
-                if (coverPath != null) {
-                    prefsStore.setHomeDecoration(coverPath, p.homeCoverPreset)
+                if (p.homeCoverGallery.isNotEmpty()) {
+                    prefsStore.resetHomeDecoration()
+                    var restoredCovers = 0
+                    p.homeCoverGallery.forEach { cover ->
+                        val restoredCoverPath = writeRestoredFile("cover_${cover.id}.jpg", cover.imageBase64)
+                        if (restoredCoverPath != null) {
+                            prefsStore.addHomeCoverEntry(
+                                HomeCoverEntry(
+                                    id = cover.id,
+                                    path = restoredCoverPath,
+                                    addedBy = cover.addedBy
+                                )
+                            )
+                            restoredCovers++
+                        }
+                    }
+                    if (restoredCovers == 0) {
+                        prefsStore.setHomeDecoration(coverPath, p.homeCoverPreset)
+                    }
                 } else {
-                    prefsStore.setHomeDecoration(null, p.homeCoverPreset)
+                    prefsStore.setHomeDecoration(coverPath, p.homeCoverPreset)
                 }
+                prefsStore.setFloatingHomeHearts(p.floatingHomeHeartsEnabled)
+                prefsStore.setSoundEffectsEnabled(p.soundEffectsEnabled)
                 runCatching { prefsStore.setThemeMode(ThemeMode.valueOf(p.themeMode)) }
                 runCatching { prefsStore.setLanguageMode(LanguageMode.valueOf(p.languageMode)) }
             }
 
             val msgs = bundle.messages.map {
                 val restoredPath = writeRestoredFile("chat_${it.id}_${it.mediaName ?: "media.bin"}", it.mediaBase64)
+                val restoredAtts = it.mediaItems.mapNotNull { item ->
+                    val fallbackName = if (item.isVideo) "vid.mp4" else "img.jpg"
+                    val itemPath = writeRestoredFile(
+                        "batch_${it.id}_${item.id}_${item.mediaName.ifBlank { fallbackName }}",
+                        item.mediaBase64
+                    )
+                    itemPath?.let { path ->
+                        ChatMediaAttachment(
+                            id = item.id,
+                            localPath = path,
+                            mediaName = item.mediaName,
+                            isVideo = item.isVideo
+                        )
+                    }
+                }
+                val restoredMediaItemsJson = if (restoredAtts.isNotEmpty()) {
+                    ChatMediaBatchUtils.serializeAttachments(restoredAtts)
+                } else {
+                    null
+                }
                 ChatMessageEntity(
                     id = it.id,
                     senderId = it.senderId,
                     msgType = it.msgType,
                     text = it.text,
                     stickerId = it.stickerId,
-                    localFilePath = restoredPath,
+                    localFilePath = restoredPath ?: restoredAtts.firstOrNull()?.localPath,
                     mediaName = it.mediaName,
+                    mediaItemsJson = restoredMediaItemsJson,
                     replyToId = it.replyToId,
                     status = "READ",
                     recalled = it.recalled,
                     isFavorite = it.isFavorite,
+                    isEdited = it.isEdited,
+                    editedAt = it.editedAt,
                     epochDay = it.epochDay,
                     createdAt = it.createdAt
                 )
@@ -390,7 +489,27 @@ class BackupAndTransferManager(
                     )
                 )
             }
-            msgs.size + bundle.memories.size + bundle.albums.size + bundle.letters.size + bundle.notes.size + bundle.calendarItems.size
+            bundle.notifications.forEach { n ->
+                db.notificationDao().insert(
+                    ActivityNotificationEntity(
+                        id = n.id,
+                        kind = n.kind,
+                        titleAr = n.titleAr,
+                        titleEn = n.titleEn,
+                        bodyAr = n.bodyAr,
+                        bodyEn = n.bodyEn,
+                        isRead = n.isRead,
+                        createdAt = n.createdAt
+                    )
+                )
+            }
+            msgs.size +
+                bundle.memories.size +
+                bundle.albums.size +
+                bundle.letters.size +
+                bundle.notes.size +
+                bundle.calendarItems.size +
+                bundle.notifications.size
         }.getOrDefault(-1)
     }
 
@@ -429,84 +548,6 @@ class BackupAndTransferManager(
             out.write(buf, 0, read)
         }
         return out.toByteArray()
-    }
-
-    suspend fun exportChatHistoryTxt(uri: Uri, myName: String, partnerName: String): Boolean {
-        return runCatching {
-            val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-            val sb = StringBuilder()
-            sb.appendLine("Baynana Encrypted Chat Archive")
-            sb.appendLine("==============================")
-            for (msg in db.chatDao().getAllMessages()) {
-                if (msg.recalled) continue
-                val who = if (msg.senderId == "ME") myName.ifBlank { "Me" } else partnerName.ifBlank { "Partner" }
-                val body = when {
-                    msg.text.isNotBlank() -> msg.text
-                    !msg.stickerId.isNullOrBlank() -> "[Sticker: ${msg.stickerId}]"
-                    !msg.mediaName.isNullOrBlank() -> "[Media: ${msg.mediaName}]"
-                    else -> "[${msg.msgType}]"
-                }
-                sb.appendLine("[${sdf.format(Date(msg.createdAt))}] $who: $body")
-            }
-            context.contentResolver.openOutputStream(uri)?.use {
-                it.write(sb.toString().toByteArray(Charsets.UTF_8))
-            } ?: error("Cannot open URI")
-            true
-        }.getOrDefault(false)
-    }
-
-    suspend fun importExternalChatTxt(uri: Uri, mySenderNameHint: String): Int {
-        return runCatching {
-            val rawBytes = context.contentResolver.openInputStream(uri)?.use {
-                readBoundedBytes(it, MAX_CHAT_TXT_IMPORT_BYTES)
-            } ?: return 0
-            val content = String(rawBytes, Charsets.UTF_8)
-            val existingKeys = db.chatDao().getAllMessages()
-                .map { "${it.senderId}|${it.text}" }
-                .toHashSet()
-            val lines = content.lines().filter { it.isNotBlank() }
-            val imported = mutableListOf<ChatMessageEntity>()
-            val baseTime = System.currentTimeMillis() - lines.size * 1000L
-
-            val bracketRegex = Regex("""^\[([^\]]+)]\s*([^:]+):\s*(.+)$""")
-            val dashRegex = Regex("""^(\d{1,4}[/-]\d{1,2}[/-]\d{1,4}[^-]*)\s*-\s*([^:]+):\s*(.+)$""")
-
-            lines.forEachIndexed { idx, line ->
-                val match = bracketRegex.find(line) ?: dashRegex.find(line)
-                val senderRaw: String
-                val body: String
-                if (match != null) {
-                    senderRaw = match.groupValues[2].trim()
-                    body = match.groupValues[3].trim()
-                } else {
-                    if (line.startsWith("Baynana") || line.startsWith("===")) return@forEachIndexed
-                    senderRaw = "Partner"
-                    body = line.trim()
-                }
-                val senderId = if (
-                    mySenderNameHint.isNotBlank() &&
-                    senderRaw.equals(mySenderNameHint, ignoreCase = true)
-                ) "ME" else "PARTNER"
-
-                val dedupKey = "$senderId|$body"
-                if (existingKeys.add(dedupKey)) {
-                    val ts = baseTime + idx * 1000L
-                    imported.add(
-                        ChatMessageEntity(
-                            id = "imp_${UUID.nameUUIDFromBytes(dedupKey.toByteArray())}",
-                            senderId = senderId,
-                            msgType = "TEXT",
-                            text = body,
-                            status = "READ",
-                            epochDay = EpochDayUtils.millisToLocalEpochDay(ts),
-                            createdAt = ts
-                        )
-                    )
-                }
-            }
-            db.chatDao().insertAllIgnore(imported)
-            imported.size
-        }.getOrDefault(0)
     }
 
     suspend fun downloadAllMemoriesToGallery(): Int {
@@ -570,7 +611,6 @@ class BackupAndTransferManager(
 
     companion object {
         private const val MAX_ARCHIVE_IMPORT_BYTES = 128 * 1024 * 1024
-        private const val MAX_CHAT_TXT_IMPORT_BYTES = 16 * 1024 * 1024
         private const val MAX_RESTORE_BASE64_LEN = 35_000_000
     }
 }

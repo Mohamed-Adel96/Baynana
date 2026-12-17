@@ -3,9 +3,6 @@ package com.example.ui.screens
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -119,6 +116,7 @@ import com.example.ui.components.EqualWidthDialogActionRow
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.ZoomableImageDialog
+import com.example.ui.components.rememberSafeMultiMediaPicker
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
 import java.io.File
@@ -235,10 +233,11 @@ fun MemoriesAndNotesScreen(
         }
     }
 
-    val multiMediaPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia()
+    val openMultiMediaPicker = rememberSafeMultiMediaPicker(
+        allowVideo = true,
+        maxItems = 25,
+        noPickerAppMessage = if (isArabic) "لا يوجد تطبيق معرض لاختيار الصور أو الفيديوهات" else "No gallery app available to pick photos or videos"
     ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         pendingEditedPathsByIndex = emptyMap()
         pendingBatchUris = uris
     }
@@ -263,9 +262,7 @@ fun MemoriesAndNotesScreen(
                         }
                         else -> {
                             targetStoryEpochDay = EpochDayUtils.localTodayEpochDay()
-                            multiMediaPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
+                            openMultiMediaPicker()
                         }
                     }
                 },
@@ -366,8 +363,8 @@ fun MemoriesAndNotesScreen(
                                         Spacer(Modifier.width(4.dp))
                                         Text(
                                             strings.downloadAllPhotosBtn,
-                                            maxLines = 1,
-                                            softWrap = false,
+                                            maxLines = 2,
+                                            textAlign = TextAlign.Center,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -382,7 +379,7 @@ fun MemoriesAndNotesScreen(
                                     ) {
                                         Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(strings.selectBtn, maxLines = 1, softWrap = false)
+                                        Text(strings.selectBtn, maxLines = 2, textAlign = TextAlign.Center)
                                     }
                                     GridListSegmentedToggle(
                                         isGridView = isGridView,
@@ -420,13 +417,11 @@ fun MemoriesAndNotesScreen(
                                                 )
                                                 TextButton(onClick = {
                                                     targetStoryEpochDay = epochDay
-                                                    multiMediaPicker.launch(
-                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                                    )
+                                                    openMultiMediaPicker()
                                                 }) {
                                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text(strings.pickMediaBtn, softWrap = false)
+                                                    Text(strings.pickMediaBtn, maxLines = 2, textAlign = TextAlign.Center)
                                                 }
                                             }
                                         }
@@ -473,13 +468,11 @@ fun MemoriesAndNotesScreen(
                                                 )
                                                 TextButton(onClick = {
                                                     targetStoryEpochDay = epochDay
-                                                    multiMediaPicker.launch(
-                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                                    )
+                                                    openMultiMediaPicker()
                                                 }) {
                                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text(strings.pickMediaBtn, softWrap = false)
+                                                    Text(strings.pickMediaBtn, maxLines = 2, textAlign = TextAlign.Center)
                                                 }
                                             }
                                         }
@@ -582,7 +575,12 @@ fun MemoriesAndNotesScreen(
                                     ) {
                                         Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(strings.createAlbumBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            strings.createAlbumBtn,
+                                            maxLines = 2,
+                                            textAlign = TextAlign.Center,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                     if (customAlbumsList.isNotEmpty()) {
                                         OutlinedButton(
@@ -927,7 +925,7 @@ fun MemoriesAndNotesScreen(
                                     ) {
                                         Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(strings.selectBtn, maxLines = 1, softWrap = false)
+                                        Text(strings.selectBtn, maxLines = 2, textAlign = TextAlign.Center)
                                     }
                                     Spacer(Modifier.width(6.dp))
                                 }
@@ -1242,8 +1240,8 @@ fun MemoriesAndNotesScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = if (allSelected) strings.clearSelectionBtn else strings.selectAllBtn,
-                                    maxLines = 1,
-                                    softWrap = false,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -1285,8 +1283,8 @@ fun MemoriesAndNotesScreen(
                                     text = "${strings.deleteBtn} (${selectedPendingIndices.size})",
                                     color = if (selectedPendingIndices.isNotEmpty()) MaterialTheme.colorScheme.error
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -1576,15 +1574,15 @@ fun MemoriesAndNotesScreen(
                                     border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     modifier = mod
-                                        .height(44.dp)
+                                        .defaultMinSize(minHeight = 44.dp)
                                         .testTag("edit_memory_photo_btn")
                                 ) {
                                     Icon(Icons.Default.Brush, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = strings.editPhotoChoiceBtn,
-                                        maxLines = 1,
-                                        softWrap = false,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -1600,7 +1598,7 @@ fun MemoriesAndNotesScreen(
                                     border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.78f)),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     modifier = mod
-                                        .height(44.dp)
+                                        .defaultMinSize(minHeight = 44.dp)
                                         .testTag("edit_memory_delete_btn")
                                 ) {
                                     Icon(
@@ -1613,8 +1611,8 @@ fun MemoriesAndNotesScreen(
                                     Text(
                                         text = strings.deleteBtn,
                                         color = MaterialTheme.colorScheme.error,
-                                        maxLines = 1,
-                                        softWrap = false,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -1640,7 +1638,7 @@ fun MemoriesAndNotesScreen(
                             border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.78f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .defaultMinSize(minHeight = 44.dp)
                                 .testTag("edit_memory_delete_btn")
                         ) {
                             Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
@@ -1980,13 +1978,12 @@ fun MemoriesAndNotesScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
-                            .defaultMinSize(minWidth = 96.dp, minHeight = 44.dp)
-                            .height(44.dp),
+                            .defaultMinSize(minWidth = 96.dp, minHeight = 44.dp),
                         onClick = {
                             onSaveNote(existing?.id, title, content, mode, displayEpoch, true)
                             showNoteEditor = false
                         }
-                    ) { Text(strings.saveDraftBtn, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    ) { Text(strings.saveDraftBtn, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis) }
                 }
             }
         )
@@ -2103,7 +2100,7 @@ fun MemoriesAndNotesScreen(
                     ) {
                         Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(strings.createAlbumBtn, softWrap = false)
+                        Text(strings.createAlbumBtn, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
             },
@@ -2303,7 +2300,7 @@ private fun MemorySelectionActionBar(
                 ) {
                     Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(strings.selectAllBtn, maxLines = 1, softWrap = false)
+                    Text(strings.selectAllBtn, maxLines = 2, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.weight(1f))
                 CircularCancelButton(
@@ -2326,7 +2323,7 @@ private fun MemorySelectionActionBar(
                 ) {
                     Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(strings.addToAlbumBtn, maxLines = 1, softWrap = false)
+                    Text(strings.addToAlbumBtn, maxLines = 2, textAlign = TextAlign.Center)
                 }
                 OutlinedButton(
                     enabled = selectedCount > 0,
@@ -2344,8 +2341,8 @@ private fun MemorySelectionActionBar(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         if (allSelectedFavorite) strings.removeFromFavoritesAction else strings.addToFavoritesAction,
-                        maxLines = 1,
-                        softWrap = false
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
                     )
                 }
                 OutlinedButton(
@@ -2357,7 +2354,7 @@ private fun MemorySelectionActionBar(
                 ) {
                     Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(strings.commentMemoryBtn, maxLines = 1, softWrap = false)
+                    Text(strings.commentMemoryBtn, maxLines = 2, textAlign = TextAlign.Center)
                 }
                 if (showRemoveFromAlbum) {
                     OutlinedButton(
@@ -2369,7 +2366,7 @@ private fun MemorySelectionActionBar(
                     ) {
                         Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(strings.removeFromAlbumSelectedBtn, maxLines = 1, softWrap = false)
+                        Text(strings.removeFromAlbumSelectedBtn, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
                 Button(
@@ -2382,7 +2379,7 @@ private fun MemorySelectionActionBar(
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(strings.deleteSelectedBtn, maxLines = 1, softWrap = false)
+                    Text(strings.deleteSelectedBtn, maxLines = 2, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -2431,7 +2428,7 @@ private fun MultiSelectActionBar(
                 ) {
                     Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(selectAllText, maxLines = 1, softWrap = false)
+                    Text(selectAllText, maxLines = 2, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.weight(1f))
                 CircularCancelButton(
@@ -2452,7 +2449,7 @@ private fun MultiSelectActionBar(
             ) {
                 Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(deleteSelectedText, maxLines = 1, softWrap = false)
+                Text(deleteSelectedText, maxLines = 2, textAlign = TextAlign.Center)
             }
         }
     }
@@ -2494,8 +2491,8 @@ private fun GridListSegmentedToggle(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = label,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
@@ -2626,7 +2623,8 @@ private fun PickFromStoryToAlbumDialog(
                             Text(
                                 if (selectedIds.size == availableMemories.size) strings.clearSelectionBtn
                                 else strings.selectAllBtn,
-                                softWrap = false
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }

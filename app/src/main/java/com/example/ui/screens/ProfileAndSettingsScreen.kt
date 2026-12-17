@@ -11,7 +11,6 @@ import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -88,6 +87,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -150,6 +150,7 @@ import coil.compose.AsyncImage
 import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.LocalSoundEffects
 import com.example.core.p2p.P2pUiState
+import com.example.core.p2p.PrivateRelayClient
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
 import com.example.core.web.LocalWebPortalServer
@@ -161,6 +162,7 @@ import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.SafeEmojiPickerDialog
+import com.example.ui.components.rememberSafeSingleImagePicker
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.i18n.AppStrings
@@ -182,6 +184,7 @@ private enum class SettingsDestination {
     SECURITY,
     ALERTS,
     WEB_ACCESS,
+    PRIVATE_RELAY,
     BACKUP_UNPAIR,
     FAMILY_RESOURCES,
     ABOUT
@@ -249,8 +252,6 @@ fun ProfileAndSettingsScreen(
     onOpenUnpairScreen: () -> Unit = {},
     onExportEncryptedBackup: (Uri, String) -> Unit,
     onRestoreEncryptedBackup: (Uri, String) -> Unit,
-    onExportChatTxt: (Uri) -> Unit = {},
-    onImportExternalChat: (Uri) -> Unit = {},
     onUnpairKeepLocalData: () -> Unit,
     onUnpairAndWipeAllData: () -> Unit,
     onOpenPairing: () -> Unit,
@@ -262,7 +263,11 @@ fun ProfileAndSettingsScreen(
     onToggleWebAccess: (Boolean) -> Unit = {},
     onScanBrowserQr: (String) -> Boolean = { false },
     onRemoveTrustedBrowserDevice: (String) -> Unit = {},
-    onRevokeWebSessions: () -> Unit = {}
+    onRevokeWebSessions: () -> Unit = {},
+    initialPrivateRelayToken: String = "",
+    onSavePrivateRelay: (enabled: Boolean, url: String, token: String) -> Unit = { _, _, _ -> },
+    onTestPrivateRelay: (url: String, token: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _, _ -> },
+    onShowBanner: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val playSound = LocalSoundEffects.current
@@ -326,18 +331,6 @@ fun ProfileAndSettingsScreen(
             pendingBackupUri = uri
             pendingBackupMode = "RESTORE"
         }
-    }
-
-    val exportChatTxtLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        if (uri != null) onExportChatTxt(uri)
-    }
-
-    val importChatTxtLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) onImportExternalChat(uri)
     }
 
     val qrCameraPermLauncher = rememberLauncherForActivityResult(
@@ -551,39 +544,57 @@ fun ProfileAndSettingsScreen(
                                         OutlinedButton(
                                             onClick = { showProfileDialog = true },
                                             shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(50.dp)
+                                                .defaultMinSize(minHeight = 50.dp)
                                                 .testTag("edit_profile_button")
                                         ) {
                                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(strings.editProfileBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                strings.editProfileBtn,
+                                                maxLines = 2,
+                                                textAlign = TextAlign.Center,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                         if (!settings.isPaired && !p2pState.isConnected) {
                                             OutlinedButton(
                                                 onClick = onOpenPairing,
                                                 shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .height(50.dp)
+                                                    .defaultMinSize(minHeight = 50.dp)
                                             ) {
                                                 Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(strings.connectPartner, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    strings.connectPartner,
+                                                    maxLines = 2,
+                                                    textAlign = TextAlign.Center,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         } else {
                                             OutlinedButton(
                                                 onClick = { showPartnerMiniProfile = true },
                                                 shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .height(50.dp)
+                                                    .defaultMinSize(minHeight = 50.dp)
                                                     .testTag("view_partner_profile_button")
                                             ) {
                                                 Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(partnerLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    partnerLabel,
+                                                    maxLines = 2,
+                                                    textAlign = TextAlign.Center,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }
@@ -689,9 +700,23 @@ fun ProfileAndSettingsScreen(
                             modifier = Modifier.testTag("settings_cat_web")
                         )
                         SettingsCategoryPillButton(
+                            icon = Icons.Default.Sync,
+                            title = strings.privateRelayTitle,
+                            subtitle = if (settings.privateRelayEnabled && settings.privateRelayUrl.isNotBlank()) {
+                                settings.privateRelayUrl
+                            } else {
+                                strings.privateRelaySubtitle
+                            },
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                navigateTo(SettingsDestination.PRIVATE_RELAY, forward = true)
+                            },
+                            modifier = Modifier.testTag("settings_cat_private_relay")
+                        )
+                        SettingsCategoryPillButton(
                             icon = Icons.Default.Backup,
                             title = strings.backupRestoreTitle,
-                            subtitle = strings.chatBackupTitle,
+                            subtitle = strings.backupRestoreSubtitle,
                             onClick = {
                                 playSound(AppSoundEffect.TAP)
                                 navigateTo(SettingsDestination.BACKUP_UNPAIR, forward = true)
@@ -1078,33 +1103,14 @@ fun ProfileAndSettingsScreen(
                         }
                     ) {
                         Text(
-                            text = strings.chatBackupTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        SettingsActionPillButton(
-                            icon = Icons.Default.Backup,
-                            label = strings.exportChatBtn,
-                            isFilled = true,
-                            onClick = {
-                                val safeName = settings.myDisplayName
-                                    .ifBlank { "Baynana" }
-                                    .replace(Regex("[^a-zA-Z0-9_\\u0600-\\u06FF-]"), "_")
-                                exportChatTxtLauncher.launch("${safeName}_chat.txt")
-                            },
-                            modifier = Modifier.testTag("settings_export_chat_button")
-                        )
-                        SettingsActionPillButton(
-                            icon = Icons.Default.Restore,
-                            label = strings.importChatBtn,
-                            onClick = { importChatTxtLauncher.launch(arrayOf("text/plain", "*/*")) },
-                            modifier = Modifier.testTag("settings_import_chat_button")
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
                             text = strings.backupRestoreTitle,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = strings.backupIncludesAllDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         SettingsActionPillButton(
                             icon = Icons.Default.Backup,
@@ -1343,6 +1349,211 @@ fun ProfileAndSettingsScreen(
                     }
                 }
 
+                SettingsDestination.PRIVATE_RELAY -> {
+                    var enabledDraft by remember(settings.privateRelayEnabled) { mutableStateOf(settings.privateRelayEnabled) }
+                    var urlDraft by remember(settings.privateRelayUrl) { mutableStateOf(settings.privateRelayUrl) }
+                    var tokenDraft by remember(initialPrivateRelayToken) { mutableStateOf(initialPrivateRelayToken) }
+                    var isTestingRelay by remember { mutableStateOf(false) }
+                    var relayStatusMsg by remember { mutableStateOf<String?>(null) }
+                    var relayStatusIsError by remember { mutableStateOf(false) }
+                    var showRelayScriptDialog by remember { mutableStateOf(false) }
+
+                    SettingsSubScreenScaffold(
+                        title = strings.privateRelayTitle,
+                        backContentDescription = strings.closeBtn,
+                        onBack = {
+                            playSound(AppSoundEffect.TAP)
+                            navigateTo(SettingsDestination.HUB, forward = false)
+                        }
+                    ) {
+                        Text(
+                            text = strings.privateRelayDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SettingsSwitchPillRow(
+                            title = strings.privateRelayToggleLabel,
+                            icon = Icons.Default.Sync,
+                            checked = enabledDraft,
+                            onCheckedChange = { next ->
+                                enabledDraft = next
+                                relayStatusMsg = null
+                            },
+                            modifier = Modifier.testTag("private_relay_enable_switch")
+                        )
+                        OutlinedTextField(
+                            value = urlDraft,
+                            onValueChange = {
+                                urlDraft = it
+                                relayStatusMsg = null
+                            },
+                            label = { Text(strings.privateRelayUrlLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = { Text(strings.privateRelayUrlHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true,
+                            shape = CircleShape,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("private_relay_url_input")
+                        )
+                        OutlinedTextField(
+                            value = tokenDraft,
+                            onValueChange = {
+                                tokenDraft = it
+                                relayStatusMsg = null
+                            },
+                            label = { Text(strings.privateRelayTokenLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = { Text(strings.privateRelayTokenHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true,
+                            shape = CircleShape,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("private_relay_token_input")
+                        )
+                        relayStatusMsg?.let { status ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (relayStatusIsError) MaterialTheme.colorScheme.errorContainer
+                                else MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (relayStatusIsError) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                enabled = !isTestingRelay,
+                                onClick = {
+                                    playSound(AppSoundEffect.TAP)
+                                    val valid = PrivateRelayClient.normalizeAndValidateBaseUrl(urlDraft)
+                                    if (valid == null) {
+                                        relayStatusIsError = true
+                                        relayStatusMsg = strings.privateRelayInvalidUrlMsg
+                                    } else {
+                                        isTestingRelay = true
+                                        relayStatusIsError = false
+                                        relayStatusMsg = strings.privateRelayTestingLabel
+                                        onTestPrivateRelay(valid, tokenDraft.trim()) { ok, msg ->
+                                            isTestingRelay = false
+                                            relayStatusIsError = !ok
+                                            relayStatusMsg = if (ok) {
+                                                "${strings.privateRelayTestOkPrefix} ($msg)"
+                                            } else {
+                                                "${strings.privateRelayTestFailPrefix} $msg"
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("private_relay_test_button")
+                            ) {
+                                Text(
+                                    text = if (isTestingRelay) strings.privateRelayTestingLabel else strings.privateRelayTestBtn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    playSound(AppSoundEffect.TAP)
+                                    val valid = PrivateRelayClient.normalizeAndValidateBaseUrl(urlDraft)
+                                    if (enabledDraft && valid == null) {
+                                        relayStatusIsError = true
+                                        relayStatusMsg = strings.privateRelayInvalidUrlMsg
+                                    } else {
+                                        onSavePrivateRelay(enabledDraft, valid ?: urlDraft.trim(), tokenDraft.trim())
+                                        relayStatusIsError = false
+                                        relayStatusMsg = strings.privateRelaySavedMsg
+                                        onShowBanner(strings.privateRelaySavedMsg)
+                                    }
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("private_relay_save_button")
+                            ) {
+                                Text(strings.saveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        SettingsActionPillButton(
+                            icon = Icons.Default.ContentCopy,
+                            label = strings.privateRelayViewScriptBtn,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                showRelayScriptDialog = true
+                            },
+                            modifier = Modifier.testTag("private_relay_view_script_button")
+                        )
+                    }
+
+                    if (showRelayScriptDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showRelayScriptDialog = false },
+                            title = { Text(strings.privateRelayScriptDialogTitle) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = strings.privateRelayScriptDialogNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 260.dp)
+                                    ) {
+                                        Text(
+                                            text = PrivateRelayClient.SELF_HOSTED_RELAY_REFERENCE_SCRIPT,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                            modifier = Modifier
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(10.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        copyToClipboard(context, PrivateRelayClient.SELF_HOSTED_RELAY_REFERENCE_SCRIPT)
+                                        onShowBanner(strings.privateRelayScriptCopiedMsg)
+                                        showRelayScriptDialog = false
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier.testTag("private_relay_copy_script_button")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.privateRelayCopyScriptBtn)
+                                }
+                            },
+                            dismissButton = {
+                                CircularCancelButton(
+                                    text = strings.closeBtn,
+                                    onClick = { showRelayScriptDialog = false }
+                                )
+                            }
+                        )
+                    }
+                }
+
                 SettingsDestination.FAMILY_RESOURCES -> {
                     SettingsSubScreenScaffold(
                         title = strings.familyResourcesTitle,
@@ -1477,6 +1688,23 @@ fun ProfileAndSettingsScreen(
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.testTag("about_app_version_text")
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                ) {
+                                    Text(
+                                        text = strings.aboutAppDescription,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                                            .testTag("about_app_description_text")
+                                    )
+                                }
                             }
                         }
                     }
@@ -1527,7 +1755,7 @@ fun ProfileAndSettingsScreen(
         )
         val localizedMyLocation = remember(settings.myLocationLabel, settings.myCity, settings.myGovernorate, isArabic) {
             val raw = settings.myLocationLabel.ifBlank {
-                listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString("، ")
+                listOf(settings.myCity, settings.myGovernorate).filter { it.isNotBlank() }.joinToString(", ")
             }
             EgyptLocationsCatalog.localizeLocationLabel(
                 rawLabel = raw,
@@ -1553,7 +1781,7 @@ fun ProfileAndSettingsScreen(
             locationText = localizedMyLocation,
             weatherEmoji = weatherToEmoji(settings.myWeather),
             tempText = myDetailedTempText,
-            conditionText = settings.myWeatherCondition,
+            conditionText = EgyptLocationsCatalog.localizeWeatherCondition(settings.myWeatherCondition, isArabic),
             statusMessage = settings.myStatusMessage,
             statusEmoji = settings.myStatusEmoji,
             gender = settings.myGender,
@@ -1608,7 +1836,7 @@ fun ProfileAndSettingsScreen(
                 isDaytime = EpochDayUtils.isDaytimeLocalHour(),
                 isArabic = isArabic
             ),
-            conditionText = settings.partnerWeatherCondition,
+            conditionText = EgyptLocationsCatalog.localizeWeatherCondition(settings.partnerWeatherCondition, isArabic),
             statusMessage = settings.partnerStatusMessage,
             statusEmoji = settings.partnerStatusEmoji,
             gender = settings.partnerGender,
@@ -2294,9 +2522,11 @@ fun EditProfileDialog(
     }
     val displayedAvatarModel: Any? = pickedAvatarUri ?: existingAvatarFile
 
-    val avatarPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) pickedAvatarUri = uri }
+    val openAvatarPicker = rememberSafeSingleImagePicker(
+        noPickerAppMessage = if (isArabic) "لا يوجد تطبيق معرض لاختيار الصورة" else "No gallery app available to pick a photo"
+    ) { uri ->
+        pickedAvatarUri = uri
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2345,9 +2575,7 @@ fun EditProfileDialog(
                                     if (displayedAvatarModel != null) {
                                         zoomAvatarModel = displayedAvatarModel
                                     } else {
-                                        avatarPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        openAvatarPicker()
                                     }
                                 },
                             contentAlignment = Alignment.Center
@@ -2379,9 +2607,7 @@ fun EditProfileDialog(
                                 .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                 .clip(CircleShape)
                                 .clickable(role = Role.Button) {
-                                    avatarPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    openAvatarPicker()
                                 }
                                 .testTag("edit_profile_avatar_pencil_button")
                         ) {
@@ -2473,14 +2699,14 @@ fun EditProfileDialog(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) {
                                         gender = if (maleSelected) "" else "MALE"
                                     }
                                     .testTag("edit_profile_gender_male")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                                     Text(
                                         text = strings.genderMale,
                                         style = MaterialTheme.typography.labelLarge.copy(
@@ -2488,7 +2714,7 @@ fun EditProfileDialog(
                                         ),
                                         color = if (maleSelected) MaterialTheme.colorScheme.onPrimaryContainer
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center
                                     )
@@ -2505,14 +2731,14 @@ fun EditProfileDialog(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) {
                                         gender = if (femaleSelected) "" else "FEMALE"
                                     }
                                     .testTag("edit_profile_gender_female")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                                     Text(
                                         text = strings.genderFemale,
                                         style = MaterialTheme.typography.labelLarge.copy(
@@ -2520,7 +2746,7 @@ fun EditProfileDialog(
                                         ),
                                         color = if (femaleSelected) MaterialTheme.colorScheme.onPrimaryContainer
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center
                                     )
@@ -2733,12 +2959,13 @@ fun EditProfileDialog(
                         onClick = onDismiss,
                         shape = CircleShape,
                         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("edit_profile_cancel_button")
                     ) {
-                        Text(strings.cancelBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(strings.cancelBtn, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = {
@@ -2752,7 +2979,7 @@ fun EditProfileDialog(
                                 cityStr,
                                 settings.myMood,
                                 settings.myWeather,
-                                "$cityStr، $govStr",
+                                "$cityStr, $govStr",
                                 statusMsg.trim(),
                                 statusEmoji.trim(),
                                 gender,
@@ -2764,12 +2991,13 @@ fun EditProfileDialog(
                             onDismiss()
                         },
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("edit_profile_save_button")
                     ) {
-                        Text(strings.saveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(strings.saveBtn, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -2960,11 +3188,12 @@ private fun AddSocialLinkDialog(
                         onClick = onDismiss,
                         shape = CircleShape,
                         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text(strings.cancelBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(strings.cancelBtn, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         enabled = handle.isNotBlank(),
@@ -2978,11 +3207,12 @@ private fun AddSocialLinkDialog(
                             )
                         },
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text(strings.saveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(strings.saveBtn, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
