@@ -40,13 +40,31 @@ object PrivateRelayClient {
         return runCatching {
             val uri = URI(trimmed)
             val scheme = uri.scheme?.lowercase().orEmpty()
-            val host = uri.host?.trim().orEmpty()
-            if ((scheme == "http" || scheme == "https") && host.isNotBlank()) {
-                trimmed
-            } else {
-                null
+            val host = uri.host?.trim()?.trim('[', ']').orEmpty()
+            if (host.isBlank()) return@runCatching null
+            when (scheme) {
+                "https" -> trimmed
+                "http" -> if (isPrivateOrLocalHost(host)) trimmed else null
+                else -> null
             }
         }.getOrNull()
+    }
+
+    internal fun isPrivateOrLocalHost(host: String): Boolean {
+        val h = host.trim().lowercase().trim('[', ']')
+        if (h == "localhost" || h == "::1" || h.endsWith(".local")) return true
+        val parts = h.split('.')
+        if (parts.size != 4) return false
+        val o0 = parts[0].toIntOrNull() ?: return false
+        val o1 = parts[1].toIntOrNull() ?: return false
+        val o2 = parts[2].toIntOrNull() ?: return false
+        val o3 = parts[3].toIntOrNull() ?: return false
+        if (o0 !in 0..255 || o1 !in 0..255 || o2 !in 0..255 || o3 !in 0..255) return false
+        return o0 == 127 ||
+            o0 == 10 ||
+            (o0 == 172 && o1 in 16..31) ||
+            (o0 == 192 && o1 == 168) ||
+            (o0 == 100 && o1 in 64..127)
     }
 
     fun checkHealth(rawBaseUrl: String, authToken: String = ""): Result<String> {

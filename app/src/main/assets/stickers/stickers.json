@@ -11,7 +11,7 @@
    "id": "001",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "أهلاً",
    "caption_en": "Hello!",
@@ -28,7 +28,7 @@
    "id": "002",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "أنا الملكة",
    "caption_en": "I'm the queen",
@@ -45,8 +45,8 @@
    "id": "003",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "بحبك",
    "caption_en": "Love you",
@@ -63,7 +63,7 @@
    "id": "004",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بموت فيك",
    "caption_en": "Crazy about you",
@@ -80,7 +80,7 @@
    "id": "005",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "تصبح على خير",
    "caption_en": "Good night",
@@ -97,7 +97,7 @@
    "id": "006",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "سيلفي؟",
    "caption_en": "Selfie?",
@@ -114,7 +114,7 @@
    "id": "007",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "صباح الخير",
    "caption_en": "Good morning",
@@ -131,7 +131,7 @@
    "id": "008",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "صباح الفل",
    "caption_en": "Morning, sunshine",
@@ -148,7 +148,7 @@
    "id": "009",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "وحشتني",
    "caption_en": "Miss you",
@@ -165,8 +165,8 @@
    "id": "010",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "بيتزا الليلة؟",
    "caption_en": "Pizza tonight?",
@@ -183,7 +183,7 @@
    "id": "011",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "زعلان",
    "caption_en": "Upset",
@@ -200,7 +200,7 @@
    "id": "012",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "جايلك",
    "caption_en": "On my way",
@@ -217,7 +217,7 @@
    "id": "013",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "حزين",
    "caption_en": "Sad",
@@ -234,7 +234,7 @@
    "id": "014",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بسمع أغنيتنا",
    "caption_en": "Our song",
@@ -251,8 +251,8 @@
    "id": "015",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "بوسة",
    "caption_en": "Kiss",
@@ -269,7 +269,7 @@
    "id": "016",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "مبروك!",
    "caption_en": "Congrats!",
@@ -286,7 +286,7 @@
    "id": "017",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "هههه",
    "caption_en": "Haha",
@@ -303,7 +303,7 @@
    "id": "018",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "ضحكتني",
    "caption_en": "You crack me up",
@@ -320,7 +320,7 @@
    "id": "019",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "إيه ده؟!",
    "caption_en": "What?!",
@@ -337,7 +337,7 @@
    "id": "020",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بطلي",
    "caption_en": "My hero",
@@ -354,7 +354,7 @@
    "id": "021",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "بفكر فيكي",
    "caption_en": "Thinking of you",
@@ -371,7 +371,7 @@
    "id": "022",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بتكسف",
    "caption_en": "So shy",
@@ -388,7 +388,7 @@
    "id": "023",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "أنا جامد",
    "caption_en": "I'm awesome",
@@ -405,7 +405,7 @@
    "id": "024",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "واو",
    "caption_en": "Wow",
@@ -422,7 +422,7 @@
    "id": "025",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "برافو عليك",
    "caption_en": "Well done!",
@@ -439,7 +439,7 @@
    "id": "026",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "دي عشانك",
    "caption_en": "For you",
@@ -456,7 +456,7 @@
    "id": "027",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "هدية ليكي",
    "caption_en": "A gift for you",
@@ -473,8 +473,8 @@
    "id": "028",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "كل سنة وانت طيب",
    "caption_en": "Happy birthday!",
@@ -491,7 +491,7 @@
    "id": "029",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "جواب ليك",
    "caption_en": "A letter for you",
@@ -508,7 +508,7 @@
    "id": "030",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "كلميني",
    "caption_en": "Call me",
@@ -525,7 +525,7 @@
    "id": "031",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "شوكولاتة ليكي",
    "caption_en": "Chocolate for you",
@@ -542,7 +542,7 @@
    "id": "032",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "جعان",
    "caption_en": "Hungry",
@@ -559,7 +559,7 @@
    "id": "033",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "سُكّر",
    "caption_en": "Sweetie",
@@ -576,7 +576,7 @@
    "id": "034",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "مستني ردك",
    "caption_en": "Waiting for your reply",
@@ -593,7 +593,7 @@
    "id": "035",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "تعبانة",
    "caption_en": "Exhausted",
@@ -610,7 +610,7 @@
    "id": "036",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "تمام",
    "caption_en": "Okay",
@@ -627,8 +627,8 @@
    "id": "037",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "يلا نسافر",
    "caption_en": "Let's travel",
@@ -645,8 +645,8 @@
    "id": "038",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "عشا؟",
    "caption_en": "Dinner?",
@@ -663,7 +663,7 @@
    "id": "039",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "اتفقنا",
    "caption_en": "Deal!",
@@ -680,8 +680,8 @@
    "id": "040",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "معاك دايماً",
    "caption_en": "Always with you",
@@ -698,7 +698,7 @@
    "id": "041",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "تتجوزيني؟",
    "caption_en": "Marry me?",
@@ -715,7 +715,7 @@
    "id": "042",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "موافقة",
    "caption_en": "Yes!",
@@ -732,7 +732,7 @@
    "id": "043",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "مضايق",
    "caption_en": "Feeling down",
@@ -749,7 +749,7 @@
    "id": "044",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "حضن",
    "caption_en": "Hug",
@@ -766,7 +766,7 @@
    "id": "045",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "شاي؟",
    "caption_en": "Tea?",
@@ -783,7 +783,7 @@
    "id": "046",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "ماتش النهارده",
    "caption_en": "Game tonight",
@@ -800,7 +800,7 @@
    "id": "047",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "فرحانة",
    "caption_en": "So happy",
@@ -817,7 +817,7 @@
    "id": "048",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "قلبي اتكسر",
    "caption_en": "Heartbroken",
@@ -834,7 +834,7 @@
    "id": "049",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بغني",
    "caption_en": "Singing",
@@ -851,7 +851,7 @@
    "id": "050",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "آسف",
    "caption_en": "Sorry",
@@ -868,7 +868,7 @@
    "id": "051",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "سامحني",
    "caption_en": "Forgive me",
@@ -885,7 +885,7 @@
    "id": "052",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "رمضان كريم",
    "caption_en": "Ramadan Kareem",
@@ -902,7 +902,7 @@
    "id": "053",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "عيد مبارك",
    "caption_en": "Eid Mubarak",
@@ -919,7 +919,7 @@
    "id": "054",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "روّح بدري",
    "caption_en": "Come home early",
@@ -936,8 +936,8 @@
    "id": "055",
    "type": "static",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "سوا",
    "caption_en": "Together",
@@ -954,7 +954,7 @@
    "id": "056",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "ولا يهمني",
    "caption_en": "Whatever",
@@ -971,7 +971,7 @@
    "id": "057",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "صلح؟",
    "caption_en": "Truce?",
@@ -988,7 +988,7 @@
    "id": "058",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "يومك حلو",
    "caption_en": "Have a nice day",
@@ -1005,7 +1005,7 @@
    "id": "059",
    "type": "static",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "شكراً",
    "caption_en": "Thanks!",
@@ -1022,7 +1022,7 @@
    "id": "060",
    "type": "static",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "فخورة بيك",
    "caption_en": "Proud of you",
@@ -1039,7 +1039,7 @@
    "id": "061",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "إزيك",
    "caption_en": "How are you?",
@@ -1056,7 +1056,7 @@
    "id": "062",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بااااي",
    "caption_en": "Byeee",
@@ -1073,8 +1073,8 @@
    "id": "063",
    "type": "animated",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "حضن كبير",
    "caption_en": "Big hug",
@@ -1091,7 +1091,7 @@
    "id": "064",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "قلبي",
    "caption_en": "My heart",
@@ -1108,7 +1108,7 @@
    "id": "065",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بحبك أوي",
    "caption_en": "Love you so much",
@@ -1125,7 +1125,7 @@
    "id": "066",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "يااااي",
    "caption_en": "Yaaay",
@@ -1142,7 +1142,7 @@
    "id": "067",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "فرحانة أوي",
    "caption_en": "Super happy",
@@ -1159,7 +1159,7 @@
    "id": "068",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "عاااا",
    "caption_en": "Waaah",
@@ -1176,7 +1176,7 @@
    "id": "069",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "زعلت",
    "caption_en": "Hurt feelings",
@@ -1193,7 +1193,7 @@
    "id": "070",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "غضبان!",
    "caption_en": "Angry!",
@@ -1210,7 +1210,7 @@
    "id": "071",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "هِمف",
    "caption_en": "Hmph",
@@ -1227,7 +1227,7 @@
    "id": "072",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "نعسان",
    "caption_en": "Sleepy",
@@ -1244,7 +1244,7 @@
    "id": "073",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "تصبح على خير",
    "caption_en": "Sweet dreams",
@@ -1261,7 +1261,7 @@
    "id": "074",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "هههههه",
    "caption_en": "Hahahaha",
@@ -1278,7 +1278,7 @@
    "id": "075",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "مش قادرة",
    "caption_en": "Can't stop laughing",
@@ -1295,8 +1295,8 @@
    "id": "076",
    "type": "animated",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "بوسة كبيرة",
    "caption_en": "Big kiss",
@@ -1313,7 +1313,7 @@
    "id": "077",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "مواااه",
    "caption_en": "Mwaaah",
@@ -1330,7 +1330,7 @@
    "id": "078",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "إيييه؟!",
    "caption_en": "Whaaat?!",
@@ -1347,7 +1347,7 @@
    "id": "079",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "دايخة",
    "caption_en": "Dizzy",
@@ -1364,7 +1364,7 @@
    "id": "080",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "وحشتيني أوي",
    "caption_en": "Miss you so much",
@@ -1381,7 +1381,7 @@
    "id": "081",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "إيه؟",
    "caption_en": "Huh?",
@@ -1398,7 +1398,7 @@
    "id": "082",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "بنرقص",
    "caption_en": "Let's dance",
@@ -1415,8 +1415,8 @@
    "id": "083",
    "type": "animated",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "يلا بينا",
    "caption_en": "Let's go",
@@ -1433,7 +1433,7 @@
    "id": "084",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "روّق",
    "caption_en": "Chill",
@@ -1450,7 +1450,7 @@
    "id": "085",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "تحفة",
    "caption_en": "Amazing",
@@ -1467,7 +1467,7 @@
    "id": "086",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "مكتئب",
    "caption_en": "Gloomy",
@@ -1484,7 +1484,7 @@
    "id": "087",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "قهوة؟",
    "caption_en": "Coffee?",
@@ -1501,7 +1501,7 @@
    "id": "088",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "رن عليا",
    "caption_en": "Ring me",
@@ -1518,7 +1518,7 @@
    "id": "089",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "وصلك؟",
    "caption_en": "Got it?",
@@ -1535,7 +1535,7 @@
    "id": "090",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "مفاجأة!",
    "caption_en": "Surprise!",
@@ -1552,8 +1552,8 @@
    "id": "091",
    "type": "animated",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "عيد ميلاد سعيد",
    "caption_en": "Happy birthday",
@@ -1570,7 +1570,7 @@
    "id": "092",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "ليكي",
    "caption_en": "For you, love",
@@ -1587,7 +1587,7 @@
    "id": "093",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "إخص عليك",
    "caption_en": "Oh stop it!",
@@ -1604,7 +1604,7 @@
    "id": "094",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "متوتر",
    "caption_en": "Nervous",
@@ -1621,7 +1621,7 @@
    "id": "095",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "صباحو",
    "caption_en": "Morning!",
@@ -1638,7 +1638,7 @@
    "id": "096",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "هه؟",
    "caption_en": "Hmm?",
@@ -1655,7 +1655,7 @@
    "id": "097",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "متكلمنيش",
    "caption_en": "Don't talk to me",
@@ -1672,7 +1672,7 @@
    "id": "098",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بكتبلك...",
    "caption_en": "Typing...",
@@ -1689,7 +1689,7 @@
    "id": "099",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "جاتلي فكرة!",
    "caption_en": "I got an idea!",
@@ -1706,7 +1706,7 @@
    "id": "100",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "اتأخرتي ليه؟",
    "caption_en": "Why so late?",
@@ -1723,7 +1723,7 @@
    "id": "101",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "في الشغل",
    "caption_en": "At work",
@@ -1740,7 +1740,7 @@
    "id": "102",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "وصلت البيت",
    "caption_en": "Home now",
@@ -1757,7 +1757,7 @@
    "id": "103",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "عيان",
    "caption_en": "Sick",
@@ -1774,7 +1774,7 @@
    "id": "104",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "بلعب",
    "caption_en": "Gaming",
@@ -1791,7 +1791,7 @@
    "id": "105",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "رايحة الجيم",
    "caption_en": "Off to the gym",
@@ -1808,7 +1808,7 @@
    "id": "106",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "آيس كريم؟",
    "caption_en": "Ice cream?",
@@ -1825,7 +1825,7 @@
    "id": "107",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "أنا جيت",
    "caption_en": "I'm here",
@@ -1842,8 +1842,8 @@
    "id": "108",
    "type": "animated",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "نتفرج على فيلم؟",
    "caption_en": "Movie night?",
@@ -1860,7 +1860,7 @@
    "id": "109",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "بعتلك رسالة",
    "caption_en": "Sent you a message",
@@ -1877,7 +1877,7 @@
    "id": "110",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بوسة طايرة",
    "caption_en": "Flying kiss",
@@ -1894,8 +1894,8 @@
    "id": "111",
    "type": "animated",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "قلوب ليك",
    "caption_en": "Hearts for you",
@@ -1912,7 +1912,7 @@
    "id": "112",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "بُصّة",
    "caption_en": "Peekaboo",
@@ -1929,7 +1929,7 @@
    "id": "113",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "هولّع!",
    "caption_en": "Fuming!",
@@ -1946,7 +1946,7 @@
    "id": "114",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "اتعورت",
    "caption_en": "Ouch",
@@ -1963,7 +1963,7 @@
    "id": "115",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بردانة",
    "caption_en": "Freezing",
@@ -1980,7 +1980,7 @@
    "id": "116",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "وردة ليكي",
    "caption_en": "A rose for you",
@@ -1997,7 +1997,7 @@
    "id": "117",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "بذاكر",
    "caption_en": "Studying",
@@ -2014,7 +2014,7 @@
    "id": "118",
    "type": "animated",
    "characters": [
-    "bebo"
+    "omar"
    ],
    "caption_ar": "متشكر أوي",
    "caption_en": "Thanks a lot",
@@ -2031,8 +2031,8 @@
    "id": "119",
    "type": "animated",
    "characters": [
-    "bebo",
-    "nona"
+    "omar",
+    "layla"
    ],
    "caption_ar": "مش معقول!",
    "caption_en": "No way!",
@@ -2049,7 +2049,7 @@
    "id": "120",
    "type": "animated",
    "characters": [
-    "nona"
+    "layla"
    ],
    "caption_ar": "لفّة!",
    "caption_en": "Spin!",

@@ -818,14 +818,13 @@ class WebPortalAndSecurityTest {
                     bearerToken = token
                 ).first
             )
-            assertNotNull(editedMemoryMeta)
-            assertEquals("mem_state_1", editedMemoryMeta!![0])
-            assertEquals("Updated sunset", editedMemoryMeta!![1])
-            assertEquals("Our Trip", editedMemoryMeta!![2])
-            assertEquals(20515L, editedMemoryMeta!![3])
-            val editedPath = editedMemoryMeta!![4] as? String
-            assertNotNull(editedPath)
-            assertTrue(java.io.File(editedPath!!).exists())
+            val meta = requireNotNull(editedMemoryMeta)
+            assertEquals("mem_state_1", meta[0])
+            assertEquals("Updated sunset", meta[1])
+            assertEquals("Our Trip", meta[2])
+            assertEquals(20515L, meta[3])
+            val editedPath = requireNotNull(meta[4] as? String)
+            assertTrue(java.io.File(editedPath).exists())
             java.io.File(editedPath).delete()
         } finally {
             uploadedPath?.let { java.io.File(it).delete() }

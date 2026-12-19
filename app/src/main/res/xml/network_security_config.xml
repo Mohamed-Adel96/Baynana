@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Android network_security_config does not support IP CIDR wildcards for LAN/ZeroTier
+         (10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16).
+         PrivateRelayClient strictly restricts cleartext http:// to private/LAN/ZeroTier/loopback
+         hosts and enforces https:// for all public internet relay URLs. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

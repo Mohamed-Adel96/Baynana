@@ -26,3 +26,12 @@
 # ZXing & CameraX
 -keep class com.google.zxing.** { *; }
 -keep class androidx.camera.** { *; }
+
+# Baynana stickers, crypto, weather & time models
+-keep class com.example.core.crypto.** { *; }
+-keep class com.example.core.weather.** { *; }
+-keep class com.example.core.time.** { *; }
+-keep class com.example.ui.stickers.** { *; }
+-keep class org.json.** { *; }
+-dontwarn org.bouncycastle.**
+

@@ -199,13 +199,13 @@ object RomanticStickerCatalog {
         val splitRegex = Regex("[\\s,،!؟?.\"'()]+")
         ar.split(splitRegex).filter { it.length >= 2 }.forEach { words.add(it) }
         en.split(splitRegex).filter { it.length >= 2 }.forEach { words.add(it) }
-        if ("bebo" in characters) {
-            words.add("bebo")
-            words.add("بيبو")
+        if ("omar" in characters) {
+            words.add("omar")
+            words.add("عمر")
         }
-        if ("nona" in characters) {
-            words.add("nona")
-            words.add("نونا")
+        if ("layla" in characters) {
+            words.add("layla")
+            words.add("ليلى")
         }
         return words.toList()
     }

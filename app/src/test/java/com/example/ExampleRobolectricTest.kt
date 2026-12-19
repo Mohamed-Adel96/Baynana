@@ -773,6 +773,11 @@ class ExampleRobolectricTest {
       "http://10.147.20.10:8787",
       com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://10.147.20.10:8787///")
     )
+    assertEquals(
+      "http://100.64.12.5:8787",
+      com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://100.64.12.5:8787")
+    )
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://relay.example.com"))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl(""))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("javascript:alert(1)"))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("file:///etc/passwd"))
