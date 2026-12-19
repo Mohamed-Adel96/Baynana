@@ -201,7 +201,7 @@ class CallActivity : FragmentActivity() {
                             val ctrl = WindowCompat.getInsetsController(win, hostView)
                             ctrl.systemBarsBehavior =
                                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                            ctrl.hide(WindowInsetsCompat.Type.statusBars())
+                            ctrl.show(WindowInsetsCompat.Type.systemBars())
                             val isLightVariant = activeThemeVariant == AppThemeVariant.LIGHT ||
                                 activeThemeVariant == AppThemeVariant.ROMANTIC_DAY
                             ctrl.isAppearanceLightStatusBars = isLightVariant
@@ -309,19 +309,27 @@ class CallActivity : FragmentActivity() {
     private fun applyImmersiveStatusBar() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 35) {
             window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
         }
         val ctrl = WindowCompat.getInsetsController(window, window.decorView)
         ctrl.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        ctrl.hide(WindowInsetsCompat.Type.statusBars())
+        ctrl.show(WindowInsetsCompat.Type.systemBars())
     }
 
     companion object {

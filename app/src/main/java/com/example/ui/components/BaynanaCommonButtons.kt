@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -175,7 +177,8 @@ fun BaynanaTabRow(
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
     icons: List<ImageVector?> = emptyList(),
-    tabTestTags: List<String> = emptyList()
+    tabTestTags: List<String> = emptyList(),
+    applyTopStatusBarInset: Boolean = true
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -185,7 +188,15 @@ fun BaynanaTabRow(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                .then(
+                    if (applyTopStatusBarInset) {
+                        Modifier.windowInsetsPadding(
+                            WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             val count = titles.size.coerceAtLeast(1)
             val safeIndex = selectedTabIndex.coerceIn(0, count - 1)

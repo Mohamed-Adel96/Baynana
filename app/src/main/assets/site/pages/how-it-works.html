@@ -1,7 +1,8 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" translate="no">
 <head>
 <meta charset="utf-8">
+<script>try{if(localStorage.getItem("baynana-lang")==="en"){var h=document.documentElement;h.setAttribute("data-site-lang","en");h.lang="en";h.dir="ltr";setTimeout(function(){h.setAttribute("data-ready","1")},2500)}}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>طريقة العمل | Baynana</title>
 <meta name="description" content="إزاي تبدأ تستخدم Baynana: ربط الشبكة بـ ZeroTier، تجهيز الملفات الشخصية، وكود التحقق.">
@@ -9,6 +10,7 @@
 <meta property="og:description" content="إزاي تبدأ تستخدم Baynana: ربط الشبكة بـ ZeroTier، تجهيز الملفات الشخصية، وكود التحقق.">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#150F14">
+<meta name="google" content="notranslate">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <style>
 /* Baynana site — dark romantic theme (wine + rose). Tokens first, light theme second. */
@@ -226,6 +228,12 @@ footer.bot{border-top:1px solid var(--line);padding-block:30px 40px;color:var(--
 .lb{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.84);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
 .lb img{max-height:92vh;max-width:92vw;border-radius:22px}
 
+/* ---- language switch (AR / EN) ---- */
+html[dir="ltr"] body{direction:ltr}
+html[data-site-lang="en"]:not([data-ready]) body{visibility:hidden}
+.lang-btn{font-size:12px;font-weight:800;letter-spacing:.02em}
+html[dir="ltr"] body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.7}
+
 nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-radius:999px}
 </style>
 </head>
@@ -243,6 +251,7 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
    <a href="/faq">الأسئلة</a>
    <a class="open-app" href="/app">افتح التطبيق</a>
   </nav>
+  <button class="icon-btn lang-btn" id="lang-btn" type="button" aria-label="تغيير اللغة">EN</button>
   <button class="icon-btn" id="theme-btn" type="button" aria-label="تبديل المظهر الداكن والفاتح"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.800A9 9 0 1 1 11.200 3a7 7 0 0 0 9.800 9.800z"/></svg></button>
   <button class="icon-btn burger" id="burger" type="button" aria-label="القائمة" aria-expanded="false" aria-controls="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
  </div>
@@ -265,8 +274,8 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
  <div class="pre" id="myAddr">http://192.168.1.xx:7272</div>
  <p class="note">ده العنوان الحقيقي بتاع موبايلك على الشبكة دلوقتي، وبيتغير من شبكة لشبكة.</p>
  <ul><li>التطبيق بيعرض كود من 5 أرقام. اكتبه في المتصفح خلال 3 دقايق.</li><li>الكود بيشتغل مرة واحدة بس.</li><li>تقدر تشوف الجلسات الشغالة وتقفلها في أي وقت.</li></ul>
- <h2>النسخ الاحتياطي ونقل بيانات التطبيق</h2>
- <p>اعملوا تصدير مشفر لبيانات التطبيق بالكامل (.baynana) — شاملاً الشات ووسائطه والذكريات والتقويم والجوابات — واستوردوها على أي جهاز جديد.</p>
+ <h2>النسخ الاحتياطي</h2>
+ <p>صدّروا الشات كملف TXT، أو اعملوا نسخة احتياطية مشفرة أوفلاين وانقلوها لجهاز جديد.</p>
 </div></section>
 </div>
 <section class="gallery-shots"><div class="in"><h2>شاشات الربط</h2><div class="shots"><figure class="shot"><div class="phone real"><img src="/site/link.webp" alt="الربط عن بعد (ZeroTier)" loading="lazy" data-full="/site/link.webp" width="480" height="1024"></div><figcaption>الربط عن بعد (ZeroTier)</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/wifi.webp" alt="الربط بالواي فاي" loading="lazy" data-full="/site/wifi.webp" width="480" height="1024"></div><figcaption>الربط بالواي فاي</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/qrcode.webp" alt="الربط بكود QR" loading="lazy" data-full="/site/qrcode.webp" width="480" height="1024"></div><figcaption>الربط بكود QR</figcaption></figure><figure class="shot"><div class="phone real"><img src="/site/verify.webp" alt="تأكيد أمان التشفير" loading="lazy" data-full="/site/verify.webp" width="480" height="1024"></div><figcaption>تأكيد أمان التشفير</figcaption></figure></div></div></section><section class="band"><div class="in close">
@@ -289,10 +298,65 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
     <a class="open-app" href="/app">افتح التطبيق</a>
   </nav>
  </div>
- <p class="copy">معمول بحب لاتنين · الملصقات والشخصيات (بيبو ونونا) أصلية ومعمولة مخصوص لـ Baynana</p>
+ <p class="copy">معمول بحب لاتنين · الملصقات والشخصيات (عمر وليلى) أصلية ومعمولة مخصوص لـ Baynana</p>
 </footer>
+<script>window.BAYNANA_I18N={"طريقة العمل | Baynana": "How it works | Baynana", "إزاي تبدأ تستخدم Baynana: ربط الشبكة بـ ZeroTier، تجهيز الملفات الشخصية، وكود التحقق.": "How to start using Baynana: connect the network with ZeroTier, set up profiles, and check the verification code.", "تخطي للمحتوى": "Skip to content", "بيننا": "Between Us", "القائمة الرئيسية": "Main menu", "الرئيسية": "Home", "المميزات": "Features", "طريقة العمل": "How it works", "الملصقات": "Stickers", "الأمان": "Security", "الأسئلة": "FAQ", "افتح التطبيق": "Open the app", "تغيير اللغة": "Change language", "تبديل المظهر الداكن والفاتح": "Switch between dark and light theme", "القائمة": "Menu", "إزاي": "How", "بيشتغل؟": "does it work?", "بيننا مش محتاج حسابات ولا سيرفر. جهازينكم بيتكلموا مع بعض مباشرة.": "Between Us needs no accounts and no server. Your two devices talk to each other directly.", "اربطوا الشبكة": "Connect the network", "الاتنين على نفس الواي فاي في البيت، أو ثبتوا ZeroTier على الجهازين وانضموا لنفس الشبكة لو بعيد عن بعض.": "Both on the same Wi-Fi at home, or install ZeroTier on both devices and join the same network if you're apart.", "جهزوا ملفاتكم": "Set up your profiles", "اسمك وصورتك والنوع وتاريخ ميلادك ومدينتك. ولو عندك نسخة بيانات قديمة، تقدر تستوردها.": "Your name, photo, gender, birthday, and city. If you have an old data backup, you can import it.", "تحققوا من الكود": "Check the code", "التطبيق بيعرض كود من 15 رقم. اتأكدوا إنه نفسه على الجهازين، وبعدها الشات بيتشفر.": "The app shows a 15-digit code. Make sure it's the same on both devices, and then the chat is encrypted.", "ZeroTier بيخلي جهازينكم كأنهم على نفس الشبكة المحلية حتى لو كل واحد في بلد.": "ZeroTier makes your devices act as if they're on the same local network, even when you're in different countries.", "فتح التطبيق من الكمبيوتر": "Open the app from a computer", "التطبيق بيدّيك رابط محلي على الواي فاي بتفتحه من أي متصفح على الكمبيوتر.": "The app gives you a local Wi-Fi link that you open from any browser on your computer.", "فعّل \"فتح التطبيق من المتصفح\" من الإعدادات.": "Turn on \"Open the app from the browser\" in Settings.", "افتح الرابط اللي بيظهر في التطبيق بالظبط. شكله كده:": "Open the link shown in the app exactly. It looks like this:", "ده العنوان الحقيقي بتاع موبايلك على الشبكة دلوقتي، وبيتغير من شبكة لشبكة.": "This is your phone's real address on the network right now, and it changes from network to network.", "التطبيق بيعرض كود من 5 أرقام. اكتبه في المتصفح خلال 3 دقايق.": "The app shows a 5-digit code. Type it into the browser within 3 minutes.", "الكود بيشتغل مرة واحدة بس.": "The code works only once.", "تقدر تشوف الجلسات الشغالة وتقفلها في أي وقت.": "You can see active sessions and close them at any time.", "النسخ الاحتياطي": "Backup", "صدّروا الشات كملف TXT، أو اعملوا نسخة احتياطية مشفرة أوفلاين وانقلوها لجهاز جديد.": "Export the chat as a TXT file, or make an encrypted offline backup and move it to a new device.", "شاشات الربط": "Pairing screens", "الربط عن بعد (ZeroTier)": "Remote pairing (ZeroTier)", "الربط بالواي فاي": "Wi-Fi pairing", "الربط بكود QR": "QR code pairing", "تأكيد أمان التشفير": "Encryption safety check", "جاهزين تبدأوا مساحتكم؟": "Ready to start your space?", "بيننا لاتنين بس.": "Between Us is for two only.", "تطبيق خاص لاتنين بس.": "A private app for two people only.", "روابط التذييل": "Footer links", "معمول بحب لاتنين · الملصقات والشخصيات (عمر وليلى) أصلية ومعمولة مخصوص لـ Baynana": "Made with love for two · The stickers and characters (Omar and Layla) are original and made just for Baynana"};</script>
 <script>
-/* Baynana site scripts: theme toggle, mobile menu, sticker gallery. */
+// language switch (Arabic / English) - swaps text using the page dictionary (window.BAYNANA_I18N)
+// Works on the live DOM every time (no cached nodes), so it keeps working even if the browser's own translator rewrites the page.
+(function () {
+  var D = window.BAYNANA_I18N || {}, R = {}, root = document.documentElement;
+  Object.keys(D).forEach(function (k) { R[D[k]] = k; });
+  var lang = "ar";
+  try { lang = localStorage.getItem("baynana-lang") === "en" ? "en" : "ar"; } catch (e) {}
+  var ATTRS = ["alt", "aria-label", "title", "placeholder", "data-label", "content"];
+  var btn = document.getElementById("lang-btn");
+  var origText = (typeof WeakMap === "function") ? new WeakMap() : null;
+  function map(l, t) { var m = l === "en" ? D : R; return Object.prototype.hasOwnProperty.call(m, t) ? m[t] : null; }
+  function apply(l) {
+    var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), n, list = [];
+    while ((n = w.nextNode())) list.push(n);
+    list.forEach(function (n) {
+      var pn = n.parentNode && n.parentNode.nodeName;
+      if (pn === "SCRIPT" || pn === "STYLE" || pn === "NOSCRIPT") return;
+      var raw = n.nodeValue, t = raw.trim();
+      if (!t) return;
+      var v = map(l, t);
+      if (l === "ar" && origText && origText.has(n) && D[origText.get(n)] === t) v = origText.get(n);
+      if (v === null) return;
+      if (l === "en" && origText) origText.set(n, t);
+      var i = raw.indexOf(t);
+      n.nodeValue = raw.slice(0, i) + v + raw.slice(i + t.length);
+    });
+    ATTRS.forEach(function (at) {
+      document.querySelectorAll("[" + at + "]").forEach(function (el) {
+        var val = el.getAttribute(at), v = val ? map(l, val) : null;
+        var key = "data-ar-" + at;
+        if (l === "ar" && el.hasAttribute(key) && D[el.getAttribute(key)] === val) v = el.getAttribute(key);
+        if (v !== null) { if (l === "en") el.setAttribute(key, val); el.setAttribute(at, v); }
+      });
+    });
+    document.querySelectorAll("img[src]").forEach(function (im) {
+      var s = im.getAttribute("src");
+      if (/stickers?\/(ar|en)\//.test(s)) im.setAttribute("src", s.replace(/(stickers?\/)(ar|en)\//, "$1" + l + "/"));
+    });
+    var tv = map(l, document.title); if (tv !== null) document.title = tv;
+    root.lang = l; root.dir = l === "en" ? "ltr" : "rtl";
+    if (l === "en") root.setAttribute("data-site-lang", "en"); else root.removeAttribute("data-site-lang");
+    root.setAttribute("data-ready", "1");
+    if (btn) btn.textContent = l === "en" ? "ع" : "EN";
+    window.BAYNANA_LANG = l;
+    document.dispatchEvent(new CustomEvent("baynana-lang", { detail: l }));
+  }
+  window.BAYNANA_LANG = lang;
+  if (btn) btn.addEventListener("click", function () {
+    lang = lang === "en" ? "ar" : "en";
+    try { localStorage.setItem("baynana-lang", lang); } catch (e) {}
+    apply(lang);
+  });
+  if (lang === "en") apply("en"); else { root.setAttribute("data-ready", "1"); }
+})();
+
 (function () {
   var root = document.documentElement;
 
@@ -317,7 +381,7 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
   // download button (set DOWNLOAD_URL in assets/js/config.js)
   var url = (window.BAYNANA_CONFIG || {}).DOWNLOAD_URL;
   document.querySelectorAll("[data-download]").forEach(function (el) {
-    if (url) { el.href = url; el.removeAttribute("aria-disabled"); el.classList.remove("off"); el.textContent = el.dataset.label || "افتح التطبيق"; }
+    if (url) { el.href = url; el.removeAttribute("aria-disabled"); el.classList.remove("off"); el.textContent = el.dataset.label || "حمّل التطبيق"; }
   });
   var soon = document.querySelectorAll("[data-soon]");
   soon.forEach(function (el) { el.hidden = !!url; });
@@ -326,7 +390,7 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
   var wall = document.getElementById("wall");
   if (!wall || !window.BAYNANA_STICKERS) return;
   var data = window.BAYNANA_STICKERS;
-  var state = { type: "all", lang: "ar", q: "" };
+  var state = { type: "all", lang: window.BAYNANA_LANG || "ar", q: "" };
   var count = document.getElementById("shown");
 
   function norm(s) { return (s || "").toLowerCase().replace(/[ً-ْـ]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه"); }
@@ -340,9 +404,9 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
       var cap = state.lang === "ar" ? s.caption_ar : s.caption_en;
       var dir = state.lang === "ar" ? "rtl" : "ltr";
       out.push('<figure class="st-card"><img src="/sticker/' + state.lang + "/" + s.type + "/" + s.id + '.webp" alt="' + cap.replace(/"/g, "&quot;") +
-        '" width="140" height="140" loading="lazy"><span dir="' + dir + '">' + cap + "</span><small>" + s.id + " · " + (s.type === "animated" ? "متحرك" : "ثابت") + "</small></figure>");
+        '" width="140" height="140" loading="lazy"><span dir="' + dir + '">' + cap + "</span><small>" + s.id + " · " + (state.lang === "en" ? (s.type === "animated" ? "animated" : "static") : (s.type === "animated" ? "متحرك" : "ثابت")) + "</small></figure>");
     });
-    wall.innerHTML = out.join("") || '<p class="empty">مفيش ملصق بالاسم ده.</p>';
+    wall.innerHTML = out.join("") || ('<p class="empty">' + (window.BAYNANA_LANG === "en" ? "No sticker with that name." : "مفيش ملصق بالاسم ده.") + "</p>");
     if (count) count.textContent = n;
   }
 
@@ -360,6 +424,12 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
       render();
     });
   });
+  function syncLang() {
+    document.querySelectorAll("[data-lang]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.lang === state.lang ? "true" : "false"); });
+    render();
+  }
+  syncLang();
+  document.addEventListener("baynana-lang", function (e) { state.lang = e.detail; syncLang(); });
   var search = document.getElementById("q");
   if (search) search.addEventListener("input", function () { state.q = search.value; render(); });
   render();

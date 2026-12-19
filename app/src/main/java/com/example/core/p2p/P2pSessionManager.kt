@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.util.Base64
@@ -156,6 +158,7 @@ class P2pSessionManager(
     private val deleteAdapter = moshi.adapter(DeleteSyncPayload::class.java)
     private val voiceAdapter = moshi.adapter(VoiceSignalPayload::class.java)
     private val pairConfirmedAdapter = moshi.adapter(PairConfirmedPayload::class.java)
+    private val endpointAdapter = moshi.adapter(EndpointSyncPayload::class.java)
     private val albumAdapter = moshi.adapter(AlbumSyncPayload::class.java)
 
     private val _state = MutableStateFlow(P2pUiState())
@@ -192,6 +195,7 @@ class P2pSessionManager(
     private val relayPullMutex = Mutex()
     private val processedRelayEnvelopeIds = LinkedHashSet<String>()
     @Volatile private var networkCallbackRegistered: Boolean = false
+    @Volatile private var networkTopologyJob: Job? = null
 
     @Volatile private var sessionKey: ByteArray? = null
     @Volatile private var pendingSessionKey: ByteArray? = null
@@ -351,28 +355,51 @@ class P2pSessionManager(
                 override fun onLost(network: Network) {
                     onNetworkTopologyChanged()
                 }
+
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    onNetworkTopologyChanged()
+                }
             }
-            cm.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+            val request = NetworkRequest.Builder()
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(request, callback)
             networkCallbackRegistered = true
         }
     }
 
     private fun onNetworkTopologyChanged() {
         wifiTransport.invalidateIpCache()
-        scope.launch(Dispatchers.IO) {
-            delay(400)
+        networkTopologyJob?.cancel()
+        networkTopologyJob = scope.launch(Dispatchers.IO) {
+            delay(450)
             val newLocal = wifiTransport.getLocalIpv4Address()
             val newZt = wifiTransport.getZeroTierIpv4Address()
             val newPort = wifiTransport.getListeningPort()
-            val cur = _state.value
-            if (cur.localIp != newLocal || cur.zeroTierIp != newZt || cur.localPort != newPort) {
-                _state.value = cur.copy(
+            val latest = _state.value
+            val endpointChanged = latest.localIp != newLocal || latest.zeroTierIp != newZt || latest.localPort != newPort
+            if (endpointChanged) {
+                _state.value = latest.copy(
                     localIp = newLocal,
                     zeroTierIp = newZt,
                     localPort = newPort
                 )
             }
             if (crypto.getSavedPartnerPublicKey() != null) {
+                if (endpointChanged && latest.isConnected && latest.isVerifiedSession) {
+                    sendEncryptedAction(
+                        ACTION_ENDPOINT_UPDATE,
+                        "endpoint",
+                        endpointAdapter.toJson(
+                            EndpointSyncPayload(
+                                localIp = newLocal,
+                                zeroTierIp = newZt,
+                                listeningPort = newPort
+                            )
+                        ),
+                        enqueueIfOffline = false
+                    )
+                }
                 pullFromPrivateRelayIfEnabled()
                 flushOutboxToPrivateRelayIfEnabled()
                 if (!_state.value.isConnected) {
@@ -554,7 +581,7 @@ class P2pSessionManager(
                         }
                         val lastSeen = lastRemotePacketAtMs
                         val staleTimeoutMs = if (isAppForegroundLocal || _state.value.callStatus != VoiceCallStatus.IDLE) {
-                            45_000L
+                            35_000L
                         } else {
                             150_000L
                         }
@@ -586,23 +613,26 @@ class P2pSessionManager(
                         unverifiedTicks = 0
                         offlineLoopCount++
                         val allowActiveDiscovery = isAppForegroundLocal || isPairingUiActive
+                        val sOffline = prefs.settingsFlow.first()
                         if (!wifiTransport.isServerRunning()) {
-                            val s = prefs.settingsFlow.first()
-                            wifiTransport.startServerAndAdvertise(s.myDisplayName.ifBlank { Build.MODEL })
+                            wifiTransport.startServerAndAdvertise(sOffline.myDisplayName.ifBlank { Build.MODEL })
                             if (allowActiveDiscovery) {
                                 wifiTransport.startDiscovery(acquireMulticast = true, forceRestart = true)
                             }
                         } else if (allowActiveDiscovery && (!wifiTransport.isDiscovering() || offlineLoopCount % 4 == 0)) {
                             wifiTransport.startDiscovery(acquireMulticast = true, forceRestart = false)
                         }
-                        if (allowActiveDiscovery) {
-                            wifiTransport.sendDiscoveryBeaconBurst()
-                        } else {
-                            wifiTransport.pauseDiscoveryForConnectedSession()
-                        }
                         val newIp = wifiTransport.getLocalIpv4Address()
                         val newZt = wifiTransport.getZeroTierIpv4Address()
                         val newPort = wifiTransport.getListeningPort()
+                        if (allowActiveDiscovery) {
+                            wifiTransport.sendDiscoveryBeaconBurst()
+                            if (!newZt.isNullOrBlank() && sOffline.lastPartnerZeroTierHost.isNotBlank()) {
+                                wifiTransport.sendBeaconToDirectHost(sOffline.lastPartnerZeroTierHost)
+                            }
+                        } else {
+                            wifiTransport.pauseDiscoveryForConnectedSession()
+                        }
                         val latest = _state.value
                         if (latest.localIp != newIp || latest.zeroTierIp != newZt || latest.localPort != newPort) {
                             _state.value = latest.copy(
@@ -625,6 +655,7 @@ class P2pSessionManager(
     private suspend fun attemptAutoReconnectToPairedPartner(forceImmediate: Boolean) {
         if (_state.value.isConnected || _state.value.sasPrompt != null) return
         val savedPartnerKey = crypto.getSavedPartnerPublicKey() ?: return
+        if (!forceImmediate && wifiTransport.isConnectingOutboundNow()) return
         val now = System.currentTimeMillis()
         val cooldown = if (forceImmediate) 1_200L else 4_500L
         if (now - lastAutoAttemptMs < cooldown) return
@@ -632,9 +663,19 @@ class P2pSessionManager(
 
         val s = prefs.settingsFlow.first()
         val myPub = crypto.getPublicKeyBase64()
-        // Deterministic stagger when already paired (even on forceImmediate) so one side connects while the other accepts cleanly.
+        val myWifiIpInitial = wifiTransport.getLocalIpv4Address()
+        val myZtIpInitial = wifiTransport.getZeroTierIpv4Address()
+        val myPortInitial = wifiTransport.getListeningPort()
+        val initialPeer = wifiTransport.discoveredPeers.value.firstOrNull { peer ->
+            !(peer.host == myWifiIpInitial && peer.port == myPortInitial)
+        }
+        if (forceImmediate && !myZtIpInitial.isNullOrBlank() && s.lastPartnerZeroTierHost.isNotBlank()) {
+            wifiTransport.sendBeaconToDirectHost(s.lastPartnerZeroTierHost)
+        }
+
+        // Deterministic stagger when already paired so initiator connects while responder accepts cleanly.
         if (myPub > savedPartnerKey) {
-            delay(if (forceImmediate) 1_600L else 2_200L)
+            delay(if (initialPeer != null) 2_000L else 7_500L)
             if (_state.value.isConnected || wifiTransport.hasActiveSocket()) return
         }
 
@@ -644,10 +685,13 @@ class P2pSessionManager(
         val wifiPeer = wifiTransport.discoveredPeers.value.firstOrNull { peer ->
             !(peer.host == myWifiIp && peer.port == myPort)
         }
-        val candidateHosts = (listOfNotNull(wifiPeer?.host) + listOf(s.lastPartnerHost, s.lastPartnerZeroTierHost))
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it != myWifiIp && it != myZtIp }
-            .distinct()
+        val candidateHosts = WifiP2pTransport.orderCandidateHosts(
+            discoveredPeerHost = wifiPeer?.host,
+            lastPartnerHost = s.lastPartnerHost,
+            lastPartnerZtHost = s.lastPartnerZeroTierHost,
+            myLocalIp = myWifiIp,
+            myZtIp = myZtIp
+        )
 
         val primaryPort = when {
             wifiPeer != null && wifiPeer.port in 1..65535 -> wifiPeer.port
@@ -822,7 +866,11 @@ class P2pSessionManager(
         crypto.savePendingUnpairPartnerKey(null)
         _state.value = _state.value.copy(connectionError = null)
         scope.launch(Dispatchers.IO) {
-            prefs.saveLastPartnerEndpoint(finalHost, finalPort)
+            if (wifiTransport.isLikelyZeroTierOrTunnelIp(finalHost)) {
+                prefs.saveLastPartnerEndpoint(host = null, port = finalPort, zeroTierHost = finalHost)
+            } else {
+                prefs.saveLastPartnerEndpoint(host = finalHost, port = finalPort)
+            }
         }
         wifiTransport.connectToPeer(finalHost, finalPort)
     }
@@ -910,12 +958,34 @@ class P2pSessionManager(
                     gender = h.gender,
                     avatarPath = avatarFile
                 )
-                prefs.saveLastPartnerEndpoint(lastRemoteIp, h.listeningPort, h.zeroTierIp)
+                persistPartnerEndpointsFromSync(
+                    remoteIp = lastRemoteIp,
+                    reportedLocalIp = h.localIp,
+                    reportedZtIp = h.zeroTierIp,
+                    reportedPort = h.listeningPort
+                )
             }
             replayEarlyE2eeBuffer(key)
             pushFullStateSnapshotToPartner(key)
             flushPendingOutbox()
         }
+    }
+
+    private suspend fun persistPartnerEndpointsFromSync(
+        remoteIp: String?,
+        reportedLocalIp: String?,
+        reportedZtIp: String?,
+        reportedPort: Int
+    ) {
+        val isRemoteZt = !remoteIp.isNullOrBlank() &&
+            (remoteIp.trim() == reportedZtIp?.trim() || wifiTransport.isLikelyZeroTierOrTunnelIp(remoteIp))
+        val (lanHost, ztHost) = classifyPartnerEndpointUpdate(
+            remoteIp = remoteIp,
+            reportedLocalIp = reportedLocalIp,
+            reportedZtIp = reportedZtIp,
+            isRemoteZeroTier = isRemoteZt
+        )
+        prefs.saveLastPartnerEndpoint(host = lanHost, port = reportedPort, zeroTierHost = ztHost)
     }
 
     private fun replayEarlyE2eeBuffer(key: ByteArray) {
@@ -1084,6 +1154,7 @@ class P2pSessionManager(
                 gender = s.myGender,
                 avatarBase64 = encodeImageForSync(s.myAvatarPath, maxDim = 900, quality = 80),
                 listeningPort = wifiTransport.getListeningPort(),
+                localIp = wifiTransport.getLocalIpv4Address(),
                 zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
                 isPairedReconnect = (crypto.getSavedPartnerPublicKey() != null || s.isPaired),
                 isForeground = isAppForegroundLocal
@@ -1550,7 +1621,12 @@ class P2pSessionManager(
                             gender = h.gender,
                             avatarPath = avatarPath
                         )
-                        prefs.saveLastPartnerEndpoint(lastRemoteIp, h.listeningPort, h.zeroTierIp)
+                        persistPartnerEndpointsFromSync(
+                            remoteIp = lastRemoteIp,
+                            reportedLocalIp = h.localIp,
+                            reportedZtIp = h.zeroTierIp,
+                            reportedPort = h.listeningPort
+                        )
                         _state.value = _state.value.copy(
                             isVerifiedSession = true,
                             isPartnerForeground = h.isForeground,
@@ -1919,6 +1995,15 @@ class P2pSessionManager(
                     }
                 }
                 ACTION_PAIR_CONFIRMED -> Unit
+                ACTION_ENDPOINT_UPDATE -> {
+                    val ep = endpointAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    persistPartnerEndpointsFromSync(
+                        remoteIp = lastRemoteIp,
+                        reportedLocalIp = ep.localIp,
+                        reportedZtIp = ep.zeroTierIp,
+                        reportedPort = ep.listeningPort
+                    )
+                }
                 ACTION_PROFILE -> {
                     val p = profileAdapter.fromJson(inner.jsonBody) ?: return@launch
                     val avatarPath = savePartnerAvatarFromBase64(p.avatarBase64)
@@ -2462,7 +2547,22 @@ class P2pSessionManager(
         const val ACTION_HOME_COVER = "HOME_COVER"
         const val ACTION_HEART_BURST = "HEART_BURST"
         const val ACTION_VOICE_SIGNAL = "VOICE"
+        const val ACTION_ENDPOINT_UPDATE = "ENDPOINT_UPDATE"
         const val ACTION_DISCONNECT = "DISCONNECT"
         const val PENDING_FILE_PREFIX = "@FILE:"
+
+        internal fun classifyPartnerEndpointUpdate(
+            remoteIp: String?,
+            reportedLocalIp: String?,
+            reportedZtIp: String?,
+            isRemoteZeroTier: Boolean
+        ): Pair<String?, String?> {
+            val cleanRemote = remoteIp?.trim()?.takeIf { it.isNotBlank() }
+            val cleanLocal = reportedLocalIp?.trim()?.takeIf { it.isNotBlank() }
+            val cleanZt = reportedZtIp?.trim()?.takeIf { it.isNotBlank() }
+            val resolvedZt = cleanZt ?: cleanRemote?.takeIf { isRemoteZeroTier }
+            val resolvedLan = cleanLocal ?: cleanRemote?.takeIf { !isRemoteZeroTier && it != resolvedZt }
+            return resolvedLan to resolvedZt
+        }
     }
 }

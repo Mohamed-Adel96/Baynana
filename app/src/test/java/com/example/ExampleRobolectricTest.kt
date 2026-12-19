@@ -1259,5 +1259,87 @@ class ExampleRobolectricTest {
       tempDir.deleteRecursively()
     }
   }
+
+  @Test
+  fun `zerotier candidate ordering prefers tunnel IP away from home wifi and preserves both endpoints`(): Unit =
+    kotlinx.coroutines.runBlocking {
+      // Away from home Wi-Fi (different /24 subnet) with ZeroTier up -> ZeroTier IP comes first
+      val remoteCandidates = com.example.core.p2p.WifiP2pTransport.orderCandidateHosts(
+        discoveredPeerHost = null,
+        lastPartnerHost = "192.168.1.50",
+        lastPartnerZtHost = "10.147.20.42",
+        myLocalIp = "192.168.43.12",
+        myZtIp = "10.147.20.10"
+      )
+      assertEquals(listOf("10.147.20.42", "192.168.1.50"), remoteCandidates)
+
+      // On cellular (no Wi-Fi local IP) with ZeroTier up -> ZeroTier IP comes first
+      val cellularZtCandidates = com.example.core.p2p.WifiP2pTransport.orderCandidateHosts(
+        discoveredPeerHost = null,
+        lastPartnerHost = "192.168.1.50",
+        lastPartnerZtHost = "10.147.20.42",
+        myLocalIp = null,
+        myZtIp = "10.147.20.10"
+      )
+      assertEquals(listOf("10.147.20.42", "192.168.1.50"), cellularZtCandidates)
+
+      // Same Wi-Fi /24 -> LAN IP stays first, ZeroTier IP stays as fallback
+      val sameLanCandidates = com.example.core.p2p.WifiP2pTransport.orderCandidateHosts(
+        discoveredPeerHost = "192.168.1.50",
+        lastPartnerHost = "192.168.1.50",
+        lastPartnerZtHost = "10.147.20.42",
+        myLocalIp = "192.168.1.12",
+        myZtIp = "10.147.20.10"
+      )
+      assertEquals(listOf("192.168.1.50", "10.147.20.42"), sameLanCandidates)
+
+      // Self IPs are always excluded
+      val filteredSelf = com.example.core.p2p.WifiP2pTransport.orderCandidateHosts(
+        discoveredPeerHost = null,
+        lastPartnerHost = "192.168.1.12",
+        lastPartnerZtHost = "10.147.20.10",
+        myLocalIp = "192.168.1.12",
+        myZtIp = "10.147.20.10"
+      )
+      assertTrue(filteredSelf.isEmpty())
+
+      // ZeroTier subnet range checks & classification must not clobber LAN IP
+      assertTrue(com.example.core.p2p.WifiP2pTransport.isZeroTierPreferredRange("10.147.20.42"))
+      assertTrue(com.example.core.p2p.WifiP2pTransport.isZeroTierPreferredRange("100.64.10.5"))
+      assertTrue(com.example.core.p2p.WifiP2pTransport.isZeroTierPreferredRange("172.24.0.9"))
+      assertFalse(com.example.core.p2p.WifiP2pTransport.isZeroTierPreferredRange("192.168.1.50"))
+
+      val (lanFromZtSession, ztFromZtSession) = com.example.core.p2p.P2pSessionManager.classifyPartnerEndpointUpdate(
+        remoteIp = "10.147.20.42",
+        reportedLocalIp = "192.168.1.50",
+        reportedZtIp = "10.147.20.42",
+        isRemoteZeroTier = true
+      )
+      assertEquals("192.168.1.50", lanFromZtSession)
+      assertEquals("10.147.20.42", ztFromZtSession)
+
+      // Saving a remote ZeroTier connect keeps stored LAN host intact
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val prefs = AppPreferencesStore(context)
+      prefs.clearAllData()
+      prefs.saveLastPartnerEndpoint("192.168.1.50", 45882, null)
+      prefs.saveLastPartnerEndpoint(null, 45882, "10.147.20.42")
+      val saved = prefs.settingsFlow.first()
+      assertEquals("192.168.1.50", saved.lastPartnerHost)
+      assertEquals("10.147.20.42", saved.lastPartnerZeroTierHost)
+      assertEquals(45882, saved.lastPartnerPort)
+
+      // EndpointSyncPayload Moshi roundtrip
+      val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+      val epAdapter = moshi.adapter(com.example.core.p2p.EndpointSyncPayload::class.java)
+      val decodedEp = epAdapter.fromJson(
+        epAdapter.toJson(com.example.core.p2p.EndpointSyncPayload("192.168.1.50", "10.147.20.42", 45882))
+      )
+      assertNotNull(decodedEp)
+      assertEquals("192.168.1.50", decodedEp!!.localIp)
+      assertEquals("10.147.20.42", decodedEp.zeroTierIp)
+      assertEquals(45882, decodedEp.listeningPort)
+    }
 }
+
 

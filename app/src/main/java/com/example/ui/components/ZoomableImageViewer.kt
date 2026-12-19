@@ -32,18 +32,25 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -730,19 +737,35 @@ fun VideoPlayerDialog(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(videoAspectRatio.coerceIn(0.4f, 2.5f))
-                    .graphicsLayer(
-                        alpha = if (isContentRevealed) 1f else 0f,
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
-                    ),
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
+                val aspect = videoAspectRatio.coerceIn(0.3f, 3.0f)
+                val availW = maxWidth
+                val availH = maxHeight
+                val targetW: androidx.compose.ui.unit.Dp
+                val targetH: androidx.compose.ui.unit.Dp
+                if (availW / aspect <= availH) {
+                    targetW = availW
+                    targetH = availW / aspect
+                } else {
+                    targetH = availH
+                    targetW = availH * aspect
+                }
+                Box(
+                    modifier = Modifier
+                        .width(targetW)
+                        .height(targetH)
+                        .graphicsLayer(
+                            alpha = if (isContentRevealed) 1f else 0f,
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
                 AndroidView(
                     factory = { ctx ->
                         TextureView(ctx).apply {
@@ -825,6 +848,7 @@ fun VideoPlayerDialog(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+                }
             }
 
             if (isContentRevealed && !isPrepared) {
@@ -843,7 +867,7 @@ fun VideoPlayerDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .statusBarsPadding()
+                                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
                         ) {
                             Surface(
@@ -1194,7 +1218,7 @@ fun HeartViewerOverlayControls(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Surface(
@@ -1378,10 +1402,13 @@ private fun saveImageModelToGallery(context: Context, imageModel: Any): Boolean 
 fun ImmersiveDialogWindowEffect() {
     val view = LocalView.current
     val dialogWindow = (view.parent as? DialogWindowProvider)?.window
-    SideEffect {
-        val win = dialogWindow ?: return@SideEffect
+
+    fun applyTrueFullscreen(win: android.view.Window) {
         win.setDimAmount(0f)
-        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        win.clearFlags(
+            WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+        )
         win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         win.setLayout(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -1389,19 +1416,27 @@ fun ImmersiveDialogWindowEffect() {
         )
         win.addFlags(
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
         )
         win.decorView.setPadding(0, 0, 0, 0)
+        WindowCompat.setDecorFitsSystemWindows(win, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             win.attributes = win.attributes.apply {
+                width = WindowManager.LayoutParams.MATCH_PARENT
+                height = WindowManager.LayoutParams.MATCH_PARENT
                 layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    fitInsetsTypes = 0
+                    fitInsetsSides = 0
+                    isFitInsetsIgnoringVisibility = true
+                }
             }
         }
-        WindowCompat.setDecorFitsSystemWindows(win, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             win.isStatusBarContrastEnforced = false
             win.isNavigationBarContrastEnforced = false
@@ -1415,5 +1450,23 @@ fun ImmersiveDialogWindowEffect() {
         ctrl.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         ctrl.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    SideEffect {
+        val win = dialogWindow ?: return@SideEffect
+        applyTrueFullscreen(win)
+    }
+
+    DisposableEffect(dialogWindow, view) {
+        val win = dialogWindow
+        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus && win != null) {
+                applyTrueFullscreen(win)
+            }
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose {
+            view.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+        }
     }
 }

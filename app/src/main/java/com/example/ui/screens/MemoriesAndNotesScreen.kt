@@ -2253,7 +2253,6 @@ fun MemoriesAndNotesScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemorySelectionActionBar(
     strings: AppStrings,
@@ -2269,8 +2268,8 @@ private fun MemorySelectionActionBar(
     onCancel: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+        shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -2278,108 +2277,151 @@ private fun MemorySelectionActionBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "$selectedCount",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                OutlinedButton(
-                    onClick = onSelectAll,
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("multiselect_select_all_btn")
+                    modifier = Modifier.defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
                 ) {
-                    Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.selectAllBtn, maxLines = 2, textAlign = TextAlign.Center)
-                }
-                Spacer(Modifier.weight(1f))
-                CircularCancelButton(
-                    text = strings.clearSelectionBtn,
-                    onClick = onCancel,
-                    modifier = Modifier.testTag("multiselect_cancel_btn")
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedButton(
-                    enabled = selectedCount > 0,
-                    onClick = onAddToAlbum,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("multiselect_add_to_album_btn")
-                ) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.addToAlbumBtn, maxLines = 2, textAlign = TextAlign.Center)
-                }
-                OutlinedButton(
-                    enabled = selectedCount > 0,
-                    onClick = onToggleFavorite,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("multiselect_favorite_btn")
-                ) {
-                    Icon(
-                        if (allSelectedFavorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite,
-                        contentDescription = null,
-                        tint = if (allSelectedFavorite) MaterialTheme.colorScheme.onSurfaceVariant else HeartGlow,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (allSelectedFavorite) strings.removeFromFavoritesAction else strings.addToFavoritesAction,
-                        maxLines = 2,
-                        textAlign = TextAlign.Center
-                    )
-                }
-                OutlinedButton(
-                    enabled = selectedCount > 0,
-                    onClick = onComment,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("multiselect_comment_btn")
-                ) {
-                    Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.commentMemoryBtn, maxLines = 2, textAlign = TextAlign.Center)
-                }
-                if (showRemoveFromAlbum) {
-                    OutlinedButton(
-                        enabled = selectedCount > 0,
-                        onClick = onRemoveFromAlbum,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("multiselect_remove_from_album_btn")
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.removeFromAlbumSelectedBtn, maxLines = 2, textAlign = TextAlign.Center)
+                        Text(
+                            text = "$selectedCount",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1
+                        )
                     }
                 }
-                Button(
+                SelectionBarActionButton(
+                    label = strings.selectAllBtn,
+                    icon = Icons.Default.SelectAll,
+                    onClick = onSelectAll,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("multiselect_select_all_btn")
+                )
+                SelectionBarActionButton(
+                    label = strings.clearSelectionBtn,
+                    icon = Icons.Default.Close,
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("multiselect_cancel_btn")
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SelectionBarActionButton(
+                    label = strings.addToAlbumBtn,
+                    icon = Icons.Default.CreateNewFolder,
+                    enabled = selectedCount > 0,
+                    onClick = onAddToAlbum,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("multiselect_add_to_album_btn")
+                )
+                SelectionBarActionButton(
+                    label = if (allSelectedFavorite) strings.removeFromFavoritesAction else strings.addToFavoritesAction,
+                    icon = if (allSelectedFavorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite,
+                    iconTint = if (allSelectedFavorite) MaterialTheme.colorScheme.onSurfaceVariant else HeartGlow,
+                    enabled = selectedCount > 0,
+                    onClick = onToggleFavorite,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("multiselect_favorite_btn")
+                )
+            }
+
+            if (showRemoveFromAlbum) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SelectionBarActionButton(
+                        label = strings.commentMemoryBtn,
+                        icon = Icons.Default.ChatBubbleOutline,
+                        enabled = selectedCount > 0,
+                        onClick = onComment,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("multiselect_comment_btn")
+                    )
+                    SelectionBarActionButton(
+                        label = strings.removeFromAlbumSelectedBtn,
+                        icon = Icons.Default.Close,
+                        enabled = selectedCount > 0,
+                        onClick = onRemoveFromAlbum,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("multiselect_remove_from_album_btn")
+                    )
+                }
+                SelectionBarActionButton(
+                    label = strings.deleteSelectedBtn,
+                    icon = Icons.Default.Delete,
+                    isDestructive = true,
                     enabled = selectedCount > 0,
                     onClick = onDeleteSelected,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("multiselect_delete_selected_btn")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("multiselect_delete_selected_btn")
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.deleteSelectedBtn, maxLines = 2, textAlign = TextAlign.Center)
+                    SelectionBarActionButton(
+                        label = strings.commentMemoryBtn,
+                        icon = Icons.Default.ChatBubbleOutline,
+                        enabled = selectedCount > 0,
+                        onClick = onComment,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("multiselect_comment_btn")
+                    )
+                    SelectionBarActionButton(
+                        label = strings.deleteSelectedBtn,
+                        icon = Icons.Default.Delete,
+                        isDestructive = true,
+                        enabled = selectedCount > 0,
+                        onClick = onDeleteSelected,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("multiselect_delete_selected_btn")
+                    )
                 }
             }
         }
@@ -2397,8 +2439,8 @@ private fun MultiSelectActionBar(
     onCancel: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+        shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -2406,51 +2448,131 @@ private fun MultiSelectActionBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "$selectedCount",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                OutlinedButton(
-                    onClick = onSelectAll,
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("multiselect_select_all_btn")
+                    modifier = Modifier.defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
                 ) {
-                    Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(selectAllText, maxLines = 2, textAlign = TextAlign.Center)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "$selectedCount",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                CircularCancelButton(
-                    text = cancelText,
+                SelectionBarActionButton(
+                    label = selectAllText,
+                    icon = Icons.Default.SelectAll,
+                    onClick = onSelectAll,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("multiselect_select_all_btn")
+                )
+                SelectionBarActionButton(
+                    label = cancelText,
+                    icon = Icons.Default.Close,
                     onClick = onCancel,
-                    modifier = Modifier.testTag("multiselect_cancel_btn")
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("multiselect_cancel_btn")
                 )
             }
-            Button(
+            SelectionBarActionButton(
+                label = deleteSelectedText,
+                icon = Icons.Default.Delete,
+                isDestructive = true,
                 enabled = selectedCount > 0,
                 onClick = onDeleteSelected,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("multiselect_delete_selected_btn")
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(deleteSelectedText, maxLines = 2, textAlign = TextAlign.Center)
-            }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectionBarActionButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isDestructive: Boolean = false,
+    iconTint: Color? = null
+) {
+    val contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+    if (isDestructive) {
+        Button(
+            enabled = enabled,
+            onClick = onClick,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError
+            ),
+            contentPadding = contentPadding,
+            modifier = modifier.heightIn(min = 48.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    } else {
+        OutlinedButton(
+            enabled = enabled,
+            onClick = onClick,
+            shape = CircleShape,
+            border = BorderStroke(
+                1.dp,
+                if (enabled) MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+            ),
+            contentPadding = contentPadding,
+            modifier = modifier.heightIn(min = 48.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) (iconTint ?: MaterialTheme.colorScheme.primary)
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

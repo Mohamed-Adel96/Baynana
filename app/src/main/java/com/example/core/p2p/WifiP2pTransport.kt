@@ -1,12 +1,17 @@
 package com.example.core.p2p
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,6 +81,7 @@ class WifiP2pTransport(
 ) {
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val connectivityManager = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private var multicastLock: WifiManager.MulticastLock? = null
     private var multicastBurstJob: Job? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -85,9 +91,11 @@ class WifiP2pTransport(
 
     private var serverSocket: ServerSocket? = null
     @Volatile private var activeSocket: Socket? = null
+    @Volatile private var activeSocketAttachedAtMs: Long = 0L
     @Volatile private var outputStream: DataOutputStream? = null
     private var serverJob: Job? = null
     private var readerJob: Job? = null
+    private var outboundConnectJob: Job? = null
     private var beaconListenerJob: Job? = null
     @Volatile private var beaconSocket: DatagramSocket? = null
 
@@ -100,6 +108,7 @@ class WifiP2pTransport(
     @Volatile private var cachedLocalIp: String? = null
     @Volatile private var cachedZtIp: String? = null
     @Volatile private var lastIpScanMs: Long = 0L
+    @Volatile private var lastZtScanMs: Long = 0L
     private val socketLock = Any()
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private var isResolvingNsd = false
@@ -111,8 +120,11 @@ class WifiP2pTransport(
 
     fun isDiscovering(): Boolean = discoveryListener != null
 
+    fun isConnectingOutboundNow(): Boolean = isConnectingOutbound
+
     fun invalidateIpCache() {
         lastIpScanMs = 0L
+        lastZtScanMs = 0L
     }
 
     fun getLocalIpv4Address(): String? {
@@ -131,15 +143,15 @@ class WifiP2pTransport(
                 val baseScore = when {
                     ifName.contains("wlan") || ifName.startsWith("ap") || ifName.contains("wifi") || ifName.startsWith("p2p") -> 100
                     ifName.startsWith("eth") -> 80
-                    ifName.startsWith("rmnet") || ifName.startsWith("ccmni") ||
-                        ifName.startsWith("pdp") || ifName.startsWith("tun") ||
-                        ifName.startsWith("ppp") || ifName.startsWith("dummy") -> -100
+                    ifName.startsWith("zt") || ifName.startsWith("tap") || ifName.startsWith("tun") ||
+                        ifName.startsWith("rmnet") || ifName.startsWith("ccmni") ||
+                        ifName.startsWith("pdp") || ifName.startsWith("ppp") || ifName.startsWith("dummy") -> -100
                     else -> 10
                 }
                 val addrs = nif.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                         val ip = addr.hostAddress ?: continue
                         val siteScore = if (addr.isSiteLocalAddress) 50 else 0
                         candidates.add((baseScore + siteScore) to ip)
@@ -152,6 +164,33 @@ class WifiP2pTransport(
             cachedLocalIp = best
             lastIpScanMs = System.currentTimeMillis()
             return best
+        }
+
+        // Fallback to active Wi-Fi/Ethernet LinkProperties via ConnectivityManager (Android 10+)
+        val cmBest = runCatching {
+            val cm = connectivityManager ?: return@runCatching null
+            @Suppress("DEPRECATION")
+            val nets = cm.allNetworks
+            for (net in nets) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                ) continue
+                val lp = cm.getLinkProperties(net) ?: continue
+                for (la in lp.linkAddresses) {
+                    val addr = la.address
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        return@runCatching addr.hostAddress
+                    }
+                }
+            }
+            null
+        }.getOrNull()
+        if (!cmBest.isNullOrBlank()) {
+            cachedLocalIp = cmBest
+            lastIpScanMs = System.currentTimeMillis()
+            return cmBest
         }
 
         @Suppress("DEPRECATION")
@@ -174,6 +213,11 @@ class WifiP2pTransport(
     }
 
     fun getZeroTierIpv4Address(): String? {
+        val now = System.currentTimeMillis()
+        val cached = cachedZtIp
+        if (now - lastZtScanMs < 3_000L && lastZtScanMs > 0L && cached != null) {
+            return cached
+        }
         val candidates = mutableListOf<Pair<Int, String>>()
         runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
@@ -181,20 +225,53 @@ class WifiP2pTransport(
                 val nif = interfaces.nextElement()
                 if (!nif.isUp || nif.isLoopback) continue
                 val ifName = nif.name.orEmpty().lowercase()
-                val isTunnel = ifName.startsWith("zt") || ifName.startsWith("tun") || ifName.startsWith("tap")
+                val isTunnel = ifName.startsWith("zt") || ifName.startsWith("tun") ||
+                    ifName.startsWith("tap") || ifName.startsWith("ppp")
                 if (!isTunnel) continue
                 val addrs = nif.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                         val ip = addr.hostAddress ?: continue
-                        val score = if (ifName.startsWith("zt")) 100 else 60
-                        candidates.add(score to ip)
+                        val baseScore = if (ifName.startsWith("zt")) 120 else 80
+                        val rangeBonus = if (isZeroTierPreferredRange(ip)) 15 else 0
+                        candidates.add((baseScore + rangeBonus) to ip)
                     }
                 }
             }
         }
-        return candidates.maxByOrNull { it.first }?.second.also { cachedZtIp = it }
+        // Authoritative Android VpnService check via ConnectivityManager (covers Android 11+ / HyperOS)
+        runCatching {
+            val cm = connectivityManager ?: return@runCatching
+            @Suppress("DEPRECATION")
+            val nets = cm.allNetworks
+            for (net in nets) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                val lp = cm.getLinkProperties(net) ?: continue
+                val ifaceBonus = if (lp.interfaceName.orEmpty().lowercase().startsWith("zt")) 130 else 95
+                for (la in lp.linkAddresses) {
+                    val addr = la.address
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val rangeBonus = if (isZeroTierPreferredRange(ip)) 15 else 0
+                        candidates.add((ifaceBonus + rangeBonus) to ip)
+                    }
+                }
+            }
+        }
+        val best = candidates.maxByOrNull { it.first }?.second
+        cachedZtIp = best
+        lastZtScanMs = System.currentTimeMillis()
+        return best
+    }
+
+    fun isLikelyZeroTierOrTunnelIp(ip: String?): Boolean {
+        val clean = ip?.trim().orEmpty()
+        if (clean.isBlank()) return false
+        val myZt = cachedZtIp ?: getZeroTierIpv4Address()
+        if (!myZt.isNullOrBlank() && sameSlash24(clean, myZt)) return true
+        return isZeroTierPreferredRange(clean) && !sameSlash24(clean, cachedLocalIp)
     }
 
     fun acquireDiscoveryMulticastBurst(durationMs: Long = 10_000L) {
@@ -276,7 +353,7 @@ class WifiP2pTransport(
                 onServerListening(getLocalIpv4Address(), localPort)
                 while (isActive && !ss.isClosed) {
                     val client = runCatching { ss.accept() }.getOrNull() ?: break
-                    runCatching { attachSocket(client) }
+                    runCatching { attachSocket(client, isInbound = true) }
                 }
             }.onFailure { err ->
                 onConnectionError(err.localizedMessage ?: "Server socket error")
@@ -344,12 +421,46 @@ class WifiP2pTransport(
                     if (!nif.isUp || nif.isLoopback) continue
                     for (ia in nif.interfaceAddresses) {
                         val bc = ia.broadcast
-                        if (bc is Inet4Address) targets.add(bc)
+                        if (bc is Inet4Address) {
+                            targets.add(bc)
+                        } else {
+                            val addr = ia.address
+                            if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                                val ifName = nif.name.orEmpty().lowercase()
+                                if (ifName.startsWith("zt") || ifName.startsWith("tun") || ifName.startsWith("tap")) {
+                                    val ip = addr.hostAddress.orEmpty()
+                                    val parts = ip.split('.')
+                                    if (parts.size == 4) {
+                                        runCatching {
+                                            targets.add(InetAddress.getByName("${parts[0]}.${parts[1]}.${parts[2]}.255"))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            getZeroTierIpv4Address()?.let { ztIp ->
+                val parts = ztIp.split('.')
+                if (parts.size == 4) {
+                    runCatching {
+                        targets.add(InetAddress.getByName("${parts[0]}.${parts[1]}.${parts[2]}.255"))
                     }
                 }
             }
             for (addr in targets) {
                 sendBeaconPacketToAddress(addr, isReply = false)
+            }
+        }
+    }
+
+    fun sendBeaconToDirectHost(host: String) {
+        val clean = host.trim()
+        if (clean.isBlank() || localPort <= 0) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                sendBeaconPacketToAddress(InetAddress.getByName(clean), isReply = false)
             }
         }
     }
@@ -513,35 +624,78 @@ class WifiP2pTransport(
         ) {
             return
         }
-        if (isConnectingOutbound) return
-        scope.launch(Dispatchers.IO) {
+        if (isConnectingOutbound) {
+            if (silent) return
+            // User-initiated manual/QR attempt preempts any slow background silent retry
+            outboundConnectJob?.cancel()
+            isConnectingOutbound = false
+        }
+        val attempts = buildList {
+            for (cleanHost in uniqueHosts) {
+                for (targetPort in uniquePorts) {
+                    add(cleanHost to targetPort)
+                }
+            }
+        }
+        outboundConnectJob = scope.launch(Dispatchers.IO) {
             isConnectingOutbound = true
             try {
                 var lastErr: Throwable? = null
-                var connected = false
-                outer@ for (cleanHost in uniqueHosts) {
-                    for (targetPort in uniquePorts) {
-                        val attempt = runCatching {
+                val winnerLock = Any()
+                var winningSocket: Socket? = null
+                val winnerSignal = CompletableDeferred<Socket?>()
+
+                coroutineScope {
+                    val jobs = attempts.mapIndexed { idx, (cleanHost, targetPort) ->
+                        launch {
+                            if (idx > 0) delay(idx * 150L)
+                            if (winningSocket != null) return@launch
+                            val timeoutMs = if (isLikelyZeroTierOrTunnelIp(cleanHost)) 6_500 else 3_500
                             val socket = Socket()
-                            socket.tcpNoDelay = true
-                            socket.keepAlive = true
-                            socket.connect(InetSocketAddress(cleanHost, targetPort), 3_000)
-                            attachSocket(socket)
-                        }
-                        if (attempt.isSuccess) {
-                            connected = true
-                            break@outer
-                        } else {
-                            lastErr = attempt.exceptionOrNull()
+                            val attempt = runCatching {
+                                socket.tcpNoDelay = true
+                                socket.keepAlive = true
+                                socket.connect(InetSocketAddress(cleanHost, targetPort), timeoutMs)
+                                socket
+                            }
+                            if (attempt.isSuccess) {
+                                val sock = attempt.getOrThrow()
+                                val acceptedAsWinner = synchronized(winnerLock) {
+                                    if (winningSocket == null && !hasActiveSocket()) {
+                                        winningSocket = sock
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                if (acceptedAsWinner) {
+                                    winnerSignal.complete(sock)
+                                } else {
+                                    runCatching { sock.close() }
+                                }
+                            } else {
+                                runCatching { socket.close() }
+                                lastErr = attempt.exceptionOrNull()
+                            }
                         }
                     }
-                }
-                if (!connected) {
-                    if (!silent) {
-                        onConnectionError(lastErr?.localizedMessage ?: "Connection failed")
+                    launch {
+                        jobs.forEach { it.join() }
+                        if (!winnerSignal.isCompleted) {
+                            winnerSignal.complete(null)
+                        }
                     }
-                    if (activeSocket == null) {
-                        onConnectionStateChanged(false, null)
+                    val chosen = winnerSignal.await()
+                    jobs.forEach { it.cancel() }
+                    if (chosen != null) {
+                        attachSocket(chosen, isInbound = false)
+                    } else {
+                        if (!silent) {
+                            onConnectionError(lastErr?.localizedMessage ?: "Connection failed")
+                        }
+                        if (activeSocket == null) {
+                            onConnectionStateChanged(false, null)
+                        }
                     }
                 }
             } finally {
@@ -571,7 +725,7 @@ class WifiP2pTransport(
         }
     }
 
-    private fun attachSocket(socket: Socket) {
+    private fun attachSocket(socket: Socket, isInbound: Boolean) {
         val remoteLabel: String?
         val openedOut = runCatching { DataOutputStream(socket.getOutputStream()) }.getOrNull() ?: run {
             runCatching { socket.close() }
@@ -582,15 +736,38 @@ class WifiP2pTransport(
             runCatching { socket.close() }
             return
         }
+        val now = System.currentTimeMillis()
+        val incomingRemoteIp = socket.inetAddress?.hostAddress
+        val localIpOfSocket = socket.localAddress?.hostAddress
         synchronized(socketLock) {
+            val existing = activeSocket
+            if (existing != null && existing.isConnected && !existing.isClosed) {
+                val existingRemoteIp = existing.inetAddress?.hostAddress
+                val attachedRecently = (now - activeSocketAttachedAtMs) < 5_000L
+                if (attachedRecently &&
+                    incomingRemoteIp != null &&
+                    existingRemoteIp == incomingRemoteIp &&
+                    localIpOfSocket != null &&
+                    localIpOfSocket != incomingRemoteIp
+                ) {
+                    val iAmCanonicalInitiator = localIpOfSocket < incomingRemoteIp
+                    if ((iAmCanonicalInitiator && isInbound) || (!iAmCanonicalInitiator && !isInbound)) {
+                        runCatching { openedOut.close() }
+                        runCatching { openedIn.close() }
+                        runCatching { socket.close() }
+                        return
+                    }
+                }
+            }
             closeActiveSocketInternal(notifyDisconnected = false)
             runCatching {
                 socket.tcpNoDelay = true
                 socket.keepAlive = true
             }
             activeSocket = socket
+            activeSocketAttachedAtMs = now
             outputStream = openedOut
-            remoteLabel = socket.inetAddress?.hostAddress
+            remoteLabel = incomingRemoteIp
         }
         onConnectionStateChanged(true, remoteLabel)
 
@@ -703,5 +880,48 @@ class WifiP2pTransport(
         private const val SERVICE_TYPE = "_baynana._tcp."
         private const val SERVICE_TYPE_NO_DOT = "_baynana._tcp"
         private const val MAX_PACKET_BYTES = 64 * 1024 * 1024
+
+        internal fun sameSlash24(ipA: String?, ipB: String?): Boolean {
+            if (ipA.isNullOrBlank() || ipB.isNullOrBlank()) return false
+            val a = ipA.trim().split('.')
+            val b = ipB.trim().split('.')
+            return a.size == 4 && b.size == 4 && a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
+        }
+
+        internal fun isZeroTierPreferredRange(ip: String?): Boolean {
+            val parts = ip?.trim()?.split('.') ?: return false
+            if (parts.size != 4) return false
+            val o0 = parts[0].toIntOrNull() ?: return false
+            val o1 = parts[1].toIntOrNull() ?: return false
+            return when (o0) {
+                10 -> true
+                100 -> o1 in 64..127
+                172 -> o1 in 16..31
+                192 -> o0 == 192 && o1 == 168 && (parts[2].toIntOrNull() ?: -1) in 191..196
+                else -> false
+            }
+        }
+
+        internal fun orderCandidateHosts(
+            discoveredPeerHost: String?,
+            lastPartnerHost: String,
+            lastPartnerZtHost: String,
+            myLocalIp: String?,
+            myZtIp: String?
+        ): List<String> {
+            val preferZeroTierFirst = !myZtIp.isNullOrBlank() &&
+                lastPartnerZtHost.isNotBlank() &&
+                discoveredPeerHost.isNullOrBlank() &&
+                (myLocalIp.isNullOrBlank() || !sameSlash24(myLocalIp, lastPartnerHost))
+            val raw = if (preferZeroTierFirst) {
+                listOf(lastPartnerZtHost, lastPartnerHost)
+            } else {
+                listOfNotNull(discoveredPeerHost) + listOf(lastPartnerHost, lastPartnerZtHost)
+            }
+            return raw
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != myLocalIp && it != myZtIp }
+                .distinct()
+        }
     }
 }

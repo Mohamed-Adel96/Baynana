@@ -47,6 +47,7 @@ data class HandshakePayload(
     val weatherCondition: String = "",
     val avatarBase64: String? = null,
     val listeningPort: Int = 0,
+    val localIp: String? = null,
     val zeroTierIp: String? = null,
     val isPairedReconnect: Boolean = false,
     val isForeground: Boolean = true
@@ -233,4 +234,11 @@ data class VoiceSignalPayload(
 @JsonClass(generateAdapter = true)
 data class PairConfirmedPayload(
     val verifierCode15: String
+)
+
+@JsonClass(generateAdapter = true)
+data class EndpointSyncPayload(
+    val localIp: String? = null,
+    val zeroTierIp: String? = null,
+    val listeningPort: Int = 0
 )

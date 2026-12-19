@@ -266,7 +266,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun applyImmersiveStatusBar(hideNavigationBar: Boolean = false) {
+    private fun applyImmersiveStatusBar(fullscreen: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -289,10 +289,10 @@ class MainActivity : FragmentActivity() {
         val ctrl = WindowCompat.getInsetsController(window, window.decorView)
         ctrl.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (hideNavigationBar) {
+        if (fullscreen) {
             ctrl.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            ctrl.hide(WindowInsetsCompat.Type.statusBars())
+            ctrl.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -689,13 +689,17 @@ fun BaynanaRootApp(
             val lightStatusIcons = !showSplash && isLightVariant
             if (!hostView.isInEditMode) {
                 SideEffect {
-                    onShowcaseModeChanged(isHomeShowcaseMode)
+                    val isFullscreen = showSplash || isHomeShowcaseMode
+                    onShowcaseModeChanged(isFullscreen)
                     val win = (hostView.context as? Activity)?.window ?: return@SideEffect
                     val ctrl = WindowCompat.getInsetsController(win, hostView)
                     ctrl.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    ctrl.hide(WindowInsetsCompat.Type.statusBars())
-                    ctrl.show(WindowInsetsCompat.Type.navigationBars())
+                    if (isFullscreen) {
+                        ctrl.hide(WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        ctrl.show(WindowInsetsCompat.Type.systemBars())
+                    }
                     ctrl.isAppearanceLightStatusBars = lightStatusIcons
                     ctrl.isAppearanceLightNavigationBars = isLightVariant
                 }

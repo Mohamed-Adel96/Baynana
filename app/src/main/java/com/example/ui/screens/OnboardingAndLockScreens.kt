@@ -54,17 +54,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -722,7 +725,7 @@ fun OnboardingWalkthroughScreen(
                     )
                 )
             )
-            .displayCutoutPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
@@ -899,7 +902,7 @@ fun OnboardingChoiceScreen(
                     )
                 )
             )
-            .displayCutoutPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1137,7 +1140,7 @@ fun ProfileSetupScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .displayCutoutPadding(),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -1498,6 +1501,7 @@ fun ProfileSetupScreen(
             ) {
                 Text(strings.doneBtn, style = MaterialTheme.typography.titleMedium)
             }
+            Spacer(Modifier.height(12.dp))
         }
     }
 
@@ -1554,7 +1558,7 @@ fun PairingFullScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .displayCutoutPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(20.dp)
             .verticalScroll(rememberScrollState())
     ) {
@@ -1645,6 +1649,7 @@ fun PairingSuccessHeartsScreen(
                     )
                 )
             )
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("pairing_success_hearts_screen")
     ) {
         Column(
@@ -1913,7 +1918,8 @@ fun AppLockScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center
     ) {
         Card(
@@ -2182,6 +2188,7 @@ fun PairingBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
@@ -2681,7 +2688,8 @@ private fun PairingContentBody(
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = {
-                    val port = manualPort.toIntOrNull() ?: 0
+                    val port = manualPort.toIntOrNull()?.takeIf { it in 1..65535 }
+                        ?: com.example.core.p2p.WifiP2pTransport.PREFERRED_P2P_PORT
                     if (manualIp.isNotBlank()) onConnectManualWifi(manualIp, port)
                 },
                 modifier = Modifier.fillMaxWidth()
