@@ -13,6 +13,7 @@ interface AppStrings {
     val navProfile: String
     // Onboarding, Profile Setup & Lock
     val welcomeTitle: String
+    val welcomeTitleAccent: String
     val welcomeSubtitle: String
     val nextBtn: String
     val yourNameLabel: String
@@ -449,8 +450,9 @@ object EgyptianArabicStrings : AppStrings {
     override val navMemories = "الذكريات"
     override val navCalendar = "التقويم"
     override val navProfile = "حسابي"
-    override val welcomeTitle = "أهلاً بيكم في بيننا"
-    override val welcomeSubtitle = "مكان دافئ ومشفر ليكم إنتو الاتنين بس — شات ومكالمات وذكريات على الواي فاي المحلي أو ZeroTier من غير أي اشتراكات."
+    override val welcomeTitle = "تطبيق العلاقات"
+    override val welcomeTitleAccent = "للأزواج والمحبين"
+    override val welcomeSubtitle = "بيننا هو تطبيق موبايل للاتنين اللي بيحبوا بعض! اتكلموا، شاركوا الصور والمواعيد في مساحة خاصة ليكم إنتو الاتنين بس.\nابدأوا دلوقتي واجمعوا كل لحظاتكم في علاقتكم."
     override val nextBtn = "التالي"
     override val yourNameLabel = "اسمك إيه؟"
     override val myNicknameLabel = "اسم الدلع (اختياري)"
@@ -877,8 +879,9 @@ object EnglishStrings : AppStrings {
     override val navMemories = "Memories"
     override val navCalendar = "Calendar"
     override val navProfile = "My Account"
-    override val welcomeTitle = "Welcome to Baynana"
-    override val welcomeSubtitle = "A calm, end-to-end encrypted space just for two — chat, calls, letters, and memories over local Wi-Fi or ZeroTier with no subscriptions."
+    override val welcomeTitle = "Relationship App"
+    override val welcomeTitleAccent = "for Couples"
+    override val welcomeSubtitle = "Baynana is a mobile app for couples in love! Chat, share photos and schedules in a private space just for two.\nStart now and collect all the moments in your relationship."
     override val nextBtn = "Next"
     override val yourNameLabel = "Your name"
     override val myNicknameLabel = "Nickname (optional)"

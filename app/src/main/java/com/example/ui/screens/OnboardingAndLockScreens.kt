@@ -493,6 +493,7 @@ fun SplashLaunchScreen(strings: AppStrings) {
 }
 
 private enum class WalkthroughArt {
+    WELCOME_HERO,
     CHAT_CALLS,
     HOME_SPACE,
     LETTERS_MEMORIES,
@@ -505,7 +506,9 @@ private data class WalkthroughSlide(
     val titleAr: String,
     val titleEn: String,
     val descAr: String,
-    val descEn: String
+    val descEn: String,
+    val titleAccentAr: String? = null,
+    val titleAccentEn: String? = null
 )
 
 internal fun buildBaynanaLogoHeartPath(width: Float, height: Float): Path {
@@ -551,6 +554,7 @@ internal fun buildBaynanaLogoHeartPath(width: Float, height: Float): Path {
 private fun WalkthroughHeartLogoIllustration(art: WalkthroughArt) {
     val colors = MaterialTheme.colorScheme
     val (mainIcon, badgeIcon) = when (art) {
+        WalkthroughArt.WELCOME_HERO -> Icons.Default.Favorite to Icons.AutoMirrored.Filled.Chat
         WalkthroughArt.CHAT_CALLS -> Icons.AutoMirrored.Filled.Chat to Icons.Default.Wifi
         WalkthroughArt.HOME_SPACE -> Icons.Default.Home to Icons.Default.Favorite
         WalkthroughArt.LETTERS_MEMORIES -> Icons.Default.PhotoLibrary to Icons.Default.Favorite
@@ -676,8 +680,17 @@ fun OnboardingWalkthroughScreen(
     isArabic: Boolean,
     onContinueToProfileSetup: () -> Unit
 ) {
-    val slides = remember {
+    val slides = remember(strings) {
         listOf(
+            WalkthroughSlide(
+                art = WalkthroughArt.WELCOME_HERO,
+                titleAr = strings.welcomeTitle,
+                titleEn = strings.welcomeTitle,
+                titleAccentAr = strings.welcomeTitleAccent,
+                titleAccentEn = strings.welcomeTitleAccent,
+                descAr = strings.welcomeSubtitle,
+                descEn = strings.welcomeSubtitle
+            ),
             WalkthroughSlide(
                 art = WalkthroughArt.CHAT_CALLS,
                 titleAr = "شات ومكالمات مشفرة بخصوصية تامة",
@@ -750,16 +763,32 @@ fun OnboardingWalkthroughScreen(
             ) {
                 WalkthroughHeartLogoIllustration(art = slide.art)
                 Spacer(Modifier.height(24.dp))
-                Text(
-                    text = if (isArabic) slide.titleAr else slide.titleEn,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(12.dp))
+                val accentTitle = if (isArabic) slide.titleAccentAr else slide.titleAccentEn
+                if (!accentTitle.isNullOrBlank()) {
+                    Text(
+                        text = if (isArabic) slide.titleAr else slide.titleEn,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = accentTitle,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                } else {
+                    Text(
+                        text = if (isArabic) slide.titleAr else slide.titleEn,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
                 Text(
                     text = if (isArabic) slide.descAr else slide.descEn,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
