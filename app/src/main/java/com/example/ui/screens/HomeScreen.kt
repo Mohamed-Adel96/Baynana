@@ -93,6 +93,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1855,12 +1856,16 @@ internal fun HeartCurtainTransitionOverlay(
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 0.50f,
-            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
         )
         onHalfway()
+        // Wait for the newly swapped destination (e.g. Welcome / Home / Photo viewer) to finish
+        // its initial layout & draw behind the opaque curtain so the exit fade never gets skipped.
+        withFrameNanos { }
+        withFrameNanos { }
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
         )
         onFinished()
     }
@@ -1874,8 +1879,8 @@ internal fun HeartCurtainTransitionOverlay(
         ) {
             val p = progress.value
             val curtainAlpha = when {
-                p < 0.22f -> p / 0.22f
-                p > 0.72f -> (1f - p) / 0.28f
+                p < 0.24f -> p / 0.24f
+                p > 0.64f -> (1f - p) / 0.36f
                 else -> 1f
             }.coerceIn(0f, 1f)
 

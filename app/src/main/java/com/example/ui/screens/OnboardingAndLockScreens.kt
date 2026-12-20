@@ -232,7 +232,10 @@ internal fun computeCenterCropMatrix(
 }
 
 @Composable
-fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
+fun BaynanaIntroVideoSplash(
+    restoreSystemBarsOnDispose: Boolean = true,
+    onFinished: () -> Unit
+) {
     val context = LocalContext.current
     val view = LocalView.current
     var finished by remember { mutableStateOf(false) }
@@ -246,20 +249,28 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
         {
             isDisposed = true
             val mp = mediaPlayerRef
+            val wasPrepared = isPrepared
             mediaPlayerRef = null
-            if (mp != null) {
-                runCatching {
-                    if (isPrepared && mp.isPlaying) {
-                        mp.stop()
-                    }
-                }
-                runCatching { mp.setSurface(null) }
-                runCatching { mp.release() }
-            }
             isPrepared = false
             val s = surfaceRef
             surfaceRef = null
-            runCatching { s?.release() }
+            if (mp != null || s != null) {
+                Thread(
+                    {
+                        if (mp != null) {
+                            runCatching {
+                                if (wasPrepared && mp.isPlaying) {
+                                    mp.stop()
+                                }
+                            }
+                            runCatching { mp.setSurface(null) }
+                            runCatching { mp.release() }
+                        }
+                        runCatching { s?.release() }
+                    },
+                    "baynana-intro-release"
+                ).start()
+            }
         }
     }
 
@@ -290,9 +301,11 @@ fun BaynanaIntroVideoSplash(onFinished: () -> Unit) {
             }
         }
         onDispose {
-            view.post {
-                runCatching {
-                    insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            if (restoreSystemBarsOnDispose) {
+                view.post {
+                    runCatching {
+                        insetsController?.show(WindowInsetsCompat.Type.systemBars())
+                    }
                 }
             }
         }

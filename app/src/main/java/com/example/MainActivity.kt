@@ -689,7 +689,7 @@ fun BaynanaRootApp(
             val lightStatusIcons = !showSplash && isLightVariant
             if (!hostView.isInEditMode) {
                 SideEffect {
-                    val isFullscreen = showSplash || isHomeShowcaseMode
+                    val isFullscreen = showSplash || isHomeShowcaseMode || introHeartCurtainDirection != null
                     onShowcaseModeChanged(isFullscreen)
                     val win = (hostView.context as? Activity)?.window ?: return@SideEffect
                     val ctrl = WindowCompat.getInsetsController(win, hostView)
@@ -744,6 +744,7 @@ fun BaynanaRootApp(
                     }
                     splashStage == SplashStage.VIDEO -> {
                         BaynanaIntroVideoSplash(
+                            restoreSystemBarsOnDispose = false,
                             onFinished = {
                                 if (introHeartCurtainDirection == null && splashStage == SplashStage.VIDEO) {
                                     introHeartCurtainDirection = "INTRO_TO_HOME"
