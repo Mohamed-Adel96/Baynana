@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("baynana-lang")==="en"){var h=document.documentElement;h.setAttribute("data-site-lang","en");h.lang="en";h.dir="ltr";setTimeout(function(){h.setAttribute("data-ready","1")},2500)}}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>افتح التطبيق | Baynana</title>
-<meta name="description" content="افتح تطبيق Baynana بيننا من المتصفح.">
-<meta property="og:title" content="التحميل | Baynana">
-<meta property="og:description" content="افتح تطبيق Baynana بيننا من المتصفح.">
+<title>الأمان والخصوصية | Baynana</title>
+<meta name="description" content="إزاي Baynana بيحمي خصوصيتكم: تشفير AES-256 من طرف لطرف، كود تحقق من 15 رقم، قفل بالبصمة أو PIN، ونسخ احتياطية مشفرة.">
+<meta property="og:title" content="الأمان والخصوصية | Baynana">
+<meta property="og:description" content="إزاي Baynana بيحمي خصوصيتكم: تشفير AES-256 من طرف لطرف، كود تحقق من 15 رقم، قفل بالبصمة أو PIN، ونسخ احتياطية مشفرة.">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#150F14">
 <meta name="google" content="notranslate">
@@ -247,7 +247,7 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
    <a href="/features">المميزات</a>
    <a href="/how-it-works">طريقة العمل</a>
    <a href="/stickers">الملصقات</a>
-   <a href="/privacy">الأمان</a>
+   <a href="/privacy" aria-current="page">الأمان</a>
    <a href="/faq">الأسئلة</a>
    <a class="open-app" href="/app">افتح التطبيق</a>
   </nav>
@@ -259,15 +259,23 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
 <main id="main">
 
 <div class="in">
-<div class="page-hero"><h1>افتح <em>بيننا</em></h1><p class="lead">التطبيق بيشتغل مباشرة من المتصفح.</p></div>
-<section><div class="f" style="max-width:560px;align-items:flex-start">
- <div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18M3 12h18"/></svg></div><h3>Baynana في المتصفح</h3>
- <p>افتحه من هنا، وافق من موبايلك وادخل بالكود.</p>
- <a class="btn main" href="/app">افتح التطبيق</a>
- </div>
-<div class="long" style="margin-top:34px"><h2>بعد الدخول</h2><ul><li>ثبّتوا ZeroTier لو هتتكلموا عن بعد.</li><li>أنشئوا ملفاتكم الشخصية.</li><li>تحققوا من كود الـ 15 رقم.</li></ul>
-<p>التفاصيل في صفحة <a href="/how-it-works">طريقة العمل</a>.</p></div></section>
+<div class="page-hero"><h1>خصوصيتكم <em>مش للتفاوض</em></h1><p class="lead">اللي بينكم يفضل بينكم.</p></div>
+<section><div class="grid">
+ <div class="f"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><h3>تشفير AES-256</h3><p>الرسايل والمكالمات متشفرة بين الجهازين.</p></div>
+ <div class="f"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 9.500 5.500 8v8.500"/><path d="M8.800 9a2.100 2.100 0 0 1 4.200.3c0 1.800-4.200 4.300-4.200 7.200H13"/><path d="M15.300 8.500h4.400l-2.200 3.400a2.500 2.500 0 1 1-2.300 3.200"/></svg></div><h3>كود تحقق من 15 رقم</h3><p>تتأكدوا إن الكود نفسه عند الاتنين، يعني محدش في النص.</p></div>
+ <div class="f"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v3.5c0 2-.6 3.700-1.700 5.200"/><path d="M8.500 13.500c0 2-.5 4-1.500 5.500"/><path d="M15.500 11.500c0 3-.5 5.500-2 8"/><path d="M5 11a7 7 0 0 1 14 0v2.500c0 1.500-.2 3-.8 4.500"/><path d="M8.500 8.500a4.500 4.500 0 0 1 7 2"/></svg></div><h3>قفل بالبصمة أو PIN</h3><p>التطبيق مقفول لحد ما أنت تفتحه.</p></div>
+ <div class="f"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>جلسات المتصفح تحت إيدك</h3><p>كود من 5 أرقام بيشتغل مرة واحدة، وتقدر تقفل أي جلسة وتشوف عددهم.</p></div>
+ <div class="f"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><h3>نسخة احتياطية مشفرة</h3><p>بتعملها أنت وتنقلها أوفلاين، من غير سحابة.</p></div>
+ <div class="f"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18M3 12h18"/></svg></div><h3>مفيش اشتراكات ولا إعلانات</h3><p>التطبيق بيشتغل على شبكتكم، فمفيش حد بيبيع بياناتكم.</p></div>
+</div></section>
+<section><div class="long"><h2>نقطة مهمة</h2><p>ZeroTier بيوصّل جهازينكم ببعض عن بعد، لكن الرسايل نفسها بتفضل متشفرة بين الجهازين. لو حابب تعرف أكتر، ارجع لصفحة <a href="/how-it-works">طريقة العمل</a>.</p></div></section>
 </div>
+<section class="band"><div class="in close">
+ <img src="/sticker/ar/animated/064.webp" alt="" width="140" height="140">
+ <h2>جاهزين تبدأوا مساحتكم؟</h2>
+ <p class="lead">بيننا لاتنين بس.</p>
+ <a class="btn main" href="/app">افتح التطبيق</a>
+</div></section>
 </main>
 <footer class="bot">
  <div class="fcols">
@@ -284,7 +292,7 @@ nav.main a.open-app{background:var(--rose);color:var(--ink)!important;border-rad
  </div>
  <p class="copy">معمول بحب لاتنين · الملصقات والشخصيات (عمر وليلى) أصلية ومعمولة مخصوص لـ Baynana</p>
 </footer>
-<script>window.BAYNANA_I18N={"افتح التطبيق | Baynana": "Open the app | Baynana", "افتح تطبيق Baynana بيننا من المتصفح.": "Open the Baynana app from your browser.", "التحميل | Baynana": "Download | Baynana", "تخطي للمحتوى": "Skip to content", "بيننا": "Between Us", "القائمة الرئيسية": "Main menu", "الرئيسية": "Home", "المميزات": "Features", "طريقة العمل": "How it works", "الملصقات": "Stickers", "الأمان": "Security", "الأسئلة": "FAQ", "افتح التطبيق": "Open the app", "تغيير اللغة": "Change language", "تبديل المظهر الداكن والفاتح": "Switch between dark and light theme", "القائمة": "Menu", "افتح": "Open", "التطبيق بيشتغل مباشرة من المتصفح.": "The app runs directly in the browser.", "Baynana في المتصفح": "Baynana in the browser", "افتحه من هنا، وافق من موبايلك وادخل بالكود.": "Open it from here, approve on your phone, and enter the code.", "بعد الدخول": "After signing in", "ثبّتوا ZeroTier لو هتتكلموا عن بعد.": "Install ZeroTier if you'll talk remotely.", "أنشئوا ملفاتكم الشخصية.": "Create your profiles.", "تحققوا من كود الـ 15 رقم.": "Check the 15-digit code.", "التفاصيل في صفحة": "Details are on the page", "تطبيق خاص لاتنين بس.": "A private app for two people only.", "روابط التذييل": "Footer links", "معمول بحب لاتنين · الملصقات والشخصيات (عمر وليلى) أصلية ومعمولة مخصوص لـ Baynana": "Made with love for two · The stickers and characters (Omar and Layla) are original and made just for Baynana"};</script>
+<script>window.BAYNANA_I18N={"الأمان والخصوصية | Baynana": "Security and privacy | Baynana", "إزاي Baynana بيحمي خصوصيتكم: تشفير AES-256 من طرف لطرف، كود تحقق من 15 رقم، قفل بالبصمة أو PIN، ونسخ احتياطية مشفرة.": "How Baynana protects your privacy: end-to-end AES-256 encryption, a 15-digit verification code, a fingerprint or PIN lock, and encrypted backups.", "تخطي للمحتوى": "Skip to content", "بيننا": "Baynana", "القائمة الرئيسية": "Main menu", "الرئيسية": "Home", "المميزات": "Features", "طريقة العمل": "How it works", "الملصقات": "Stickers", "الأمان": "Security", "الأسئلة": "FAQ", "افتح التطبيق": "Open the app", "تغيير اللغة": "Change language", "تبديل المظهر الداكن والفاتح": "Switch between dark and light theme", "القائمة": "Menu", "خصوصيتكم": "Your privacy", "مش للتفاوض": "is non-negotiable", "اللي بينكم يفضل بينكم.": "What's between you stays between you.", "تشفير AES-256": "AES-256 encryption", "الرسايل والمكالمات متشفرة بين الجهازين.": "Messages and calls are encrypted between the two devices.", "كود تحقق من 15 رقم": "15-digit verification code", "تتأكدوا إن الكود نفسه عند الاتنين، يعني محدش في النص.": "You check that the code is the same on both devices, so no one is in the middle.", "قفل بالبصمة أو PIN": "Fingerprint or PIN lock", "التطبيق مقفول لحد ما أنت تفتحه.": "The app stays locked until you open it.", "جلسات المتصفح تحت إيدك": "Browser sessions under your control", "كود من 5 أرقام بيشتغل مرة واحدة، وتقدر تقفل أي جلسة وتشوف عددهم.": "A 5-digit code that works once, and you can close any session and see how many there are.", "نسخة احتياطية مشفرة": "Encrypted backup", "بتعملها أنت وتنقلها أوفلاين، من غير سحابة.": "You make it and move it offline, with no cloud.", "مفيش اشتراكات ولا إعلانات": "No subscriptions and no ads", "التطبيق بيشتغل على شبكتكم، فمفيش حد بيبيع بياناتكم.": "The app runs on your own network, so nobody is selling your data.", "نقطة مهمة": "One important point", "ZeroTier بيوصّل جهازينكم ببعض عن بعد، لكن الرسايل نفسها بتفضل متشفرة بين الجهازين. لو حابب تعرف أكتر، ارجع لصفحة": "ZeroTier connects your devices remotely, but the messages themselves stay encrypted between the two devices. To learn more, see the page", "جاهزين تبدأوا مساحتكم؟": "Ready to start your space?", "بيننا لاتنين بس.": "Baynana is for two only.", "تطبيق خاص لاتنين بس.": "A private app for two people only.", "روابط التذييل": "Footer links", "معمول بحب لاتنين · الملصقات والشخصيات (عمر وليلى) أصلية ومعمولة مخصوص لـ Baynana": "Made with love for two · The stickers and characters (Omar and Layla) are original and made just for Baynana"};</script>
 <script>
 // language switch (Arabic / English) - swaps text using the page dictionary (window.BAYNANA_I18N)
 // Works on the live DOM every time (no cached nodes), so it keeps working even if the browser's own translator rewrites the page.
