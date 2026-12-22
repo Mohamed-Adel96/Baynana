@@ -48,6 +48,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 
 /**
  * Unified circular outlined Cancel button matching neighboring confirm buttons in height, shape, and padding.
@@ -61,8 +63,12 @@ fun CircularCancelButton(
     borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
     contentColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
+    val playSound = LocalSoundEffects.current
     OutlinedButton(
-        onClick = onClick,
+        onClick = {
+            playSound(AppSoundEffect.TAP)
+            onClick()
+        },
         enabled = enabled,
         shape = CircleShape,
         border = BorderStroke(1.3.dp, borderColor),
@@ -92,8 +98,12 @@ fun CircularConfirmButton(
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.buttonColors()
 ) {
+    val playSound = LocalSoundEffects.current
     Button(
-        onClick = onClick,
+        onClick = {
+            playSound(AppSoundEffect.TAP)
+            onClick()
+        },
         enabled = enabled,
         shape = CircleShape,
         colors = colors,
@@ -123,13 +133,17 @@ fun EqualWidthDialogActionRow(
     cancelTag: String? = null,
     confirmTag: String? = null
 ) {
+    val playSound = LocalSoundEffects.current
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth()
     ) {
         OutlinedButton(
-            onClick = onCancel,
+            onClick = {
+                playSound(AppSoundEffect.TAP)
+                onCancel()
+            },
             shape = CircleShape,
             border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
@@ -147,7 +161,10 @@ fun EqualWidthDialogActionRow(
             )
         }
         Button(
-            onClick = onConfirm,
+            onClick = {
+                playSound(AppSoundEffect.TAP)
+                onConfirm()
+            },
             enabled = confirmEnabled,
             shape = CircleShape,
             colors = confirmColors,
@@ -180,6 +197,7 @@ fun BaynanaTabRow(
     tabTestTags: List<String> = emptyList(),
     applyTopStatusBarInset: Boolean = true
 ) {
+    val playSound = LocalSoundEffects.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
@@ -217,7 +235,10 @@ fun BaynanaTabRow(
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
                             .then(tagModifier)
-                            .clickable(role = Role.Tab) { onSelectTab(idx) }
+                            .clickable(role = Role.Tab) {
+                                playSound(AppSoundEffect.TAB_SWITCH)
+                                onSelectTab(idx)
+                            }
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {

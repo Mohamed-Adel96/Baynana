@@ -719,8 +719,10 @@ fun VideoPlayerDialog(
     var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
     var showHud by remember { mutableStateOf(true) }
 
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    val scope = rememberCoroutineScope()
+    val scaleAnim = remember { Animatable(1f) }
+    val offsetAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var curtainDirection by remember { mutableStateOf<String?>("ENTER") }
     var isContentRevealed by remember { mutableStateOf(false) }
 
@@ -754,16 +756,31 @@ fun VideoPlayerDialog(
         }
     }
 
+    var isDisposed by remember(videoModel) { mutableStateOf(false) }
+
     fun releasePlayer() {
-        runCatching { mediaPlayer?.stop() }
-        runCatching { mediaPlayer?.release() }
+        val mp = mediaPlayer
+        val surf = attachedSurface
+        val wasPrepared = isPrepared
         mediaPlayer = null
-        runCatching { attachedSurface?.release() }
         attachedSurface = null
+        isPrepared = false
+        if (mp != null) {
+            runCatching {
+                if (wasPrepared && mp.isPlaying) mp.stop()
+            }
+            runCatching { mp.setSurface(null) }
+            runCatching { mp.reset() }
+            runCatching { mp.release() }
+        }
+        runCatching { surf?.release() }
     }
 
     DisposableEffect(videoModel) {
-        onDispose { releasePlayer() }
+        onDispose {
+            isDisposed = true
+            releasePlayer()
+        }
     }
 
     LaunchedEffect(mediaPlayer, isPlaying, isPrepared, isSeeking) {
@@ -796,39 +813,76 @@ fun VideoPlayerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { containerSize = it }
                 .background(if (isContentRevealed) Color.Black else Color.Transparent)
                 .clipToBounds()
                 .then(
                     if (isContentRevealed) {
                         Modifier
                             .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onTap = { showHud = !showHud },
-                                    onDoubleTap = {
-                                        if (scale > 1.2f) {
-                                            scale = 1f
-                                            offset = Offset.Zero
-                                        } else {
-                                            scale = 2.6f
-                                        }
-                                    }
-                                )
-                            }
-                            .pointerInput(Unit) {
                                 detectTransformGestures { _, pan, zoom, _ ->
-                                    val nextScale = (scale * zoom).coerceIn(1f, 8f)
-                                    scale = nextScale
-                                    offset = if (nextScale > 1.02f) {
-                                        val maxPanX = size.width * (nextScale - 1f) * 0.55f
-                                        val maxPanY = size.height * (nextScale - 1f) * 0.55f
-                                        Offset(
-                                            x = (offset.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                                            y = (offset.y + pan.y).coerceIn(-maxPanY, maxPanY)
-                                        )
+                                    val nextScale = (scaleAnim.value * zoom).coerceIn(1f, 8f)
+                                    val rawOffset = if (nextScale > 1f) {
+                                        Offset(offsetAnim.value.x + pan.x, offsetAnim.value.y + pan.y)
                                     } else {
                                         Offset.Zero
                                     }
+                                    val sz = if (containerSize.width > 0 && containerSize.height > 0) containerSize else size
+                                    val nextOffset = clampZoomOffset(rawOffset, nextScale, sz)
+                                    scope.launch {
+                                        scaleAnim.snapTo(nextScale)
+                                        offsetAnim.snapTo(nextOffset)
+                                    }
                                 }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = { showHud = !showHud },
+                                    onDoubleTap = { tapOffset ->
+                                        scope.launch {
+                                            if (scaleAnim.value > 1.25f) {
+                                                val zoomJob = launch {
+                                                    scaleAnim.animateTo(
+                                                        1f,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                val panJob = launch {
+                                                    offsetAnim.animateTo(
+                                                        Offset.Zero,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                zoomJob.join()
+                                                panJob.join()
+                                            } else {
+                                                val targetScale = 3.2f
+                                                val sz = if (containerSize.width > 0 && containerSize.height > 0) containerSize else size
+                                                val dx = tapOffset.x - sz.width / 2f
+                                                val dy = tapOffset.y - sz.height / 2f
+                                                val targetOffset = clampZoomOffset(
+                                                    Offset(-dx * (targetScale - 1f), -dy * (targetScale - 1f)),
+                                                    targetScale,
+                                                    sz
+                                                )
+                                                val zoomJob = launch {
+                                                    scaleAnim.animateTo(
+                                                        targetScale,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                val panJob = launch {
+                                                    offsetAnim.animateTo(
+                                                        targetOffset,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                zoomJob.join()
+                                                panJob.join()
+                                            }
+                                        }
+                                    }
+                                )
                             }
                     } else {
                         Modifier
@@ -837,7 +891,15 @@ fun VideoPlayerDialog(
             contentAlignment = Alignment.Center
         ) {
             BoxWithConstraints(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        alpha = if (isContentRevealed) 1f else 0f,
+                        scaleX = scaleAnim.value,
+                        scaleY = scaleAnim.value,
+                        translationX = offsetAnim.value.x,
+                        translationY = offsetAnim.value.y
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 val aspect = videoAspectRatio.coerceIn(0.3f, 3.0f)
@@ -855,14 +917,7 @@ fun VideoPlayerDialog(
                 Box(
                     modifier = Modifier
                         .width(targetW)
-                        .height(targetH)
-                        .graphicsLayer(
-                            alpha = if (isContentRevealed) 1f else 0f,
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offset.x,
-                            translationY = offset.y
-                        ),
+                        .height(targetH),
                     contentAlignment = Alignment.Center
                 ) {
                 AndroidView(
@@ -874,6 +929,7 @@ fun VideoPlayerDialog(
                                     width: Int,
                                     height: Int
                                 ) {
+                                    if (isDisposed || curtainDirection == "EXIT") return
                                     releasePlayer()
                                     val surf = AndroidSurface(surfaceTexture)
                                     attachedSurface = surf
@@ -892,6 +948,12 @@ fun VideoPlayerDialog(
                                             }
                                         }
                                         setOnPreparedListener { player ->
+                                            if (isDisposed || mediaPlayer !== player) {
+                                                runCatching { player.setSurface(null) }
+                                                runCatching { player.reset() }
+                                                runCatching { player.release() }
+                                                return@setOnPreparedListener
+                                            }
                                             isPrepared = true
                                             durationMs = player.duration.coerceAtLeast(1)
                                             player.isLooping = isLooping
@@ -922,7 +984,13 @@ fun VideoPlayerDialog(
                                     if (sourceSet) {
                                         mediaPlayer = mp
                                     } else {
+                                        runCatching { mp.setSurface(null) }
+                                        runCatching { mp.reset() }
                                         runCatching { mp.release() }
+                                        if (attachedSurface === surf) {
+                                            attachedSurface = null
+                                        }
+                                        runCatching { surf.release() }
                                     }
                                 }
 
@@ -935,6 +1003,7 @@ fun VideoPlayerDialog(
                                 override fun onSurfaceTextureDestroyed(
                                     surface: android.graphics.SurfaceTexture
                                 ): Boolean {
+                                    isDisposed = true
                                     releasePlayer()
                                     return true
                                 }
@@ -955,7 +1024,7 @@ fun VideoPlayerDialog(
             }
 
             AnimatedVisibility(
-                visible = isContentRevealed && showHud,
+                visible = isContentRevealed && showHud && scaleAnim.value <= 1.05f,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()

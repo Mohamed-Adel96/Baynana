@@ -55,6 +55,8 @@ data class ProfileBackup(
     val homeCoverGallery: List<HomeCoverBackup> = emptyList(),
     val floatingHomeHeartsEnabled: Boolean = false,
     val soundEffectsEnabled: Boolean = true,
+    val appMusicEnabled: Boolean = false,
+    val appMusicTrack: String = "DEFAULT",
     val partnerName: String = "",
     val partnerNickname: String = "",
     val partnerCustomNickname: String = "",
@@ -223,6 +225,8 @@ class BackupAndTransferManager(
                 },
                 floatingHomeHeartsEnabled = s.floatingHomeHeartsEnabled,
                 soundEffectsEnabled = s.soundEffectsEnabled,
+                appMusicEnabled = s.appMusicEnabled,
+                appMusicTrack = s.appMusicTrack,
                 partnerName = s.partnerName,
                 partnerNickname = s.partnerNickname,
                 partnerCustomNickname = s.partnerCustomNickname,
@@ -377,6 +381,7 @@ class BackupAndTransferManager(
                 }
                 prefsStore.setFloatingHomeHearts(p.floatingHomeHeartsEnabled)
                 prefsStore.setSoundEffectsEnabled(p.soundEffectsEnabled)
+                prefsStore.setAppMusic(p.appMusicEnabled, p.appMusicTrack)
                 runCatching { prefsStore.setThemeMode(ThemeMode.valueOf(p.themeMode)) }
                 runCatching { prefsStore.setLanguageMode(LanguageMode.valueOf(p.languageMode)) }
             }

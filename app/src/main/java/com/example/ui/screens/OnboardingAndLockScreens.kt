@@ -262,6 +262,9 @@ fun BaynanaIntroVideoSplash(
     var isDisposed by remember { mutableStateOf(false) }
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
     var surfaceRef by remember { mutableStateOf<Surface?>(null) }
+    val pendingSurfaceTexture = remember { java.util.concurrent.atomic.AtomicReference<SurfaceTexture?>(null) }
+    val releaseInFlight = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val playerFullyReleased = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
 
     val releasePlayerSafely: () -> Unit = remember {
         {
@@ -273,21 +276,37 @@ fun BaynanaIntroVideoSplash(
             val s = surfaceRef
             surfaceRef = null
             if (mp != null || s != null) {
+                releaseInFlight.set(true)
+                playerFullyReleased.set(false)
                 Thread(
                     {
-                        if (mp != null) {
-                            runCatching {
-                                if (wasPrepared && mp.isPlaying) {
-                                    mp.stop()
+                        try {
+                            if (mp != null) {
+                                runCatching {
+                                    if (wasPrepared && mp.isPlaying) {
+                                        mp.stop()
+                                    }
                                 }
+                                runCatching { mp.setSurface(null) }
+                                runCatching { mp.reset() }
+                                runCatching { mp.release() }
                             }
-                            runCatching { mp.setSurface(null) }
-                            runCatching { mp.release() }
+                            runCatching { s?.release() }
+                        } finally {
+                            playerFullyReleased.set(true)
+                            releaseInFlight.set(false)
+                            pendingSurfaceTexture.getAndSet(null)?.let { st ->
+                                runCatching { st.release() }
+                            }
                         }
-                        runCatching { s?.release() }
                     },
                     "baynana-intro-release"
                 ).start()
+            } else if (!releaseInFlight.get()) {
+                playerFullyReleased.set(true)
+                pendingSurfaceTexture.getAndSet(null)?.let { st ->
+                    runCatching { st.release() }
+                }
             }
         }
     }
@@ -415,6 +434,8 @@ fun BaynanaIntroVideoSplash(
                                     }
                                     setOnPreparedListener { player ->
                                         if (isDisposed || finished) {
+                                            runCatching { player.setSurface(null) }
+                                            runCatching { player.reset() }
                                             runCatching { player.release() }
                                             return@setOnPreparedListener
                                         }
@@ -459,8 +480,15 @@ fun BaynanaIntroVideoSplash(
                         }
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            pendingSurfaceTexture.set(st)
                             releasePlayerSafely()
-                            return true
+                            return if (playerFullyReleased.get() && !releaseInFlight.get()) {
+                                // Return true only if we reclaimed ownership before the background thread released it.
+                                pendingSurfaceTexture.compareAndSet(st, null)
+                            } else {
+                                // Background release thread owns st.release() after mp.setSurface(null) + mp.release().
+                                false
+                            }
                         }
 
                         override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
@@ -659,28 +687,7 @@ private fun WelcomeCoupleHeartIllustration() {
                 }
             }
 
-            // Layer 2: Calm static mini hearts around the glowing heart & couple
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val u = size.width / 300f
-                val hearts = listOf(
-                    Triple(0.16f, 0.24f, 9.5f * u),
-                    Triple(0.84f, 0.28f, 10.0f * u),
-                    Triple(0.22f, 0.48f, 7.5f * u),
-                    Triple(0.78f, 0.50f, 8.0f * u),
-                    Triple(0.19f, 0.70f, 6.5f * u),
-                    Triple(0.82f, 0.72f, 7.0f * u)
-                )
-                hearts.forEach { (xf, yf, r) ->
-                    val hx = size.width * xf
-                    val hy = size.height * yf
-                    val path = buildBaynanaLogoHeartPath(r * 2f, r * 1.9f)
-                    withTransform({ translate(left = hx - r, top = hy - r) }) {
-                        drawPath(path = path, color = colors.primary.copy(alpha = 0.62f))
-                    }
-                }
-            }
-
-            // Layer 3: Soft translucent ground shadow beneath both pairs of shoes
+            // Layer 2: Soft translucent ground shadow beneath both pairs of shoes
             Canvas(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

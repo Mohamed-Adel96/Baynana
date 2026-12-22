@@ -299,8 +299,15 @@ interface AppStrings {
     val statusEmojiLabel: String
     val wrongPinLockedPrefix: String
     val emptyHomeCoverPrompt: String
+    val appSoundsMusicTitle: String
+    val appSoundsMusicSubtitle: String
+    val testSoundBtn: String
     val soundEffectsLabel: String
     val soundEffectsDesc: String
+    val appMusicLabel: String
+    val appMusicDesc: String
+    val appMusicDialogTitle: String
+    val appMusicOffLabel: String
     val homeSpecialDayPickerTitle: String
     val homeSpecialDayPickerSubtitle: String
     val pinSpecialDayForHomeBtn: String
@@ -747,8 +754,15 @@ object EgyptianArabicStrings : AppStrings {
     override val notifyHeartLabel = "تنبيهات نبضة القلب والشريك"
     override val enableLoginAlertLabel = "تنبيه دخول المتصفح"
     override val enableLoginAlertDesc = "يبعتلك إشعار فوراً لو في متصفح أو جهاز جديد فتح حسابك"
+    override val appSoundsMusicTitle = "أصوات التطبيق والموسيقى"
+    override val appSoundsMusicSubtitle = "المؤثرات الصوتية وموسيقى الخلفية"
+    override val testSoundBtn = "تجربة الصوت"
     override val soundEffectsLabel = "المؤثرات الصوتية"
     override val soundEffectsDesc = "تشغيل أصوات تفاعلية لطيفة للأزرار والرسائل والإشعارات"
+    override val appMusicLabel = "موسيقى التطبيق"
+    override val appMusicDesc = "موسيقى خلفية هادية تتشغل جوه التطبيق"
+    override val appMusicDialogTitle = "اختار موسيقى التطبيق"
+    override val appMusicOffLabel = "غير مفعلة"
     override val registeredDateLabel = "تاريخ التسجيل"
     override val lastAccessDateLabel = "آخر دخول"
     override val callLogBtn = "سجل المكالمات"
@@ -862,7 +876,7 @@ object EgyptianArabicStrings : AppStrings {
     override val privateRelayTokenHint = "اختياري — بيتحفظ مشفّر جوه أمان الجهاز"
     override val privateRelayTestBtn = "اختبار الاتصال"
     override val privateRelayTestingLabel = "جاري الفحص..."
-    override val privateRelayInvalidUrlMsg = "اكتب رابط صحيح يبدأ بـ http:// أو https://"
+    override val privateRelayInvalidUrlMsg = "اكتب رابط صحيح يبدأ بـ https:// (أو http:// للشبكة المحلية / ZeroTier فقط) وبدون رموز إضافية"
     override val privateRelayTestOkPrefix = "الوسيط شغال ومتصل ✓"
     override val privateRelayTestFailPrefix = "تعذر الاتصال بالوسيط:"
     override val privateRelaySavedMsg = "تم حفظ إعدادات الوسيط الخاص ✓"
@@ -1177,8 +1191,15 @@ object EnglishStrings : AppStrings {
     override val notifyHeartLabel = "Heart Pulse & Partner Activity"
     override val enableLoginAlertLabel = "Enable Login Alert"
     override val enableLoginAlertDesc = "Notify me immediately whenever a new browser logs into Baynana"
+    override val appSoundsMusicTitle = "App Sounds & Music"
+    override val appSoundsMusicSubtitle = "Sound effects & background music"
+    override val testSoundBtn = "Test Sound"
     override val soundEffectsLabel = "Sound Effects"
     override val soundEffectsDesc = "Play subtle interactive tones for buttons, messages, and alerts"
+    override val appMusicLabel = "App Music"
+    override val appMusicDesc = "Soft background music while using the app"
+    override val appMusicDialogTitle = "Choose App Music"
+    override val appMusicOffLabel = "Off"
     override val registeredDateLabel = "Registered"
     override val lastAccessDateLabel = "Last Access"
     override val callLogBtn = "Call Log"
@@ -1292,7 +1313,7 @@ object EnglishStrings : AppStrings {
     override val privateRelayTokenHint = "Optional — stored Keystore-wrapped on device"
     override val privateRelayTestBtn = "Test Connection"
     override val privateRelayTestingLabel = "Testing..."
-    override val privateRelayInvalidUrlMsg = "Enter a valid URL starting with http:// or https://"
+    override val privateRelayInvalidUrlMsg = "Enter a valid https:// URL (or http:// for LAN/ZeroTier hosts only)"
     override val privateRelayTestOkPrefix = "Relay reachable ✓"
     override val privateRelayTestFailPrefix = "Relay connection failed:"
     override val privateRelaySavedMsg = "Private Relay settings saved ✓"

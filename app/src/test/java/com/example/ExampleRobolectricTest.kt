@@ -792,12 +792,84 @@ class ExampleRobolectricTest {
       "http://100.64.12.5:8787",
       com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://100.64.12.5:8787")
     )
+    assertEquals(
+      "http://[::1]:8787",
+      com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://[::1]:8787/")
+    )
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://relay.example.com"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://user:pass@relay.example.com"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://relay.example.com?token=abc"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://relay.example.com#frag"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://relay.example.com:99999"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://relay.example.com/../admin"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("http://010.0.0.1:8787"))
+    assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://relay.example.com\r\nEvil: 1"))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl(""))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("javascript:alert(1)"))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("file:///etc/passwd"))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("ftp://example.com"))
     assertEquals(null, com.example.core.p2p.PrivateRelayClient.normalizeAndValidateBaseUrl("https://"))
+  }
+
+  @Test
+  fun `private relay client blocks redirects rejects control char tokens and ships hardened script`() {
+    val targetHit = java.util.concurrent.atomic.AtomicBoolean(false)
+    val targetServer = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+    val redirectServer = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+    val running = java.util.concurrent.atomic.AtomicBoolean(true)
+
+    val targetThread = Thread {
+      while (running.get() && !targetServer.isClosed) {
+        val sock = runCatching { targetServer.accept() }.getOrNull() ?: break
+        targetHit.set(true)
+        runCatching {
+          sock.use {
+            val resp = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}"
+            it.getOutputStream().write(resp.toByteArray(Charsets.US_ASCII))
+            it.getOutputStream().flush()
+          }
+        }
+      }
+    }
+    val redirectThread = Thread {
+      while (running.get() && !redirectServer.isClosed) {
+        val sock = runCatching { redirectServer.accept() }.getOrNull() ?: break
+        runCatching {
+          sock.use {
+            val loc = "http://127.0.0.1:${targetServer.localPort}/api/v1/relay/health"
+            val resp = "HTTP/1.1 302 Found\r\nLocation: $loc\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            it.getOutputStream().write(resp.toByteArray(Charsets.US_ASCII))
+            it.getOutputStream().flush()
+          }
+        }
+      }
+    }
+    targetThread.start()
+    redirectThread.start()
+    try {
+      val baseUrl = "http://127.0.0.1:${redirectServer.localPort}"
+      val redirectResult = com.example.core.p2p.PrivateRelayClient.checkHealth(baseUrl, "secret_tok")
+      assertTrue(redirectResult.isFailure)
+      assertTrue(redirectResult.exceptionOrNull()?.message.orEmpty().contains("Redirects blocked"))
+      assertFalse("Relay client must not follow redirects and leak Bearer tokens", targetHit.get())
+
+      val badTokenResult = com.example.core.p2p.PrivateRelayClient.checkHealth(baseUrl, "tok\r\nX-Injected: 1")
+      assertTrue(badTokenResult.isFailure)
+
+      val script = com.example.core.p2p.PrivateRelayClient.SELF_HOSTED_RELAY_REFERENCE_SCRIPT
+      assertTrue(script.contains("crypto.timingSafeEqual"))
+      assertTrue(script.contains("Object.create(null)"))
+      assertTrue(script.contains("X-Content-Type-Options"))
+      assertTrue(script.contains("Cache-Control"))
+      assertTrue(script.contains("fs.renameSync(tmpFile, STORE_FILE)"))
+      assertTrue(script.contains("MAX_PER_MAILBOX"))
+    } finally {
+      running.set(false)
+      runCatching { redirectServer.close() }
+      runCatching { targetServer.close() }
+      redirectThread.join(1000)
+      targetThread.join(1000)
+    }
   }
 
   @Test

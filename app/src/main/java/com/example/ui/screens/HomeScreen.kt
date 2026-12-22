@@ -1756,7 +1756,10 @@ private fun OneShotFloatingHeartsBurst(trigger: Int) {
     val playSound = LocalSoundEffects.current
     LaunchedEffect(trigger) {
         if (trigger > 0) {
-            playSound(AppSoundEffect.FLOATING_HEARTS)
+            launch {
+                delay(130L)
+                playSound(AppSoundEffect.FLOATING_HEARTS)
+            }
         }
         progress.snapTo(0f)
         progress.animateTo(1f, tween(durationMillis = 2600, easing = FastOutSlowInEasing))

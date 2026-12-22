@@ -149,6 +149,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.core.audio.AppMusicTrack
 import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.LocalSoundEffects
 import com.example.core.p2p.P2pUiState
@@ -183,8 +184,9 @@ private enum class SettingsDestination {
     APPEARANCE,
     LANGUAGE,
     DISPLAY_SOUND,
-    SECURITY,
+    SOUNDS_MUSIC,
     ALERTS,
+    SECURITY,
     WEB_ACCESS,
     PRIVATE_RELAY,
     BACKUP_UNPAIR,
@@ -248,6 +250,8 @@ fun ProfileAndSettingsScreen(
     onUpdateExtraSettings: (tempUnit: String, photoQuality: String, previewDayCount: Boolean) -> Unit,
     onUpdateAlertSettings: (notifyChat: Boolean, notifyCalls: Boolean, notifyCalendar: Boolean, notifyHeartPulse: Boolean, loginAlertEnabled: Boolean) -> Unit = { _, _, _, _, _ -> },
     onToggleSoundEffects: (Boolean) -> Unit = {},
+    onToggleAppMusic: (Boolean) -> Unit = {},
+    onSelectAppMusicTrack: (String) -> Unit = {},
     onToggleStickerSuggestions: (Boolean) -> Unit = {},
     onSelectCustomRingtone: (Uri) -> Unit = {},
     onResetCustomRingtone: () -> Unit = {},
@@ -285,6 +289,7 @@ fun ProfileAndSettingsScreen(
     var showBrowserQrScanner by remember { mutableStateOf(false) }
     var pendingRemoveTrustedDevice by remember { mutableStateOf<TrustedWebDevice?>(null) }
     var pendingConfirmRevokeWebSessions by remember { mutableStateOf(false) }
+    var showAppMusicDialog by remember { mutableStateOf(false) }
     var zoomPhotoModel by remember { mutableStateOf<Any?>(null) }
     var zoomPhotoIsPartner by remember { mutableStateOf(false) }
 
@@ -672,6 +677,31 @@ fun ProfileAndSettingsScreen(
                             modifier = Modifier.testTag("settings_cat_display")
                         )
                         SettingsCategoryPillButton(
+                            icon = Icons.Default.MusicNote,
+                            title = strings.appSoundsMusicTitle,
+                            subtitle = buildString {
+                                append(if (settings.soundEffectsEnabled) strings.soundEffectsLabel else (if (isArabic) "المؤثرات متوقفة" else "Effects off"))
+                                if (settings.appMusicEnabled) {
+                                    append(" • ")
+                                    append(AppMusicTrack.fromId(settings.appMusicTrack).label(isArabic))
+                                }
+                            },
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                navigateTo(SettingsDestination.SOUNDS_MUSIC, forward = true)
+                            },
+                            modifier = Modifier.testTag("settings_cat_sounds_music")
+                        )
+                        SettingsCategoryPillButton(
+                            icon = Icons.Default.Notifications,
+                            title = strings.alertSettingsTitle,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                navigateTo(SettingsDestination.ALERTS, forward = true)
+                            },
+                            modifier = Modifier.testTag("settings_cat_alerts")
+                        )
+                        SettingsCategoryPillButton(
                             icon = Icons.Default.Security,
                             title = strings.securityPrivacyTitle,
                             subtitle = if (settings.pinLockEnabled || settings.biometricLockEnabled) "🔒 ${strings.enablePinLock}" else strings.deviceInfoBtn,
@@ -680,16 +710,6 @@ fun ProfileAndSettingsScreen(
                                 navigateTo(SettingsDestination.SECURITY, forward = true)
                             },
                             modifier = Modifier.testTag("settings_cat_security")
-                        )
-                        SettingsCategoryPillButton(
-                            icon = Icons.Default.Notifications,
-                            title = strings.alertSettingsTitle,
-                            subtitle = if (settings.soundEffectsEnabled) strings.soundEffectsLabel else null,
-                            onClick = {
-                                playSound(AppSoundEffect.TAP)
-                                navigateTo(SettingsDestination.ALERTS, forward = true)
-                            },
-                            modifier = Modifier.testTag("settings_cat_alerts")
                         )
                         SettingsCategoryPillButton(
                             icon = Icons.Default.Devices,
@@ -921,15 +941,6 @@ fun ProfileAndSettingsScreen(
                             }
                         )
                         SettingsSwitchPillRow(
-                            title = strings.soundEffectsLabel,
-                            subtitle = strings.soundEffectsDesc,
-                            checked = settings.soundEffectsEnabled,
-                            onCheckedChange = { enabled ->
-                                onToggleSoundEffects(enabled)
-                                if (enabled) playSound(AppSoundEffect.TAP)
-                            }
-                        )
-                        SettingsSwitchPillRow(
                             title = if (isArabic) "اقتراحات الملصقات" else "Sticker Suggestions",
                             checked = settings.stickerSuggestionsEnabled,
                             onCheckedChange = onToggleStickerSuggestions
@@ -953,6 +964,63 @@ fun ProfileAndSettingsScreen(
                                 isDestructive = true,
                                 onClick = onResetCustomRingtone,
                                 modifier = Modifier.testTag("reset_ringtone_button")
+                            )
+                        }
+                    }
+                }
+
+                SettingsDestination.SOUNDS_MUSIC -> {
+                    SettingsSubScreenScaffold(
+                        title = strings.appSoundsMusicTitle,
+                        backContentDescription = strings.closeBtn,
+                        onBack = {
+                            playSound(AppSoundEffect.TAP)
+                            navigateTo(SettingsDestination.HUB, forward = false)
+                        }
+                    ) {
+                        SettingsSwitchPillRow(
+                            title = strings.soundEffectsLabel,
+                            subtitle = strings.soundEffectsDesc,
+                            checked = settings.soundEffectsEnabled,
+                            onCheckedChange = { enabled ->
+                                onToggleSoundEffects(enabled)
+                            },
+                            playTapSound = false,
+                            modifier = Modifier.testTag("settings_sound_effects_switch")
+                        )
+                        if (settings.soundEffectsEnabled) {
+                            SettingsActionPillButton(
+                                icon = Icons.Default.Notifications,
+                                label = strings.testSoundBtn,
+                                onClick = {
+                                    playSound(AppSoundEffect.HEART_PULSE)
+                                },
+                                playTapSound = false,
+                                modifier = Modifier.testTag("settings_test_sound_btn")
+                            )
+                        }
+                        SettingsSwitchPillRow(
+                            title = strings.appMusicLabel,
+                            subtitle = if (settings.appMusicEnabled) {
+                                AppMusicTrack.fromId(settings.appMusicTrack).label(isArabic)
+                            } else {
+                                strings.appMusicDesc
+                            },
+                            checked = settings.appMusicEnabled,
+                            onCheckedChange = { enabled ->
+                                onToggleAppMusic(enabled)
+                                if (enabled) showAppMusicDialog = true
+                            },
+                            modifier = Modifier.testTag("settings_app_music_switch")
+                        )
+                        if (settings.appMusicEnabled) {
+                            SettingsActionPillButton(
+                                icon = Icons.Default.MusicNote,
+                                label = "${strings.appMusicDialogTitle}: ${AppMusicTrack.fromId(settings.appMusicTrack).label(isArabic)}",
+                                onClick = {
+                                    showAppMusicDialog = true
+                                },
+                                modifier = Modifier.testTag("settings_app_music_track_btn")
                             )
                         }
                     }
@@ -1081,16 +1149,6 @@ fun ProfileAndSettingsScreen(
                                 onUpdateAlertSettings(settings.notifyChat, settings.notifyCalls, settings.notifyCalendar, settings.notifyHeartPulse, it)
                             },
                             modifier = Modifier.testTag("settings_login_alert_switch")
-                        )
-                        SettingsSwitchPillRow(
-                            title = strings.soundEffectsLabel,
-                            subtitle = strings.soundEffectsDesc,
-                            checked = settings.soundEffectsEnabled,
-                            onCheckedChange = { enabled ->
-                                onToggleSoundEffects(enabled)
-                                if (enabled) playSound(AppSoundEffect.TAP)
-                            },
-                            modifier = Modifier.testTag("settings_sound_effects_switch")
                         )
                     }
                 }
@@ -1909,6 +1967,96 @@ fun ProfileAndSettingsScreen(
         )
     }
 
+    if (showAppMusicDialog) {
+        val currentTrack = AppMusicTrack.fromId(settings.appMusicTrack)
+        AlertDialog(
+            onDismissRequest = { showAppMusicDialog = false },
+            title = { Text(strings.appMusicDialogTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppMusicTrack.entries.forEach { track ->
+                        val selected = currentTrack == track && settings.appMusicEnabled
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(
+                                width = if (selected) 1.8.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    playSound(AppSoundEffect.TAP)
+                                    onSelectAppMusicTrack(track.id)
+                                }
+                                .testTag("app_music_option_${track.id.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = track.label(isArabic),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                CircularConfirmButton(
+                    text = strings.doneBtn,
+                    onClick = {
+                        playSound(AppSoundEffect.TAP)
+                        showAppMusicDialog = false
+                    }
+                )
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = {
+                        playSound(AppSoundEffect.TAP)
+                        showAppMusicDialog = false
+                    }
+                )
+            }
+        )
+    }
+
     if (showDeviceInfoDialog) {
         val myFingerprint = remember(myPublicKeyBase64) { keyFingerprint(myPublicKeyBase64) }
         val partnerFingerprint = remember(partnerPublicKeyBase64) {
@@ -2150,6 +2298,7 @@ private fun SettingsCategoryPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val playSound = LocalSoundEffects.current
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -2158,7 +2307,10 @@ private fun SettingsCategoryPillButton(
             .fillMaxWidth()
             .heightIn(min = 60.dp)
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) {
+                playSound(AppSoundEffect.TAP)
+                onClick()
+            }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
@@ -2212,6 +2364,7 @@ private fun SettingsRadioPillOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val playSound = LocalSoundEffects.current
     Surface(
         shape = CircleShape,
         color = if (selected) MaterialTheme.colorScheme.primaryContainer
@@ -2225,7 +2378,10 @@ private fun SettingsRadioPillOption(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clip(CircleShape)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .clickable(role = Role.RadioButton) {
+                playSound(AppSoundEffect.TAP)
+                onClick()
+            }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
@@ -2260,8 +2416,14 @@ private fun SettingsSwitchPillRow(
     icon: ImageVector? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    playTapSound: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val playSound = LocalSoundEffects.current
+    val handleToggle: (Boolean) -> Unit = { next ->
+        if (playTapSound) playSound(AppSoundEffect.TAP)
+        onCheckedChange(next)
+    }
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -2270,7 +2432,7 @@ private fun SettingsSwitchPillRow(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clip(CircleShape)
-            .clickable { onCheckedChange(!checked) }
+            .clickable { handleToggle(!checked) }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -2300,7 +2462,7 @@ private fun SettingsSwitchPillRow(
             Spacer(Modifier.width(8.dp))
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange
+                onCheckedChange = handleToggle
             )
         }
     }
@@ -2312,12 +2474,18 @@ private fun SettingsActionPillButton(
     label: String,
     isFilled: Boolean = false,
     isDestructive: Boolean = false,
+    playTapSound: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val playSound = LocalSoundEffects.current
+    val handleClick: () -> Unit = {
+        if (playTapSound) playSound(AppSoundEffect.TAP)
+        onClick()
+    }
     if (isFilled) {
         Button(
-            onClick = onClick,
+            onClick = handleClick,
             shape = CircleShape,
             modifier = modifier
                 .fillMaxWidth()
@@ -2329,7 +2497,7 @@ private fun SettingsActionPillButton(
         }
     } else {
         OutlinedButton(
-            onClick = onClick,
+            onClick = handleClick,
             shape = CircleShape,
             border = BorderStroke(
                 1.3.dp,

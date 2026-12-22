@@ -2,6 +2,7 @@ package com.example.core.web
 
 import android.content.Context
 import android.util.Base64
+import com.example.core.audio.AppMusicTrack
 import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.crypto.QrCodeUtils
 import com.example.core.time.EpochDayUtils
@@ -187,6 +188,7 @@ class LocalWebPortalServer(
     private val onSendMediaBatchWeb: (items: List<Pair<String, Boolean>>, caption: String, replyToId: String?) -> Unit = { _, _, _ -> },
     private val onDeleteBatchMediaItems: (msgId: String, itemIds: Set<String>) -> Unit = { _, _ -> },
     private val onUpdateSoundEffects: (Boolean) -> Unit = {},
+    private val onUpdateAppMusic: (enabled: Boolean?, trackId: String?) -> Unit = { _, _ -> },
     private val onDeleteMemories: (List<String>) -> Unit = { ids -> ids.forEach(onDeleteMemory) },
     private val onDeleteAlbumsByIds: (List<String>) -> Unit = { ids -> ids.forEach(onDeleteAlbumById) },
     private val onDeleteNotes: (List<String>) -> Unit = { ids -> ids.forEach(onDeleteNote) },
@@ -579,6 +581,16 @@ class LocalWebPortalServer(
                     }
                 }
                 writeJsonResponse(out, 200, JSONObject().put("ok", true))
+            }
+            req.method == "GET" && req.path == "/api/music/track" -> {
+                val sessionKey = authenticateRequest(req) ?: req.query["t"]?.let {
+                    authenticateToken(it, req.remoteIp, req.headers["user-agent"].orEmpty())
+                }
+                if (sessionKey == null) {
+                    writeJsonResponse(out, 401, JSONObject().put("error", "Unauthorized"))
+                    return
+                }
+                handleGetMusicTrack(req, out)
             }
             req.path.startsWith("/api/") -> {
                 val sessionKey = authenticateRequest(req)
@@ -1332,6 +1344,8 @@ class LocalWebPortalServer(
                 .put("partnerTyping", isPartnerTypingProvider())
                 .put("floatingHomeHeartsEnabled", s.floatingHomeHeartsEnabled)
                 .put("soundEffectsEnabled", s.soundEffectsEnabled)
+                .put("appMusicEnabled", s.appMusicEnabled)
+                .put("appMusicTrack", AppMusicTrack.fromId(s.appMusicTrack).id)
                 .put("themeMode", s.themeMode.name)
                 .put("languageMode", s.languageMode.name)
                 .put("temperatureUnit", s.temperatureUnit)
@@ -1424,6 +1438,8 @@ class LocalWebPortalServer(
                         .put("loginAlertEnabled", s.loginAlertEnabled)
                         .put("previewDayCountInNotif", s.previewDayCountInNotif)
                         .put("soundEffectsEnabled", s.soundEffectsEnabled)
+                        .put("appMusicEnabled", s.appMusicEnabled)
+                        .put("appMusicTrack", AppMusicTrack.fromId(s.appMusicTrack).id)
                         .put("stickerSuggestionsEnabled", s.stickerSuggestionsEnabled)
                         .put("pinLockEnabled", s.pinLockEnabled)
                         .put("biometricLockEnabled", s.biometricLockEnabled)
@@ -1507,6 +1523,81 @@ class LocalWebPortalServer(
         }
         val bytes = file.readBytes()
         writeBytesResponse(out, 200, mime, bytes)
+    }
+
+    private fun handleGetMusicTrack(req: ParsedHttpRequest, out: OutputStream) {
+        val track = AppMusicTrack.fromId(req.query["id"])
+        runCatching {
+            context.resources.openRawResourceFd(track.rawResId).use { afd ->
+                val totalLen = afd.length
+                if (totalLen <= 0L) {
+                    writeJsonResponse(out, 404, JSONObject().put("error", "Track empty"))
+                    return
+                }
+                val rangeHeader = req.headers["range"]
+                var start = 0L
+                var end = totalLen - 1L
+                var isPartial = false
+                if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=", ignoreCase = true)) {
+                    val spec = rangeHeader.substring(6).substringBefore(',').trim()
+                    val dash = spec.indexOf('-')
+                    if (dash >= 0) {
+                        val sPart = spec.substring(0, dash).trim()
+                        val ePart = spec.substring(dash + 1).trim()
+                        val parsedStart = sPart.toLongOrNull()
+                        val parsedEnd = ePart.toLongOrNull()
+                        if (parsedStart != null) {
+                            start = parsedStart.coerceIn(0L, totalLen - 1L)
+                            end = (parsedEnd ?: (totalLen - 1L)).coerceIn(start, totalLen - 1L)
+                            isPartial = true
+                        } else if (parsedEnd != null && parsedEnd > 0L) {
+                            start = (totalLen - parsedEnd).coerceAtLeast(0L)
+                            end = totalLen - 1L
+                            isPartial = true
+                        }
+                    }
+                }
+                val contentLen = (end - start + 1L).coerceAtLeast(0L)
+                val statusLine = if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n"
+                val headers = buildString {
+                    append(statusLine)
+                    append("Content-Type: audio/mp4\r\n")
+                    append("Accept-Ranges: bytes\r\n")
+                    if (isPartial) {
+                        append("Content-Range: bytes $start-$end/$totalLen\r\n")
+                    }
+                    append("Content-Length: $contentLen\r\n")
+                    append("Cache-Control: private, max-age=3600\r\n")
+                    append("Connection: close\r\n")
+                    append("X-Content-Type-Options: nosniff\r\n")
+                    append("\r\n")
+                }
+                out.write(headers.toByteArray(Charsets.ISO_8859_1))
+                afd.createInputStream().use { ins ->
+                    var toSkip = start
+                    while (toSkip > 0L) {
+                        val skipped = ins.skip(toSkip)
+                        if (skipped <= 0L) {
+                            if (ins.read() == -1) break
+                            toSkip--
+                        } else {
+                            toSkip -= skipped
+                        }
+                    }
+                    val buf = ByteArray(16 * 1024)
+                    var remaining = contentLen
+                    while (remaining > 0L) {
+                        val read = ins.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                        if (read <= 0) break
+                        out.write(buf, 0, read)
+                        remaining -= read
+                    }
+                }
+                out.flush()
+            }
+        }.onFailure {
+            runCatching { writeJsonResponse(out, 500, JSONObject().put("error", "Audio stream failed")) }
+        }
     }
 
     private fun handlePostChat(req: ParsedHttpRequest, out: OutputStream) {
@@ -2110,6 +2201,11 @@ class LocalWebPortalServer(
         if (json.has("soundEffectsEnabled")) {
             onUpdateSoundEffects(json.optBoolean("soundEffectsEnabled", current.soundEffectsEnabled))
         }
+        if (json.has("appMusicEnabled") || json.has("appMusicTrack")) {
+            val nextEnabled = if (json.has("appMusicEnabled")) json.optBoolean("appMusicEnabled", current.appMusicEnabled) else null
+            val nextTrack = if (json.has("appMusicTrack")) json.optString("appMusicTrack", current.appMusicTrack).takeIf { it.isNotBlank() } else null
+            onUpdateAppMusic(nextEnabled, nextTrack)
+        }
         if (json.has("stickerSuggestionsEnabled")) {
             onUpdateStickerSuggestions(json.optBoolean("stickerSuggestionsEnabled", current.stickerSuggestionsEnabled))
         }
@@ -2501,16 +2597,19 @@ class LocalWebPortalServer(
   .web-sticker-tile span { font-size: 11px; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
-  .lightbox { position: fixed; inset: 0; width: 100vw; height: 100dvh; background: #000; display: flex; align-items: center; justify-content: center; padding: 0; z-index: 1000; overflow: hidden; }
-  .lightbox-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; touch-action: none; }
-  .lightbox img, .lightbox video { max-width: 100vw; max-height: 100dvh; width: auto; height: auto; border-radius: 0; object-fit: contain; transition: transform .14s ease; cursor: zoom-in; touch-action: none; user-select: none; }
-  .lightbox-video-wrap { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+  .lightbox { position: fixed; inset: 0; width: 100vw; height: 100dvh; background: #000; display: flex; align-items: center; justify-content: center; padding: 0; margin: 0; z-index: 1000; overflow: hidden; }
+  .lightbox-stage { position: relative; width: 100vw; height: 100dvh; display: flex; align-items: center; justify-content: center; touch-action: none; overflow: hidden; }
+  .lightbox img, .lightbox video { width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; border-radius: 0; object-fit: contain; transform-origin: center center; transition: transform .22s cubic-bezier(0.2, 0.0, 0.0, 1.0); cursor: zoom-in; touch-action: none; user-select: none; will-change: transform; }
+  .lightbox.is-interacting img, .lightbox.is-interacting video { transition: none; }
+  .lightbox-video-wrap { display: flex; align-items: center; justify-content: center; width: 100vw; height: 100dvh; overflow: hidden; }
   .lightbox-video-hud { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); width: min(92vw, 560px); background: rgba(20,11,14,0.82); border: 1px solid rgba(255,255,255,0.28); border-radius: 22px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; z-index: 1001; color: #fff; }
   .lightbox-video-controls { display: flex; align-items: center; justify-content: center; gap: 10px; }
   .lightbox-hud-btn { background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.65); border-radius: 999px; min-width: 46px; height: 42px; min-height: 42px; padding: 0 12px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
   .lightbox-hud-btn.primary { background: var(--primary); border-color: rgba(255,255,255,0.8); }
   .lightbox-seek { width: 100%; accent-color: var(--primary); cursor: pointer; }
   .lightbox-close { position: fixed; top: 18px; right: 22px; background: var(--primary); color: #fff; border: 1.5px solid rgba(255,255,255,0.65); border-radius: 999px; width: 48px; height: 48px; font-size: 20px; font-weight: 700; cursor: pointer; z-index: 1001; display: inline-flex; align-items: center; justify-content: center; }
+  .lightbox-fs-btn { position: fixed; top: 18px; right: 78px; background: rgba(255,255,255,0.18); color: #fff; border: 1.5px solid rgba(255,255,255,0.65); border-radius: 999px; width: 48px; height: 48px; font-size: 20px; font-weight: 700; cursor: pointer; z-index: 1001; display: inline-flex; align-items: center; justify-content: center; }
+  .lightbox-fs-btn:hover { background: var(--primary); }
   .lightbox-nav { position: fixed; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 999px; width: 52px; height: 52px; font-size: 28px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1001; }
   .lightbox-nav:hover { background: var(--primary); }
   .lightbox-prev { left: 18px; }
@@ -3131,28 +3230,6 @@ class LocalWebPortalServer(
             <div id="partnerAccountPills" class="account-data-grid"></div>
             <div id="partnerAccountSocialList" class="stack hidden"></div>
           </div>
-
-          <div class="card" id="statusQuickCard">
-            <h4 id="statusQuickCardHeading" style="margin:0 0 10px;">✨ حالتي الآن</h4>
-            <div class="row-wrap" style="justify-content:space-between;">
-              <div class="chip-row">
-                <button class="btn-outline btn-sm mood-pick" data-mood="happy" type="button">😊 مبسوط</button>
-                <button class="btn-outline btn-sm mood-pick" data-mood="loving" type="button">🥰 بحبك</button>
-                <button class="btn-outline btn-sm mood-pick" data-mood="sleepy" type="button">😴 نعسان</button>
-              </div>
-              <form id="quickStatusForm" class="row-wrap" style="flex:1;min-width:220px;">
-                <button id="quickStatusEmojiBtn" class="btn-outline btn-sm" type="button" title="إيموجي الحالة" style="font-size:18px;min-width:44px;">✨</button>
-                <input id="quickStatusInput" class="input-field" maxlength="140" placeholder="اكتب حالتك الحالية...">
-                <span id="quickStatusCount" class="status-count">0/140</span>
-                <button type="submit" class="btn btn-sm" id="quickStatusSaveBtn">تحديث الحالة</button>
-                <button type="button" class="btn-outline btn-sm" id="quickStatusClearBtn">مسح الحالة</button>
-              </form>
-            </div>
-            <div id="webEmojiDrawer" class="emoji-drawer hidden">
-              <div id="webEmojiCats" class="emoji-cats"></div>
-              <div id="webEmojiGrid" class="emoji-grid"></div>
-            </div>
-          </div>
           <!-- Hidden legacy hooks preserved for quick access compatibility -->
           <div id="profileDetailsSummaryCard" class="hidden"><div id="profileZodiacPreview" class="zodiac-inline"></div><button id="viewMyProfileBtn" type="button"></button><button id="viewPartnerProfileBtn" type="button"></button><button id="openSettingsHubBtn" type="button"></button><form id="profileForm"><input id="profNameInput"><input id="profNickInput"><select id="profGenderSelect"></select><select id="profGovSelect"></select><select id="profCitySelect"></select><button id="saveProfileWebBtn" type="submit"></button></form><h3 id="profileHeading"></h3></div>
         </div>
@@ -3164,9 +3241,10 @@ class LocalWebPortalServer(
           </div>
           <button class="settings-pill-btn" data-sub="appearance" id="hubBtnAppearance" type="button"><span>🎨 المظهر والثيم</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="language" id="hubBtnLanguage" type="button"><span>🌐 اللغة والمنطقة</span><span>‹</span></button>
-          <button class="settings-pill-btn" data-sub="display" id="hubBtnDisplay" type="button"><span>🎵 العرض والصوت</span><span>‹</span></button>
-          <button class="settings-pill-btn" data-sub="security" id="hubBtnSecurity" type="button"><span>🔒 الأمان والخصوصية</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="display" id="hubBtnDisplay" type="button"><span>⚙️ تفضيلات العرض</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="sounds" id="hubBtnSounds" type="button"><span>🎵 أصوات التطبيق والموسيقى</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="alerts" id="hubBtnAlerts" type="button"><span>🔔 التنبيهات والطقس</span><span>‹</span></button>
+          <button class="settings-pill-btn" data-sub="security" id="hubBtnSecurity" type="button"><span>🔒 الأمان والخصوصية</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="web" id="hubBtnWeb" type="button"><span>🌐 إدارة جلسات المتصفح</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="resources" id="hubBtnResources" type="button"><span>🏡 موارد لبناء الأسرة المصرية</span><span>‹</span></button>
           <button class="settings-pill-btn" data-sub="about" id="hubBtnAbout" type="button"><span>ℹ️ عن التطبيق</span><span>‹</span></button>
@@ -3193,12 +3271,23 @@ class LocalWebPortalServer(
         <div id="profileSubDisplay" class="card stack hidden">
           <div class="settings-topbar">
             <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
-            <h3 id="subDisplayHeading" style="margin:0;">🎵 العرض والصوت</h3>
+            <h3 id="subDisplayHeading" style="margin:0;">⚙️ تفضيلات العرض</h3>
           </div>
-          <label class="settings-switch-pill"><span id="setSoundEffectsLbl">المؤثرات الصوتية للتطبيق</span><input id="setSoundEffects" type="checkbox" checked></label>
           <label class="settings-switch-pill"><span id="setFloatingHeartsSubLbl">قلوب الشاشة الرئيسية المتحركة</span><input id="setFloatingHeartsSub" type="checkbox"></label>
           <label class="settings-switch-pill"><span id="setStickerSuggLbl">اقتراح الملصقات الذكي</span><input id="setStickerSuggestions" type="checkbox" checked></label>
-          <button type="button" class="settings-pill-btn primary" id="saveDisplaySettingsBtn">حفظ إعدادات العرض والصوت</button>
+          <button type="button" class="settings-pill-btn primary" id="saveDisplaySettingsBtn">حفظ تفضيلات العرض</button>
+        </div>
+
+        <div id="profileSubSounds" class="card stack hidden">
+          <div class="settings-topbar">
+            <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
+            <h3 id="subSoundsHeading" style="margin:0;">🎵 أصوات التطبيق والموسيقى</h3>
+          </div>
+          <label class="settings-switch-pill"><span id="setSoundEffectsLbl">المؤثرات الصوتية</span><input id="setSoundEffects" type="checkbox" checked></label>
+          <button type="button" class="settings-pill-btn" id="testWebSoundBtn"><span id="testWebSoundLbl">🔔 تجربة الصوت</span><span>♪</span></button>
+          <label class="settings-switch-pill"><span id="setAppMusicLbl">موسيقى التطبيق</span><input id="setAppMusic" type="checkbox"></label>
+          <button type="button" class="settings-pill-btn hidden" id="pickAppMusicTrackBtn"><span id="pickAppMusicTrackLbl">اختار موسيقى التطبيق</span><span id="pickAppMusicTrackVal" class="pill">افتراضى</span></button>
+          <button type="button" class="settings-pill-btn primary" id="saveSoundsSettingsBtn">حفظ الأصوات والموسيقى</button>
         </div>
 
         <div id="profileSubSecurity" class="card stack hidden">
@@ -3284,6 +3373,7 @@ class LocalWebPortalServer(
 </div>
 
 <div id="lightbox" class="lightbox hidden" dir="ltr">
+  <button id="lightboxFullscreenBtn" class="lightbox-fs-btn lightbox-hud" type="button" aria-label="Fullscreen" title="Fullscreen">⛶</button>
   <button id="lightboxClose" class="lightbox-close lightbox-hud" type="button" aria-label="Close">✕</button>
   <button id="lightboxPrevBtn" class="lightbox-nav lightbox-prev lightbox-hud hidden" type="button" aria-label="Previous">‹</button>
   <div class="lightbox-stage">
@@ -3637,6 +3727,23 @@ class LocalWebPortalServer(
   </div>
 </div>
 
+<div id="appMusicModal" class="modal-backdrop hidden">
+  <div class="modal-card stack" style="max-width:420px; width:92%;">
+    <h3 id="appMusicModalTitle" style="margin:0;">اختار موسيقى التطبيق</h3>
+    <div id="appMusicOptionsList" class="stack" style="gap:10px;">
+      <button type="button" class="settings-radio-pill web-music-opt" data-track="DEFAULT"><span>افتراضى</span><span></span></button>
+      <button type="button" class="settings-radio-pill web-music-opt" data-track="DEFAULT_2"><span>افتراضى 2</span><span></span></button>
+      <button type="button" class="settings-radio-pill web-music-opt" data-track="EGYPTIAN_1"><span>مصرى 1</span><span></span></button>
+      <button type="button" class="settings-radio-pill web-music-opt" data-track="EGYPTIAN_2"><span>مصرى 2</span><span></span></button>
+    </div>
+    <div class="row-wrap" style="justify-content:flex-end; gap:8px;">
+      <button type="button" id="appMusicModalCloseBtn" class="btn btn-sm">تم</button>
+    </div>
+  </div>
+</div>
+
+<audio id="webAppMusicAudio" loop preload="none" style="display:none;"></audio>
+
 <div id="heartToast" class="heart-toast hidden"></div>
 
 <script>
@@ -3649,7 +3756,7 @@ class LocalWebPortalServer(
   let activeTab = 'home';
   const navTabOrder = ['home', 'chat', 'calls', 'memories', 'notes', 'calendar', 'letters', 'notifications', 'profile'];
   let settingsSubView = 'account';
-  const settingsOrder = ['account', 'hub', 'appearance', 'language', 'display', 'security', 'alerts', 'web', 'resources', 'about'];
+  const settingsOrder = ['account', 'hub', 'appearance', 'language', 'display', 'sounds', 'alerts', 'security', 'web', 'resources', 'about'];
   let memSubTab = 'story';
   let openedAlbum = null;
   let memGrid = true;
@@ -3775,8 +3882,6 @@ class LocalWebPortalServer(
   const chatMsgMenuModal = document.getElementById('chatMsgMenuModal');
   const webConfirmModal = document.getElementById('webConfirmModal');
   const heartToast = document.getElementById('heartToast');
-  const webEmojiDrawer = document.getElementById('webEmojiDrawer');
-  const quickStatusEmojiBtn = document.getElementById('quickStatusEmojiBtn');
 
   function openConfirmModal(opts) {
     document.getElementById('confirmModalTitle').textContent = (opts && opts.title) || (isArabic ? 'تأكيد الحذف' : 'Confirm Delete');
@@ -3830,17 +3935,17 @@ class LocalWebPortalServer(
         osc.start(now + start);
         osc.stop(now + start + dur + 0.02);
       };
-      if (kind === 'tap') { tone(780, 0, 0.055, 0.07, 'triangle'); }
-      else if (kind === 'tab') { tone(540, 0, 0.07, 0.06, 'sine'); tone(680, 0.04, 0.07, 0.05, 'sine'); }
-      else if (kind === 'send') { tone(520, 0, 0.08, 0.09, 'sine'); tone(780, 0.055, 0.11, 0.08, 'sine'); }
-      else if (kind === 'receive') { tone(660, 0, 0.10, 0.09, 'sine'); tone(880, 0.08, 0.14, 0.08, 'sine'); }
-      else if (kind === 'read') { tone(880, 0, 0.06, 0.07, 'sine'); tone(1175, 0.055, 0.13, 0.08, 'sine'); }
-      else if (kind === 'heart') { tone(440, 0, 0.12, 0.10, 'sine'); tone(554, 0.09, 0.12, 0.10, 'sine'); tone(660, 0.18, 0.24, 0.11, 'sine'); }
-      else if (kind === 'heart_curtain') { tone(392, 0, 0.18, 0.08, 'sine'); tone(523, 0.09, 0.20, 0.09, 'sine'); tone(659, 0.19, 0.24, 0.09, 'sine'); tone(784, 0.30, 0.30, 0.08, 'sine'); }
-      else if (kind === 'floating_hearts') { tone(587, 0, 0.10, 0.07, 'sine'); tone(740, 0.075, 0.12, 0.07, 'sine'); tone(880, 0.15, 0.14, 0.07, 'sine'); tone(1175, 0.23, 0.18, 0.06, 'sine'); }
-      else if (kind === 'letter') { tone(523, 0, 0.14, 0.09, 'triangle'); tone(659, 0.11, 0.14, 0.09, 'triangle'); tone(784, 0.22, 0.24, 0.10, 'sine'); }
-      else if (kind === 'save') { tone(620, 0, 0.08, 0.08, 'sine'); tone(930, 0.07, 0.16, 0.09, 'sine'); }
-      else if (kind === 'swipe') { tone(490, 0, 0.06, 0.06, 'triangle'); }
+      if (kind === 'tap') { tone(620, 0, 0.085, 0.20, 'triangle'); tone(1240, 0, 0.045, 0.07, 'sine'); }
+      else if (kind === 'tab') { tone(520, 0, 0.085, 0.16, 'sine'); tone(680, 0.045, 0.09, 0.15, 'sine'); }
+      else if (kind === 'send') { tone(523, 0, 0.09, 0.22, 'sine'); tone(784, 0.055, 0.13, 0.21, 'sine'); }
+      else if (kind === 'receive') { tone(587, 0, 0.11, 0.22, 'sine'); tone(880, 0.085, 0.17, 0.22, 'sine'); }
+      else if (kind === 'read') { tone(880, 0, 0.08, 0.18, 'sine'); tone(1175, 0.065, 0.15, 0.19, 'sine'); }
+      else if (kind === 'heart') { tone(165, 0, 0.12, 0.24, 'sine'); tone(523, 0.09, 0.14, 0.22, 'sine'); tone(659, 0.16, 0.16, 0.22, 'sine'); tone(784, 0.23, 0.26, 0.23, 'sine'); }
+      else if (kind === 'heart_curtain') { tone(392, 0, 0.20, 0.18, 'sine'); tone(523, 0.09, 0.22, 0.20, 'sine'); tone(659, 0.19, 0.26, 0.20, 'sine'); tone(784, 0.30, 0.32, 0.19, 'sine'); }
+      else if (kind === 'floating_hearts') { tone(587, 0, 0.12, 0.17, 'sine'); tone(740, 0.08, 0.14, 0.18, 'sine'); tone(880, 0.16, 0.16, 0.18, 'sine'); tone(1175, 0.24, 0.22, 0.16, 'sine'); }
+      else if (kind === 'letter') { tone(523, 0, 0.16, 0.21, 'triangle'); tone(659, 0.11, 0.16, 0.21, 'triangle'); tone(784, 0.22, 0.28, 0.22, 'sine'); }
+      else if (kind === 'save') { tone(620, 0, 0.10, 0.20, 'sine'); tone(930, 0.075, 0.19, 0.21, 'sine'); }
+      else if (kind === 'swipe') { tone(490, 0, 0.085, 0.16, 'triangle'); }
     } catch (_) {}
   }
 
@@ -3914,19 +4019,6 @@ class LocalWebPortalServer(
     document.getElementById('viewMyProfileBtn').textContent = ar ? '🪪 عرض بياناتي' : '🪪 My Details';
     document.getElementById('viewPartnerProfileBtn').textContent = ar ? '💞 بيانات شريكي' : '💞 Partner Details';
     document.getElementById('openSettingsHubBtn').textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
-    document.getElementById('statusQuickCardHeading').textContent = ar ? '✨ حالتي الآن' : '✨ My Status';
-    document.querySelectorAll('.mood-pick').forEach(b => {
-      const md = b.dataset.mood;
-      if (md === 'happy') b.textContent = ar ? '😊 مبسوط' : '😊 Happy';
-      else if (md === 'loving') b.textContent = ar ? '🥰 بحبك' : '🥰 Love you';
-      else if (md === 'sleepy') b.textContent = ar ? '😴 نعسان' : '😴 Sleepy';
-    });
-    const stEmoBtn = document.getElementById('quickStatusEmojiBtn');
-    stEmoBtn.setAttribute('title', ar ? 'إيموجي الحالة' : 'Status Emoji');
-    stEmoBtn.setAttribute('aria-label', ar ? 'إيموجي الحالة' : 'Status Emoji');
-    document.getElementById('quickStatusInput').placeholder = ar ? 'اكتب حالتك الحالية...' : 'Write your current status...';
-    document.getElementById('quickStatusSaveBtn').textContent = ar ? 'تحديث الحالة' : 'Update Status';
-    document.getElementById('quickStatusClearBtn').textContent = ar ? 'مسح الحالة' : 'Clear Status';
     document.getElementById('callsHeading').textContent = ar ? '📞 سجل المكالمات' : '📞 Call Logs';
     document.getElementById('callsSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('callsDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
@@ -4040,9 +4132,10 @@ class LocalWebPortalServer(
     document.querySelectorAll('.settings-back-hub').forEach(b => { b.textContent = ar ? '← الإعدادات' : '← Settings'; });
     document.getElementById('hubBtnAppearance').firstElementChild.textContent = ar ? '🎨 المظهر والثيم' : '🎨 Theme & Appearance';
     document.getElementById('hubBtnLanguage').firstElementChild.textContent = ar ? '🌐 اللغة والمنطقة' : '🌐 Language';
-    document.getElementById('hubBtnDisplay').firstElementChild.textContent = ar ? '🎵 العرض والصوت' : '🎵 Display & Sound';
-    document.getElementById('hubBtnSecurity').firstElementChild.textContent = ar ? '🔒 الأمان والخصوصية' : '🔒 Security & Privacy';
+    document.getElementById('hubBtnDisplay').firstElementChild.textContent = ar ? '⚙️ تفضيلات العرض' : '⚙️ Display Preferences';
+    document.getElementById('hubBtnSounds').firstElementChild.textContent = ar ? '🎵 أصوات التطبيق والموسيقى' : '🎵 App Sounds & Music';
     document.getElementById('hubBtnAlerts').firstElementChild.textContent = ar ? '🔔 التنبيهات والطقس' : '🔔 Alerts & Weather';
+    document.getElementById('hubBtnSecurity').firstElementChild.textContent = ar ? '🔒 الأمان والخصوصية' : '🔒 Security & Privacy';
     document.getElementById('hubBtnWeb').firstElementChild.textContent = ar ? '🌐 إدارة جلسات المتصفح' : '🌐 Browser Sessions';
     document.getElementById('hubBtnResources').firstElementChild.textContent = ar ? '🏡 موارد لبناء الأسرة المصرية' : '🏡 Egyptian Family Resources';
     document.getElementById('hubBtnAbout').firstElementChild.textContent = ar ? 'ℹ️ عن التطبيق' : 'ℹ️ About App';
@@ -4054,11 +4147,23 @@ class LocalWebPortalServer(
     document.getElementById('themeSubOptDarkLbl').textContent = ar ? 'غامق' : 'Dark';
     document.getElementById('themeSubOptionsCancelBtn').textContent = ar ? 'إلغاء' : 'Cancel';
     document.getElementById('subLanguageHeading').textContent = ar ? '🌐 اللغة والمنطقة' : '🌐 Language';
-    document.getElementById('subDisplayHeading').textContent = ar ? '🎵 العرض والصوت' : '🎵 Display & Sound';
-    document.getElementById('setSoundEffectsLbl').textContent = ar ? 'المؤثرات الصوتية للتطبيق' : 'App sound effects';
+    document.getElementById('subDisplayHeading').textContent = ar ? '⚙️ تفضيلات العرض' : '⚙️ Display Preferences';
+    document.getElementById('subSoundsHeading').textContent = ar ? '🎵 أصوات التطبيق والموسيقى' : '🎵 App Sounds & Music';
+    document.getElementById('setSoundEffectsLbl').textContent = ar ? 'المؤثرات الصوتية' : 'Sound Effects';
+    document.getElementById('testWebSoundLbl').textContent = ar ? '🔔 تجربة الصوت' : '🔔 Test Sound';
+    document.getElementById('setAppMusicLbl').textContent = ar ? 'موسيقى التطبيق' : 'App background music';
+    document.getElementById('pickAppMusicTrackLbl').textContent = ar ? 'اختار موسيقى التطبيق' : 'Choose App Music';
+    document.getElementById('appMusicModalTitle').textContent = ar ? 'اختار موسيقى التطبيق' : 'Choose App Music';
+    document.getElementById('appMusicModalCloseBtn').textContent = ar ? 'تم' : 'Done';
+    document.querySelectorAll('.web-music-opt').forEach(btn => {
+      const id = btn.dataset.track;
+      const lbl = getWebMusicTrackLabel(id, ar);
+      if (btn.firstElementChild) btn.firstElementChild.textContent = lbl;
+    });
     document.getElementById('setFloatingHeartsSubLbl').textContent = ar ? 'قلوب الشاشة الرئيسية المتحركة' : 'Floating Home Screen hearts';
     document.getElementById('setStickerSuggLbl').textContent = ar ? 'اقتراح الملصقات الذكي' : 'Smart sticker suggestions';
-    document.getElementById('saveDisplaySettingsBtn').textContent = ar ? 'حفظ إعدادات العرض والصوت' : 'Save Display & Sound';
+    document.getElementById('saveDisplaySettingsBtn').textContent = ar ? 'حفظ تفضيلات العرض' : 'Save Display Preferences';
+    document.getElementById('saveSoundsSettingsBtn').textContent = ar ? 'حفظ الأصوات والموسيقى' : 'Save Sounds & Music';
     document.getElementById('subSecurityHeading').textContent = ar ? '🔒 الأمان والخصوصية' : '🔒 Security & Privacy';
     document.getElementById('secPinStatusLbl').textContent = ar ? 'قفل التطبيق برمز سري' : 'App PIN Lock';
     document.getElementById('secBioStatusLbl').textContent = ar ? 'البصمة' : 'Biometric Lock';
@@ -4262,9 +4367,25 @@ class LocalWebPortalServer(
   function closeLightbox() {
     try { lightboxVid.pause(); } catch (_) {}
     lightboxVid.removeAttribute('src');
+    lightbox.classList.remove('is-interacting');
+    if (document.fullscreenElement === lightbox && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
     lightbox.classList.add('hidden');
     document.body.style.overflow = '';
     heartPuff();
+  }
+
+  function clampLightboxPan() {
+    if (lightboxZoom <= 1.02) {
+      lightboxPanX = 0;
+      lightboxPanY = 0;
+      return;
+    }
+    const maxX = Math.max(0, (window.innerWidth * (lightboxZoom - 1)) / 2);
+    const maxY = Math.max(0, (window.innerHeight * (lightboxZoom - 1)) / 2);
+    lightboxPanX = Math.max(-maxX, Math.min(maxX, lightboxPanX));
+    lightboxPanY = Math.max(-maxY, Math.min(maxY, lightboxPanY));
   }
 
   function applyLightboxZoomAndHud() {
@@ -4272,15 +4393,15 @@ class LocalWebPortalServer(
       lightboxZoom = 1;
       lightboxPanX = 0;
       lightboxPanY = 0;
+    } else {
+      clampLightboxPan();
     }
     const tf = 'translate(' + lightboxPanX + 'px, ' + lightboxPanY + 'px) scale(' + lightboxZoom + ')';
     lightboxImg.style.transform = tf;
-    lightboxImg.style.cursor = lightboxZoom > 1.05 ? 'zoom-out' : 'zoom-in';
+    lightboxImg.style.cursor = lightboxZoom > 1.05 ? 'grab' : 'zoom-in';
     lightboxVid.style.transform = tf;
-    lightboxVid.style.cursor = lightboxZoom > 1.05 ? 'zoom-out' : 'zoom-in';
-    const curItem = lightboxGallery[lightboxIndex];
-    const isVid = !!(curItem && curItem.isVideo);
-    const hideAll = lightboxHudHidden || (!isVid && lightboxZoom > 1.05);
+    lightboxVid.style.cursor = lightboxZoom > 1.05 ? 'grab' : 'zoom-in';
+    const hideAll = lightboxHudHidden || lightboxZoom > 1.05;
     lightbox.classList.toggle('hud-hidden', hideAll);
   }
 
@@ -4390,6 +4511,19 @@ class LocalWebPortalServer(
     renderLightboxSlide();
   }
 
+  const lightboxFullscreenBtn = document.getElementById('lightboxFullscreenBtn');
+  if (lightboxFullscreenBtn) {
+    lightboxFullscreenBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playWebSound('tap');
+      if (document.fullscreenElement === lightbox) {
+        if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      } else if (lightbox.requestFullscreen) {
+        lightbox.requestFullscreen().catch(() => {});
+      }
+    });
+  }
+
   document.getElementById('lightboxClose').addEventListener('click', (e) => {
     e.stopPropagation();
     playWebSound('tap');
@@ -4401,6 +4535,27 @@ class LocalWebPortalServer(
     let moved = false;
     let startX = 0;
     let startY = 0;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+
+    function toggleFocalZoom(clientX, clientY) {
+      lightbox.classList.remove('is-interacting');
+      if (lightboxZoom > 1.25) {
+        lightboxZoom = 1;
+        lightboxPanX = 0;
+        lightboxPanY = 0;
+      } else {
+        const targetZoom = 3.2;
+        const dx = clientX - window.innerWidth / 2;
+        const dy = clientY - window.innerHeight / 2;
+        lightboxZoom = targetZoom;
+        lightboxPanX = -dx * (targetZoom - 1);
+        lightboxPanY = -dy * (targetZoom - 1);
+      }
+      applyLightboxZoomAndHud();
+    }
+
     targetEl.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch' && lightboxPinchStartDist > 0) return;
       startX = e.clientX;
@@ -4408,6 +4563,7 @@ class LocalWebPortalServer(
       moved = false;
       if (lightboxZoom > 1.05) {
         panDragging = true;
+        lightbox.classList.add('is-interacting');
       }
     });
     targetEl.addEventListener('pointermove', (e) => {
@@ -4421,36 +4577,28 @@ class LocalWebPortalServer(
       startY = e.clientY;
       applyLightboxZoomAndHud();
     });
-    targetEl.addEventListener('pointerup', () => { panDragging = false; });
-    targetEl.addEventListener('pointercancel', () => { panDragging = false; });
+    targetEl.addEventListener('pointerup', () => {
+      panDragging = false;
+      lightbox.classList.remove('is-interacting');
+    });
+    targetEl.addEventListener('pointercancel', () => {
+      panDragging = false;
+      lightbox.classList.remove('is-interacting');
+    });
     targetEl.addEventListener('click', (e) => {
       e.stopPropagation();
       if (moved) { moved = false; return; }
-      if (targetEl === lightboxVid) {
-        lightboxHudHidden = !lightboxHudHidden;
-      } else if (lightboxZoom > 1.05) {
-        lightboxZoom = 1;
-        lightboxPanX = 0;
-        lightboxPanY = 0;
-      } else {
-        lightboxHudHidden = !lightboxHudHidden;
-      }
+      lightboxHudHidden = !lightboxHudHidden;
       applyLightboxZoomAndHud();
     });
     targetEl.addEventListener('dblclick', (e) => {
       e.stopPropagation();
-      if (lightboxZoom > 1.05) {
-        lightboxZoom = 1;
-        lightboxPanX = 0;
-        lightboxPanY = 0;
-      } else {
-        lightboxZoom = 2.8;
-      }
-      applyLightboxZoomAndHud();
+      toggleFocalZoom(e.clientX, e.clientY);
     });
     targetEl.addEventListener('touchstart', (e) => {
       if (e.touches && e.touches.length === 2) {
         panDragging = false;
+        lightbox.classList.add('is-interacting');
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         lightboxPinchStartDist = Math.hypot(dx, dy);
@@ -4468,8 +4616,24 @@ class LocalWebPortalServer(
       }
     }, { passive: false });
     targetEl.addEventListener('touchend', (e) => {
-      if (!e.touches || e.touches.length < 2) lightboxPinchStartDist = 0;
-    }, { passive: true });
+      if (!e.touches || e.touches.length < 2) {
+        lightboxPinchStartDist = 0;
+        lightbox.classList.remove('is-interacting');
+      }
+      if (e.changedTouches && e.changedTouches.length === 1 && (!e.touches || e.touches.length === 0)) {
+        const now = Date.now();
+        const t = e.changedTouches[0];
+        if (now - lastTapTime < 280 && Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 36) {
+          lastTapTime = 0;
+          e.preventDefault();
+          toggleFocalZoom(t.clientX, t.clientY);
+        } else {
+          lastTapTime = now;
+          lastTapX = t.clientX;
+          lastTapY = t.clientY;
+        }
+      }
+    }, { passive: false });
   }
   bindLightboxZoomTarget(lightboxImg);
   bindLightboxZoomTarget(lightboxVid);
@@ -4531,9 +4695,19 @@ class LocalWebPortalServer(
   lightbox.addEventListener('wheel', (e) => {
     if (lightbox.classList.contains('hidden')) return;
     e.preventDefault();
+    const prevZoom = lightboxZoom;
     const delta = e.deltaY < 0 ? 0.35 : -0.35;
-    lightboxZoom = Math.max(1, Math.min(8, +(lightboxZoom + delta).toFixed(2)));
-    applyLightboxZoomAndHud();
+    const nextZoom = Math.max(1, Math.min(8, +(prevZoom + delta).toFixed(2)));
+    if (nextZoom !== prevZoom) {
+      const dx = e.clientX - window.innerWidth / 2;
+      const dy = e.clientY - window.innerHeight / 2;
+      const ratio = nextZoom / prevZoom;
+      lightboxPanX = (lightboxPanX - dx) * ratio + dx;
+      lightboxPanY = (lightboxPanY - dy) * ratio + dy;
+      lightboxZoom = nextZoom;
+      lightbox.classList.remove('is-interacting');
+      applyLightboxZoomAndHud();
+    }
   }, { passive: false });
   lightboxPrevBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(-1); });
   lightboxNextBtn.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(1); });
@@ -4861,71 +5035,23 @@ class LocalWebPortalServer(
       if (newlyRead) playWebSound('read');
       setLabels(d.isArabic);
       applyTheme(d.themeMode);
+      syncWebAppMusic(d);
       renderHeader(d);
       renderHome(d);
       renderNotifications(d);
       renderProfileSummary(d);
-      syncQuickStatusFromServer(d);
       renderChat(d);
       renderCalls(d);
       renderMemories(d);
       renderNotes(d);
       renderCalendar(d);
       renderLetters(d);
-      renderEmojiDrawer(d);
       if (initProfileFields) populateProfileForm(d);
       if (!batchMediaModal.classList.contains('hidden') && batchModalMsgId) {
         const liveMsg = msgs.find(x => x.id === batchModalMsgId);
         if (!liveMsg || liveMsg.recalled) batchMediaModal.classList.add('hidden');
       }
     } catch (_) {}
-  }
-
-  function renderEmojiDrawer(d) {
-    const cats = d.emojiCategories || [];
-    if (!cats.length) return;
-    if (!activeEmojiCategoryId || !cats.some(c => c.id === activeEmojiCategoryId)) {
-      activeEmojiCategoryId = cats[0].id;
-    }
-    const catsEl = document.getElementById('webEmojiCats');
-    const gridEl = document.getElementById('webEmojiGrid');
-    catsEl.textContent = '';
-    for (const c of cats) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = (c.id === activeEmojiCategoryId ? 'btn btn-sm' : 'btn-outline btn-sm');
-      btn.textContent = c.icon + ' ' + (isArabic ? c.nameAr : c.nameEn);
-      btn.onclick = () => {
-        activeEmojiCategoryId = c.id;
-        renderEmojiDrawer(d);
-      };
-      catsEl.appendChild(btn);
-    }
-    const clearBtn = document.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.className = 'btn-outline btn-sm';
-    clearBtn.textContent = isArabic ? 'مسح' : 'Clear';
-    clearBtn.onclick = () => {
-      selectedStatusEmoji = '';
-      quickStatusEmojiBtn.textContent = '✨';
-      webEmojiDrawer.classList.add('hidden');
-    };
-    catsEl.appendChild(clearBtn);
-
-    const activeCat = cats.find(c => c.id === activeEmojiCategoryId) || cats[0];
-    gridEl.textContent = '';
-    for (const em of (activeCat.emojis || [])) {
-      const cell = document.createElement('button');
-      cell.type = 'button';
-      cell.className = 'emoji-cell';
-      cell.textContent = em;
-      cell.onclick = () => {
-        selectedStatusEmoji = em;
-        quickStatusEmojiBtn.textContent = em;
-        webEmojiDrawer.classList.add('hidden');
-      };
-      gridEl.appendChild(cell);
-    }
   }
 
   function navigateSettings(nextView) {
@@ -4935,8 +5061,9 @@ class LocalWebPortalServer(
       appearance: 'profileSubAppearance',
       language: 'profileSubLanguage',
       display: 'profileSubDisplay',
-      security: 'profileSubSecurity',
+      sounds: 'profileSubSounds',
       alerts: 'profileSubAlerts',
+      security: 'profileSubSecurity',
       web: 'profileSubWeb',
       resources: 'profileSubResources',
       about: 'profileSubAbout'
@@ -5040,9 +5167,7 @@ class LocalWebPortalServer(
     document.getElementById('profNameInput').value = d.me.displayName || '';
     document.getElementById('profNickInput').value = d.me.nickname || '';
     document.getElementById('profGenderSelect').value = d.me.gender || '';
-    document.getElementById('quickStatusInput').value = d.me.statusMessage || '';
     selectedStatusEmoji = d.me.statusEmoji || '';
-    quickStatusEmojiBtn.textContent = selectedStatusEmoji || '✨';
     updateSettingsRadioPills(d);
 
     if (d.alertSettings) {
@@ -5053,7 +5178,18 @@ class LocalWebPortalServer(
       document.getElementById('setNotifyHeart').checked = !!d.alertSettings.notifyHeartPulse;
       document.getElementById('setLoginAlert').checked = !!d.alertSettings.loginAlertEnabled;
       document.getElementById('setPreviewDayNotif').checked = !!d.alertSettings.previewDayCountInNotif;
-      document.getElementById('setSoundEffects').checked = d.alertSettings.soundEffectsEnabled !== false;
+      const soundEffectsOn = d.alertSettings.soundEffectsEnabled !== false;
+      document.getElementById('setSoundEffects').checked = soundEffectsOn;
+      const testWebSoundBtn = document.getElementById('testWebSoundBtn');
+      if (testWebSoundBtn) testWebSoundBtn.classList.toggle('hidden', !soundEffectsOn);
+      const musicEnabled = !!(d.alertSettings.appMusicEnabled);
+      const musicTrack = d.alertSettings.appMusicTrack || 'DEFAULT';
+      document.getElementById('setAppMusic').checked = musicEnabled;
+      const pickBtn = document.getElementById('pickAppMusicTrackBtn');
+      const pickVal = document.getElementById('pickAppMusicTrackVal');
+      if (pickBtn) pickBtn.classList.toggle('hidden', !musicEnabled);
+      if (pickVal) pickVal.textContent = getWebMusicTrackLabel(musicTrack, isArabic);
+      updateWebMusicModalSelection(musicTrack, musicEnabled);
       document.getElementById('setFloatingHeartsSub').checked = !!d.floatingHomeHeartsEnabled;
       document.getElementById('setStickerSuggestions').checked = d.alertSettings.stickerSuggestionsEnabled !== false;
       document.getElementById('secPinStatusVal').textContent = d.alertSettings.pinLockEnabled ? (isArabic ? 'مفعل ✓' : 'On ✓') : (isArabic ? 'معطل' : 'Off');
@@ -5275,8 +5411,9 @@ class LocalWebPortalServer(
   }
 
   // Soft hearts rising from the middle of the screen when a photo/video opens or closes.
-  function heartPuff() {
+  function heartPuff(withSound = true) {
     try {
+      if (withSound) playWebSound('heart_curtain');
       if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       const wrap = document.createElement('div');
       wrap.className = 'heart-puff';
@@ -5413,22 +5550,6 @@ class LocalWebPortalServer(
     });
   }
 
-  function syncQuickStatusFromServer(d) {
-    const qi = document.getElementById('quickStatusInput');
-    const serverMsg = (d.me && d.me.statusMessage) || '';
-    const serverEmo = (d.me && d.me.statusEmoji) || '';
-    if (lastServerStatus && (lastServerStatus.m !== serverMsg || lastServerStatus.e !== serverEmo) && document.activeElement !== qi) {
-      qi.value = serverMsg;
-      selectedStatusEmoji = serverEmo;
-      quickStatusEmojiBtn.textContent = serverEmo || '✨';
-    }
-    lastServerStatus = { m: serverMsg, e: serverEmo };
-    document.getElementById('quickStatusCount').textContent = qi.value.length + '/140';
-    document.getElementById('quickStatusClearBtn').textContent = isArabic ? 'مسح الحالة' : 'Clear status';
-    const hasAny = !!(serverMsg || serverEmo);
-    document.getElementById('quickStatusClearBtn').disabled = !hasAny;
-  }
-
   // Same rules as the phone app: nothing under 24h, "مع بعض بقالنا يوم" at exactly 1, then "مع بعض بقالنا N يوم".
   function specialDayLabel(s) {
     if (s.isToday && s.isCountdown) return isArabic ? 'النهاردة! 🎉' : 'Today! 🎉';
@@ -5439,7 +5560,6 @@ class LocalWebPortalServer(
   }
 
   function renderHome(d) {
-    syncQuickStatusFromServer(d);
     renderHomeCoverCarousel(d.homeCovers || [], !!d.floatingHomeHeartsEnabled);
 
     const box = document.getElementById('homeCardsGrid');
@@ -6726,6 +6846,7 @@ class LocalWebPortalServer(
 
   document.getElementById('pulseBtn').addEventListener('click', async () => {
     playWebSound('heart');
+    heartPuff(false);
     await apiFetch('/api/heart-pulse', { method: 'POST' });
     showToast(isArabic ? '💖 اتبعتت بحبك موت لشريكك!' : '💖 Sent Love You Lots to your partner!');
   });
@@ -6733,6 +6854,7 @@ class LocalWebPortalServer(
   document.getElementById('homeFloatingHeartsBtn').addEventListener('click', async () => {
     const next = !(lastSnapshot && lastSnapshot.floatingHomeHeartsEnabled);
     playWebSound(next ? 'floating_hearts' : 'tap');
+    if (next) heartPuff(false);
     await apiFetch('/api/home/floating-hearts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -6798,61 +6920,6 @@ class LocalWebPortalServer(
         selectedNotifIds.clear();
         notifSelectMode = false;
         setLabels(isArabic);
-        await refreshState();
-      }
-    });
-  });
-
-  quickStatusEmojiBtn.addEventListener('click', () => {
-    playWebSound('tap');
-    webEmojiDrawer.classList.toggle('hidden');
-  });
-
-  document.querySelectorAll('.mood-pick').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      playWebSound('tap');
-      await apiFetch('/api/profile/update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mood: btn.dataset.mood })
-      });
-      await refreshState();
-    });
-  });
-
-  document.getElementById('quickStatusForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    playWebSound('tap');
-    const val = document.getElementById('quickStatusInput').value.trim();
-    await apiFetch('/api/profile/update', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ statusMessage: val, statusEmoji: selectedStatusEmoji })
-    });
-    showToast(isArabic ? '✓ اتحدثت حالتك' : '✓ Status updated');
-    await refreshState();
-  });
-
-  document.getElementById('quickStatusInput').addEventListener('input', () => {
-    document.getElementById('quickStatusCount').textContent = document.getElementById('quickStatusInput').value.length + '/140';
-  });
-
-  document.getElementById('quickStatusClearBtn').addEventListener('click', () => {
-    playWebSound('tap');
-    openConfirmModal({
-      title: isArabic ? 'مسح الحالة' : 'Clear status',
-      body: isArabic ? 'هتتمسح حالتك وهتختفي من عند شريكك. تكمل؟' : 'Your status will be removed for you and your partner. Continue?',
-      confirmLabel: isArabic ? 'مسح' : 'Clear',
-      onConfirm: async () => {
-        await apiFetch('/api/profile/update', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ statusMessage: '', statusEmoji: '' })
-        });
-        document.getElementById('quickStatusInput').value = '';
-        selectedStatusEmoji = '';
-        quickStatusEmojiBtn.textContent = '✨';
-        showToast(isArabic ? '✓ اتمسحت الحالة' : '✓ Status cleared');
         await refreshState();
       }
     });
@@ -9410,14 +9477,165 @@ class LocalWebPortalServer(
       await refreshState(true);
     });
   });
+  const webMusicAudio = document.getElementById('webAppMusicAudio');
+  const appMusicModal = document.getElementById('appMusicModal');
+  let activeWebMusicSrc = '';
+  let activeWebMusicEnabled = false;
+  let webMusicUnlockArmed = false;
+
+  function getWebMusicTrackLabel(id, ar) {
+    const k = (id || 'DEFAULT').toUpperCase();
+    if (k === 'DEFAULT_2') return ar ? 'افتراضى 2' : 'Default 2';
+    if (k === 'EGYPTIAN_1') return ar ? 'مصرى 1' : 'Egyptian 1';
+    if (k === 'EGYPTIAN_2') return ar ? 'مصرى 2' : 'Egyptian 2';
+    return ar ? 'افتراضى' : 'Default';
+  }
+
+  function updateWebMusicModalSelection(trackId, enabled) {
+    const norm = (trackId || 'DEFAULT').toUpperCase();
+    document.querySelectorAll('.web-music-opt').forEach(btn => {
+      const sel = !!enabled && (btn.dataset.track || '').toUpperCase() === norm;
+      btn.classList.toggle('active', sel);
+      btn.style.borderColor = sel ? 'var(--primary)' : '';
+      btn.style.background = sel ? 'var(--primary-soft, rgba(236,72,153,0.16))' : '';
+      if (btn.lastElementChild) btn.lastElementChild.textContent = sel ? '✓' : '';
+    });
+  }
+
+  function syncWebAppMusic(d) {
+    if (!webMusicAudio || !sessionToken) return;
+    const enabled = !!(d && d.appMusicEnabled);
+    const trackId = (d && d.appMusicTrack ? d.appMusicTrack : 'DEFAULT').toUpperCase();
+    activeWebMusicEnabled = enabled;
+    webMusicAudio.volume = 0.36;
+    if (!enabled) {
+      webMusicAudio.pause();
+      return;
+    }
+    const desiredSrc = '/api/music/track?id=' + encodeURIComponent(trackId) + '&t=' + encodeURIComponent(sessionToken);
+    if (activeWebMusicSrc !== desiredSrc) {
+      activeWebMusicSrc = desiredSrc;
+      webMusicAudio.src = desiredSrc;
+    }
+    if (webMusicAudio.paused) {
+      webMusicAudio.play().catch(() => {
+        if (!webMusicUnlockArmed) {
+          webMusicUnlockArmed = true;
+          const unlock = () => {
+            if (activeWebMusicEnabled && webMusicAudio.paused) {
+              webMusicAudio.play().catch(() => {});
+            }
+            webMusicUnlockArmed = false;
+          };
+          document.addEventListener('pointerdown', unlock, { once: true });
+        }
+      });
+    }
+  }
+
+  document.getElementById('setAppMusic').addEventListener('change', async (e) => {
+    const enabled = !!e.target.checked;
+    playWebSound('tap');
+    const payload = enabled
+      ? { appMusicEnabled: true, appMusicTrack: 'DEFAULT' }
+      : { appMusicEnabled: false };
+    await apiFetch('/api/settings/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (lastSnapshot) {
+      lastSnapshot.appMusicEnabled = enabled;
+      if (enabled) lastSnapshot.appMusicTrack = 'DEFAULT';
+      if (lastSnapshot.alertSettings) {
+        lastSnapshot.alertSettings.appMusicEnabled = enabled;
+        if (enabled) lastSnapshot.alertSettings.appMusicTrack = 'DEFAULT';
+      }
+      syncWebAppMusic(lastSnapshot);
+    }
+    const pickBtn = document.getElementById('pickAppMusicTrackBtn');
+    const pickVal = document.getElementById('pickAppMusicTrackVal');
+    if (pickBtn) pickBtn.classList.toggle('hidden', !enabled);
+    if (pickVal && enabled) pickVal.textContent = getWebMusicTrackLabel('DEFAULT', isArabic);
+    updateWebMusicModalSelection('DEFAULT', enabled);
+    if (enabled && appMusicModal) appMusicModal.classList.remove('hidden');
+  });
+
+  document.getElementById('pickAppMusicTrackBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    const curTrack = (lastSnapshot && lastSnapshot.appMusicTrack) || 'DEFAULT';
+    const curEn = !!(lastSnapshot && lastSnapshot.appMusicEnabled);
+    updateWebMusicModalSelection(curTrack, curEn);
+    if (appMusicModal) appMusicModal.classList.remove('hidden');
+  });
+
+  document.querySelectorAll('.web-music-opt').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const trackId = (btn.dataset.track || 'DEFAULT').toUpperCase();
+      playWebSound('tap');
+      await apiFetch('/api/settings/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appMusicEnabled: true, appMusicTrack: trackId })
+      });
+      if (lastSnapshot) {
+        lastSnapshot.appMusicEnabled = true;
+        lastSnapshot.appMusicTrack = trackId;
+        if (lastSnapshot.alertSettings) {
+          lastSnapshot.alertSettings.appMusicEnabled = true;
+          lastSnapshot.alertSettings.appMusicTrack = trackId;
+        }
+        syncWebAppMusic(lastSnapshot);
+      }
+      const setCb = document.getElementById('setAppMusic');
+      const pickBtn = document.getElementById('pickAppMusicTrackBtn');
+      const pickVal = document.getElementById('pickAppMusicTrackVal');
+      if (setCb) setCb.checked = true;
+      if (pickBtn) pickBtn.classList.remove('hidden');
+      if (pickVal) pickVal.textContent = getWebMusicTrackLabel(trackId, isArabic);
+      updateWebMusicModalSelection(trackId, true);
+    });
+  });
+
+  document.getElementById('appMusicModalCloseBtn').addEventListener('click', () => {
+    playWebSound('tap');
+    if (appMusicModal) appMusicModal.classList.add('hidden');
+  });
+  if (appMusicModal) {
+    appMusicModal.addEventListener('click', (e) => {
+      if (e.target === appMusicModal) appMusicModal.classList.add('hidden');
+    });
+  }
+
+  document.getElementById('setSoundEffects').addEventListener('change', async (e) => {
+    const soundOn = !!e.target.checked;
+    if (lastSnapshot) {
+      lastSnapshot.soundEffectsEnabled = soundOn;
+      if (lastSnapshot.alertSettings) lastSnapshot.alertSettings.soundEffectsEnabled = soundOn;
+    }
+    const testBtn = document.getElementById('testWebSoundBtn');
+    if (testBtn) testBtn.classList.toggle('hidden', !soundOn);
+    if (soundOn) playWebSound('save');
+    await apiFetch('/api/settings/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ soundEffectsEnabled: soundOn })
+    });
+  });
+
+  document.getElementById('testWebSoundBtn').addEventListener('click', () => {
+    playWebSound('heart');
+  });
+
   document.getElementById('saveDisplaySettingsBtn').addEventListener('click', async () => {
-    const soundOn = document.getElementById('setSoundEffects').checked;
     const heartsOn = document.getElementById('setFloatingHeartsSub').checked;
     const stickOn = document.getElementById('setStickerSuggestions').checked;
     await apiFetch('/api/settings/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ soundEffectsEnabled: soundOn, stickerSuggestionsEnabled: stickOn })
+      body: JSON.stringify({
+        stickerSuggestionsEnabled: stickOn
+      })
     });
     await apiFetch('/api/home/floating-hearts', {
       method: 'POST',
@@ -9425,9 +9643,37 @@ class LocalWebPortalServer(
       body: JSON.stringify({ enabled: heartsOn })
     });
     const prevHearts = !!(lastSnapshot && lastSnapshot.floatingHomeHeartsEnabled);
-    if (lastSnapshot) lastSnapshot.soundEffectsEnabled = soundOn;
     playWebSound(heartsOn && !prevHearts ? 'floating_hearts' : 'save');
-    showToast(isArabic ? '✓ اتحفظت إعدادات العرض والصوت' : '✓ Display & Sound saved');
+    showToast(isArabic ? '✓ اتحفظت تفضيلات العرض' : '✓ Display Preferences saved');
+    await refreshState(true);
+  });
+
+  document.getElementById('saveSoundsSettingsBtn').addEventListener('click', async () => {
+    const soundOn = document.getElementById('setSoundEffects').checked;
+    const musicOn = document.getElementById('setAppMusic').checked;
+    const musicTrack = (lastSnapshot && lastSnapshot.appMusicTrack) || 'DEFAULT';
+    await apiFetch('/api/settings/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        soundEffectsEnabled: soundOn,
+        appMusicEnabled: musicOn,
+        appMusicTrack: musicTrack
+      })
+    });
+    if (lastSnapshot) {
+      lastSnapshot.soundEffectsEnabled = soundOn;
+      lastSnapshot.appMusicEnabled = musicOn;
+      lastSnapshot.appMusicTrack = musicTrack;
+      if (lastSnapshot.alertSettings) {
+        lastSnapshot.alertSettings.soundEffectsEnabled = soundOn;
+        lastSnapshot.alertSettings.appMusicEnabled = musicOn;
+        lastSnapshot.alertSettings.appMusicTrack = musicTrack;
+      }
+      syncWebAppMusic(lastSnapshot);
+    }
+    if (soundOn) playWebSound('save');
+    showToast(isArabic ? '✓ اتحفظت أصوات التطبيق والموسيقى' : '✓ App Sounds & Music saved');
     await refreshState(true);
   });
   document.getElementById('saveSecuritySettingsBtn').addEventListener('click', async () => {

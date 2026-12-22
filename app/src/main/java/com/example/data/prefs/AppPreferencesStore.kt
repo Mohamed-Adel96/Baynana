@@ -126,6 +126,8 @@ data class AppSettings(
     val firstRegisteredAt: Long = 0L,
     val lastAccessAt: Long = 0L,
     val soundEffectsEnabled: Boolean = true,
+    val appMusicEnabled: Boolean = false,
+    val appMusicTrack: String = "DEFAULT",
     val enabledStickerPacks: Set<String> = DEFAULT_ENABLED_STICKER_PACKS,
     val privateRelayEnabled: Boolean = false,
     val privateRelayUrl: String = ""
@@ -257,6 +259,8 @@ class AppPreferencesStore(private val context: Context) {
             firstRegisteredAt = prefs[KEY_FIRST_REGISTERED_AT] ?: 0L,
             lastAccessAt = prefs[KEY_LAST_ACCESS_AT] ?: 0L,
             soundEffectsEnabled = prefs[KEY_SOUND_EFFECTS_ENABLED] ?: true,
+            appMusicEnabled = prefs[KEY_APP_MUSIC_ENABLED] ?: false,
+            appMusicTrack = prefs[KEY_APP_MUSIC_TRACK] ?: "DEFAULT",
             enabledStickerPacks = parsedPacks,
             privateRelayEnabled = prefs[KEY_PRIVATE_RELAY_ENABLED] ?: false,
             privateRelayUrl = prefs[KEY_PRIVATE_RELAY_URL] ?: ""
@@ -657,6 +661,23 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setAppMusic(enabled: Boolean, trackId: String? = null) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_APP_MUSIC_ENABLED] = enabled
+            if (!trackId.isNullOrBlank()) {
+                prefs[KEY_APP_MUSIC_TRACK] = trackId
+            } else if (enabled && prefs[KEY_APP_MUSIC_TRACK].isNullOrBlank()) {
+                prefs[KEY_APP_MUSIC_TRACK] = "DEFAULT"
+            }
+        }
+    }
+
+    suspend fun setAppMusicTrack(trackId: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_APP_MUSIC_TRACK] = trackId.ifBlank { "DEFAULT" }
+        }
+    }
+
     suspend fun addOrUpdateTrustedWebDevice(device: TrustedWebDevice) {
         context.dataStore.edit { prefs ->
             val current = parseTrustedWebDevices(prefs[KEY_TRUSTED_WEB_DEVICES]).toMutableList()
@@ -854,6 +875,8 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_STICKER_PACKS = stringPreferencesKey("sticker_packs")
         private val KEY_STICKER_PACKS_V2_MIGRATED = booleanPreferencesKey("sticker_packs_v2_migrated")
         private val KEY_SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
+        private val KEY_APP_MUSIC_ENABLED = booleanPreferencesKey("app_music_enabled")
+        private val KEY_APP_MUSIC_TRACK = stringPreferencesKey("app_music_track")
         private val KEY_PRIVATE_RELAY_ENABLED = booleanPreferencesKey("private_relay_enabled")
         private val KEY_PRIVATE_RELAY_URL = stringPreferencesKey("private_relay_url")
     }

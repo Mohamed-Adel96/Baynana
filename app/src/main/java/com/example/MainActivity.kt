@@ -454,6 +454,15 @@ fun BaynanaRootApp(
         }
     }
 
+    val allowAppMusicPlayback = isActivityResumed && !showSplash && !isCallActiveOrRinging && !isCallActivityActive
+    LaunchedEffect(settings.appMusicEnabled, settings.appMusicTrack, allowAppMusicPlayback) {
+        vm.updateAppMusicPlayback(
+            enabled = settings.appMusicEnabled,
+            trackId = settings.appMusicTrack,
+            allowPlayback = allowAppMusicPlayback
+        )
+    }
+
     val isPairingUiVisible = !showSplash && settings.onboardingCompleted && !isLocked && (mustPairNow || showPairingSheet)
     LaunchedEffect(isPairingUiVisible) {
         vm.p2p.setPairingUiActive(isPairingUiVisible)
@@ -1338,6 +1347,8 @@ fun BaynanaRootApp(
                                                 onUpdateExtraSettings = vm::setExtraSettings,
                                                 onUpdateAlertSettings = vm::setAlertSettings,
                                                 onToggleSoundEffects = vm::setSoundEffectsEnabled,
+                                                onToggleAppMusic = vm::setAppMusicEnabled,
+                                                onSelectAppMusicTrack = vm::setAppMusicTrack,
                                                 onToggleStickerSuggestions = { enabled ->
                                                     vm.setChatToggles(settings.walkieTalkieMode, enabled)
                                                 },

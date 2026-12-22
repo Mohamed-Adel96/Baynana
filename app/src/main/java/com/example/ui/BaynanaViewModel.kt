@@ -219,9 +219,27 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setSoundEffectsEnabled(enabled: Boolean) {
+        container.setSoundEffectsEnabled(enabled)
+    }
+
+    fun setAppMusicEnabled(enabled: Boolean) {
         container.appScope.launch {
-            prefsStore.setSoundEffectsEnabled(enabled)
+            if (enabled) {
+                prefsStore.setAppMusic(enabled = true, trackId = "DEFAULT")
+            } else {
+                prefsStore.setAppMusic(enabled = false, trackId = null)
+            }
         }
+    }
+
+    fun setAppMusicTrack(trackId: String) {
+        container.appScope.launch {
+            prefsStore.setAppMusic(enabled = true, trackId = trackId)
+        }
+    }
+
+    fun updateAppMusicPlayback(enabled: Boolean, trackId: String, allowPlayback: Boolean) {
+        container.appMusicPlayer.update(enabled, trackId, allowPlayback)
     }
 
     fun setAlertSettings(

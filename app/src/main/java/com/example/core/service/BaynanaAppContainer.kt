@@ -12,6 +12,7 @@ import android.util.Base64
 import androidx.core.graphics.scale
 import com.example.MainActivity
 import com.example.core.audio.AmbientMusicPlayer
+import com.example.core.audio.AppMusicPlayer
 import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.BaynanaSoundEffects
 import com.example.core.audio.VoiceNoteRecorder
@@ -80,7 +81,8 @@ class BaynanaAppContainer(application: Application) {
     val crypto = CryptoManager(appContext)
     val voiceNoteRecorder = VoiceNoteRecorder(appContext)
     val ambientMusicPlayer = AmbientMusicPlayer(appScope)
-    val soundEffects = BaynanaSoundEffects(appScope) { settingsSnapshot.soundEffectsEnabled }
+    val appMusicPlayer = AppMusicPlayer(appContext)
+    val soundEffects = BaynanaSoundEffects(appScope, { settingsSnapshot.soundEffectsEnabled }, appContext)
     val notificationHelper = BaynanaNotificationHelper(appContext)
     val p2p = P2pSessionManager(appContext, appScope, db, prefsStore, crypto)
     val backupManager = BackupAndTransferManager(appContext, db, prefsStore, crypto)
@@ -469,8 +471,15 @@ class BaynanaAppContainer(application: Application) {
             deleteBatchMediaItems(msgId, itemIds)
         },
         onUpdateSoundEffects = { enabled ->
+            setSoundEffectsEnabled(enabled)
+        },
+        onUpdateAppMusic = { enabled, trackId ->
             appScope.launch(Dispatchers.IO) {
-                prefsStore.setSoundEffectsEnabled(enabled)
+                val cur = prefsStore.settingsFlow.first()
+                prefsStore.setAppMusic(
+                    enabled = enabled ?: cur.appMusicEnabled,
+                    trackId = trackId ?: if (enabled == true && cur.appMusicTrack.isBlank()) "DEFAULT" else cur.appMusicTrack
+                )
             }
         },
         onDeleteMemories = { ids -> deleteMemories(ids) },
@@ -933,8 +942,22 @@ class BaynanaAppContainer(application: Application) {
         }
     }
 
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        settingsSnapshot = settingsSnapshot.copy(soundEffectsEnabled = enabled)
+        appScope.launch(Dispatchers.IO) {
+            prefsStore.setSoundEffectsEnabled(enabled)
+        }
+        if (enabled) {
+            soundEffects.play(AppSoundEffect.NOTIFICATION, force = true)
+        }
+    }
+
     fun playSound(effect: AppSoundEffect) {
-        soundEffects.play(effect)
+        soundEffects.play(effect, force = false)
+    }
+
+    fun playSoundForced(effect: AppSoundEffect) {
+        soundEffects.play(effect, force = true)
     }
 
     fun sendHeartPulse() {
@@ -1215,6 +1238,7 @@ class BaynanaAppContainer(application: Application) {
     }
 
     fun markLetterOpened(id: String) {
+        playSound(AppSoundEffect.LOVE_LETTER)
         appScope.launch(Dispatchers.IO) {
             db.loveLetterDao().markOpened(id)
         }
@@ -1223,6 +1247,7 @@ class BaynanaAppContainer(application: Application) {
     fun deleteLoveLetters(ids: Collection<String>) {
         val idList = ids.distinct()
         if (idList.isEmpty()) return
+        playSound(AppSoundEffect.TAP)
         appScope.launch(Dispatchers.IO) {
             db.loveLetterDao().deleteByIds(idList)
             idList.forEach { id ->
@@ -1271,6 +1296,7 @@ class BaynanaAppContainer(application: Application) {
                 updatedAt = now
             )
             db.memoryPhotoDao().upsert(entity)
+            playSound(AppSoundEffect.PHOTO_SAVED)
             val memFile = File(path)
             if (memFile.exists() && memFile.length() in 1L..(20L * 1024 * 1024)) {
                 val bytes = runCatching { memFile.readBytes() }.getOrNull()
@@ -1298,6 +1324,7 @@ class BaynanaAppContainer(application: Application) {
     fun toggleMemoryFavorite(memory: MemoryPhotoEntity) {
         appScope.launch(Dispatchers.IO) {
             val nextFav = !memory.isFavorite
+            playSound(if (nextFav) AppSoundEffect.HEART_PULSE else AppSoundEffect.TAP)
             val now = System.currentTimeMillis()
             db.memoryPhotoDao().setFavorite(memory.id, nextFav)
             p2p.sendEncryptedAction(
@@ -1859,6 +1886,7 @@ class BaynanaAppContainer(application: Application) {
                 updatedAt = now
             )
             db.sharedNoteDao().upsert(entity)
+            playSound(if (isDraft) AppSoundEffect.TAP else AppSoundEffect.NOTIFICATION)
             if (!isDraft) {
                 val payload = NoteSyncPayload(
                     id = noteId,
@@ -1878,6 +1906,7 @@ class BaynanaAppContainer(application: Application) {
     fun toggleNoteFavorite(note: SharedNoteEntity) {
         appScope.launch(Dispatchers.IO) {
             val nextFav = !note.isFavorite
+            playSound(if (nextFav) AppSoundEffect.HEART_PULSE else AppSoundEffect.TAP)
             val now = System.currentTimeMillis()
             db.sharedNoteDao().setFavorite(note.id, nextFav)
             if (!note.isDraft) {
@@ -1903,6 +1932,7 @@ class BaynanaAppContainer(application: Application) {
     fun deleteNotes(ids: Collection<String>) {
         val idList = ids.distinct()
         if (idList.isEmpty()) return
+        playSound(AppSoundEffect.TAP)
         appScope.launch(Dispatchers.IO) {
             db.sharedNoteDao().deleteByIds(idList)
             idList.forEach { id ->
@@ -1953,6 +1983,7 @@ class BaynanaAppContainer(application: Application) {
                 updatedAt = now
             )
             db.calendarDao().upsert(entity)
+            playSound(AppSoundEffect.NOTIFICATION)
             val payload = CalendarSyncPayload(
                 id = itemId,
                 kind = kind,
@@ -1977,6 +2008,7 @@ class BaynanaAppContainer(application: Application) {
     }
 
     fun deleteCalendarItem(id: String) {
+        playSound(AppSoundEffect.TAP)
         appScope.launch(Dispatchers.IO) {
             db.calendarDao().deleteById(id)
             p2p.sendEncryptedAction(
