@@ -19,6 +19,7 @@ interface AppStrings {
     val yourNameLabel: String
     val myNicknameLabel: String
     val startSpaceBtn: String
+    val tourFeaturesBtn: String
     val startChoiceTitle: String
     val startChoiceSubtitle: String
     val setupProfileOptionBtn: String
@@ -456,7 +457,8 @@ object EgyptianArabicStrings : AppStrings {
     override val nextBtn = "التالي"
     override val yourNameLabel = "اسمك إيه؟"
     override val myNicknameLabel = "اسم الدلع (اختياري)"
-    override val startSpaceBtn = "ابدأ مساحتكم سوا"
+    override val startSpaceBtn = "ابدأ مساحتكم"
+    override val tourFeaturesBtn = "جولة فى مميزات التطبيق"
     override val startChoiceTitle = "جاهزين تبدأوا مساحتكم؟"
     override val startChoiceSubtitle = "اختار تجهيز ملفك الشخصي من جديد أو استيراد نسختك المحفوظة بامتداد (.baynana)"
     override val setupProfileOptionBtn = "إعداد ملفك الشخصي"
@@ -815,7 +817,7 @@ object EgyptianArabicStrings : AppStrings {
     override val deleteBtn = "حذف"
     override val aboutAppTitle = "عن التطبيق"
     override val aboutAppSubtitle = "اسم التطبيق ورقم الإصدار"
-    override val aboutAppDescription = "مساحتكم الخاصة المشفّرة بالكامل بين جهازين فقط (E2EE) — شات خاص، مكالمات صوت وفيديو، مشاركة الشاشة، ذكريات وألبومات، تقويم ومناسبات، جوابات حب، وبوابة متصفح محلية مع نسخ احتياطية مشفّرة."
+    override val aboutAppDescription = welcomeSubtitle
     override val versionLabel = "الإصدار"
     override val pickMediaBtn = "صور وفيديوهات"
     override val editOrAddPhotoTitle = "إضافة الصورة"
@@ -886,6 +888,7 @@ object EnglishStrings : AppStrings {
     override val yourNameLabel = "Your name"
     override val myNicknameLabel = "Nickname (optional)"
     override val startSpaceBtn = "Create Your Space"
+    override val tourFeaturesBtn = "Tour App Features"
     override val startChoiceTitle = "Ready to Start Your Space?"
     override val startChoiceSubtitle = "Set up a new profile or import your saved app data backup (.baynana)"
     override val setupProfileOptionBtn = "Set Up Your Profile"
@@ -1244,7 +1247,7 @@ object EnglishStrings : AppStrings {
     override val deleteBtn = "Delete"
     override val aboutAppTitle = "About App"
     override val aboutAppSubtitle = "App name and version"
-    override val aboutAppDescription = "A calm, 2-device end-to-end encrypted private space — encrypted chat, voice & video calls, screen share, shared memories & photo editor, calendar milestones, love letters, mobile browser portal, and encrypted .baynana backups."
+    override val aboutAppDescription = welcomeSubtitle
     override val versionLabel = "Version"
     override val pickMediaBtn = "Photos & Videos"
     override val editOrAddPhotoTitle = "Add Photo"

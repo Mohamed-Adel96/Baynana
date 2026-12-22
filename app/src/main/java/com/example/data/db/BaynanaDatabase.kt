@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActivityNotificationEntity::class,
         PendingSyncEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class BaynanaDatabase : RoomDatabase() {
@@ -63,6 +63,9 @@ abstract class BaynanaDatabase : RoomDatabase() {
             if (!hasColumn(db, "memory_photos", "isFavorite")) {
                 db.execSQL("ALTER TABLE memory_photos ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
             }
+            if (!hasColumn(db, "memory_photos", "addedBy")) {
+                db.execSQL("ALTER TABLE memory_photos ADD COLUMN addedBy TEXT NOT NULL DEFAULT 'ME'")
+            }
             if (!hasColumn(db, "chat_messages", "isEdited")) {
                 db.execSQL("ALTER TABLE chat_messages ADD COLUMN isEdited INTEGER NOT NULL DEFAULT 0")
             }
@@ -102,6 +105,12 @@ abstract class BaynanaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureSchemaIntegrityColumns(db)
+            }
+        }
+
         @Volatile
         private var INSTANCE: BaynanaDatabase? = null
 
@@ -112,7 +121,7 @@ abstract class BaynanaDatabase : RoomDatabase() {
                     BaynanaDatabase::class.java,
                     "baynana_couple.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

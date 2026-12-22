@@ -267,6 +267,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setFloatingHomeHearts(enabled: Boolean) {
+        if (enabled) playSound(AppSoundEffect.FLOATING_HEARTS) else playSound(AppSoundEffect.TAP)
         container.appScope.launch(Dispatchers.IO) {
             prefsStore.setFloatingHomeHearts(enabled)
             p2p.sendEncryptedAction(

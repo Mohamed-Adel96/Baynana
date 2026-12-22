@@ -18,7 +18,10 @@ enum class AppSoundEffect {
     TAB_SWITCH,
     MESSAGE_SENT,
     MESSAGE_RECEIVED,
+    MESSAGE_READ,
     HEART_PULSE,
+    HEART_CURTAIN,
+    FLOATING_HEARTS,
     LOVE_LETTER,
     NOTIFICATION,
     PHOTO_SAVED,
@@ -46,7 +49,13 @@ class BaynanaSoundEffects(
         if (!isEnabled()) return
         val now = System.currentTimeMillis()
         val prevSame = lastPlayedAt[effect] ?: 0L
-        if (now - prevSame < 70L || now - lastAnyPlayedAt < 28L) return
+        val minSameGap = when (effect) {
+            AppSoundEffect.MESSAGE_READ -> 280L
+            AppSoundEffect.HEART_CURTAIN -> 350L
+            AppSoundEffect.FLOATING_HEARTS -> 300L
+            else -> 70L
+        }
+        if (now - prevSame < minSameGap || now - lastAnyPlayedAt < 28L) return
         lastPlayedAt[effect] = now
         lastAnyPlayedAt = now
 
@@ -108,12 +117,34 @@ class BaynanaSoundEffects(
                     ToneStep(0.06, 0.11, 783.99, 783.99, 0.20)
                 )
             )
+            AppSoundEffect.MESSAGE_READ -> renderSequence(
+                listOf(
+                    ToneStep(0.0, 0.055, 880.0, 987.77, 0.13),
+                    ToneStep(0.055, 0.12, 1174.66, 1318.51, 0.15)
+                )
+            )
             AppSoundEffect.HEART_PULSE -> renderSequence(
                 listOf(
                     ToneStep(0.0, 0.11, 145.0, 88.0, 0.28),
                     ToneStep(0.11, 0.13, 185.0, 105.0, 0.25),
                     ToneStep(0.15, 0.26, 523.25, 659.25, 0.18),
                     ToneStep(0.22, 0.30, 783.99, 1046.5, 0.15)
+                )
+            )
+            AppSoundEffect.HEART_CURTAIN -> renderSequence(
+                listOf(
+                    ToneStep(0.0, 0.18, 392.0, 440.0, 0.15),
+                    ToneStep(0.09, 0.20, 523.25, 587.33, 0.16),
+                    ToneStep(0.19, 0.24, 659.25, 783.99, 0.17),
+                    ToneStep(0.30, 0.32, 783.99, 1046.5, 0.15)
+                )
+            )
+            AppSoundEffect.FLOATING_HEARTS -> renderSequence(
+                listOf(
+                    ToneStep(0.0, 0.11, 587.33, 659.25, 0.12),
+                    ToneStep(0.075, 0.12, 739.99, 783.99, 0.13),
+                    ToneStep(0.15, 0.14, 880.0, 987.77, 0.13),
+                    ToneStep(0.23, 0.20, 1174.66, 1318.51, 0.12)
                 )
             )
             AppSoundEffect.LOVE_LETTER -> renderSequence(

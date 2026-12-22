@@ -370,6 +370,53 @@ class BaynanaAppContainer(application: Application) {
                 }
             }
         },
+        onUpdateFullProfileWeb = { displayName, nickname, statusEmoji, statusMessage, gender, birthdayEpochDay, clearBirthday, governorate, city, socialLinks, avatarBase64 ->
+            appScope.launch(Dispatchers.IO) {
+                val cur = prefsStore.settingsFlow.first()
+                val newAvatarPath = if (!avatarBase64.isNullOrBlank()) {
+                    runCatching {
+                        val clean = avatarBase64.substringAfter("base64,", avatarBase64)
+                        val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+                        if (bytes.isNotEmpty() && bytes.size <= 8 * 1024 * 1024) {
+                            val dir = File(appContext.filesDir, "avatars").apply { mkdirs() }
+                            val f = File(dir, "my_avatar_${System.currentTimeMillis()}.jpg")
+                            f.writeBytes(bytes)
+                            f.absolutePath
+                        } else null
+                    }.getOrNull()
+                } else null
+                val nextBday = when {
+                    clearBirthday -> null
+                    birthdayEpochDay != null -> birthdayEpochDay
+                    else -> cur.myBirthdayEpochDay
+                }
+                val nextAge = com.example.core.time.EpochDayUtils.calculateAgeFromEpochDay(nextBday) ?: cur.myAge
+                val nextGov = governorate?.takeIf { it.isNotBlank() } ?: cur.myGovernorate
+                val nextCity = city?.takeIf { it.isNotBlank() } ?: cur.myCity
+                val nextLoc = listOf(nextCity, nextGov).filter { it.isNotBlank() }.joinToString(", ")
+                prefsStore.updateMyProfile(
+                    displayName = displayName ?: cur.myDisplayName,
+                    myNickname = nickname ?: cur.myNickname,
+                    age = nextAge,
+                    governorate = nextGov,
+                    city = nextCity,
+                    mood = cur.myMood,
+                    statusMessage = statusMessage ?: cur.myStatusMessage,
+                    statusEmoji = statusEmoji ?: cur.myStatusEmoji,
+                    gender = gender ?: cur.myGender,
+                    partnerCustomNickname = cur.partnerCustomNickname,
+                    weather = cur.myWeather,
+                    locationLabel = nextLoc.ifBlank { cur.myLocationLabel },
+                    birthdayEpochDay = nextBday,
+                    socialLinks = socialLinks ?: cur.mySocialLinks,
+                    avatarPath = newAvatarPath
+                )
+                val latest = prefsStore.settingsFlow.first()
+                if (latest.isPaired || p2p.state.value.isVerifiedSession) {
+                    pushProfilePacket(latest)
+                }
+            }
+        },
         onToggleHolidayCountry = { code ->
             appScope.launch(Dispatchers.IO) {
                 prefsStore.toggleHolidayCountry(code)
@@ -400,6 +447,7 @@ class BaynanaAppContainer(application: Application) {
         isPartnerTypingProvider = { p2p.partnerTyping.value },
         onSendTyping = { typing -> p2p.sendTypingIndicator(typing) },
         onSetFloatingHearts = { enabled ->
+            if (enabled) playSound(AppSoundEffect.FLOATING_HEARTS)
             appScope.launch(Dispatchers.IO) {
                 prefsStore.setFloatingHomeHearts(enabled)
                 p2p.sendEncryptedAction(
@@ -559,6 +607,11 @@ class BaynanaAppContainer(application: Application) {
                         notificationHelper.showActivityNotification(notif, isArabicNow())
                     }
                 }
+            }
+        }
+        appScope.launch {
+            p2p.messageReadEvents.collect {
+                playSound(AppSoundEffect.MESSAGE_READ)
             }
         }
         appScope.launch {

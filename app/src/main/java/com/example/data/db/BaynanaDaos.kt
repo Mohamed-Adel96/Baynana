@@ -41,6 +41,9 @@ interface ChatDao {
     @Query("UPDATE chat_messages SET status = 'READ' WHERE senderId = 'PARTNER' AND status != 'READ'")
     suspend fun markAllIncomingAsRead()
 
+    @Query("SELECT status FROM chat_messages WHERE id = :id LIMIT 1")
+    suspend fun getStatusById(id: String): String?
+
     @Query("UPDATE chat_messages SET status = :status WHERE id = :id AND (status != 'READ' OR :status = 'READ')")
     suspend fun updateStatus(id: String, status: String)
 

@@ -168,6 +168,9 @@ class P2pSessionManager(
     private val _heartBurstEvents = MutableSharedFlow<Long>(extraBufferCapacity = 16)
     val heartBurstEvents: SharedFlow<Long> = _heartBurstEvents.asSharedFlow()
 
+    private val _messageReadEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val messageReadEvents: SharedFlow<String> = _messageReadEvents.asSharedFlow()
+
     private val _partnerTyping = MutableStateFlow(false)
     val partnerTyping: StateFlow<Boolean> = _partnerTyping.asStateFlow()
     private var typingTimeoutJob: Job? = null
@@ -1791,7 +1794,11 @@ class P2pSessionManager(
                 }
                 ACTION_ACK -> {
                     val ack = ackAdapter.fromJson(inner.jsonBody) ?: return@launch
+                    val prevStatus = db.chatDao().getStatusById(ack.messageId)
                     db.chatDao().updateStatus(ack.messageId, ack.status)
+                    if (ack.status == "READ" && prevStatus != null && prevStatus != "READ") {
+                        _messageReadEvents.tryEmit(ack.messageId)
+                    }
                 }
                 ACTION_RECALL -> {
                     db.chatDao().markRecalled(inner.itemId)
@@ -1861,6 +1868,7 @@ class P2pSessionManager(
                             localImagePath = path,
                             isGifSelfie = m.isGifSelfie,
                             isFavorite = m.isFavorite,
+                            addedBy = "PARTNER",
                             createdAt = m.createdAt,
                             updatedAt = m.updatedAt
                         )

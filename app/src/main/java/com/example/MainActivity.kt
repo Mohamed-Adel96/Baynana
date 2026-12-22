@@ -150,6 +150,7 @@ import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.BaynanaViewModel
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
+import com.example.ui.components.LocalSetFullscreenOverlay
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.EgyptianArabicStrings
 import com.example.ui.i18n.EnglishStrings
@@ -401,6 +402,7 @@ fun BaynanaRootApp(
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     var isHomeShowcaseMode by remember { mutableStateOf(false) }
+    var fullscreenOverlayCount by remember { mutableIntStateOf(0) }
     var openEditProfileTrigger by remember { mutableIntStateOf(0) }
 
     val mustPairNow = showInitialPairingFlow ||
@@ -677,9 +679,15 @@ fun BaynanaRootApp(
         }
     }
 
+    val isAnyHeartCurtainActive = introHeartCurtainDirection != null || pairingHeartCurtainDirection != null
+    val isAnyFullscreenOverlay = showSplash || isHomeShowcaseMode || isAnyHeartCurtainActive || fullscreenOverlayCount > 0
+
     CompositionLocalProvider(
         LocalLayoutDirection provides layoutDirection,
-        LocalSoundEffects provides vm::playSound
+        LocalSoundEffects provides vm::playSound,
+        LocalSetFullscreenOverlay provides { active ->
+            fullscreenOverlayCount = (fullscreenOverlayCount + if (active) 1 else -1).coerceAtLeast(0)
+        }
     ) {
         BaynanaTheme(themeMode = settings.themeMode, isArabic = isArabic) {
             val hostView = LocalView.current
@@ -689,7 +697,7 @@ fun BaynanaRootApp(
             val lightStatusIcons = !showSplash && isLightVariant
             if (!hostView.isInEditMode) {
                 SideEffect {
-                    val isFullscreen = showSplash || isHomeShowcaseMode || introHeartCurtainDirection != null
+                    val isFullscreen = isAnyFullscreenOverlay
                     onShowcaseModeChanged(isFullscreen)
                     val win = (hostView.context as? Activity)?.window ?: return@SideEffect
                     val ctrl = WindowCompat.getInsetsController(win, hostView)
@@ -773,6 +781,10 @@ fun BaynanaRootApp(
                                     OnboardingWalkthroughScreen(
                                         strings = strings,
                                         isArabic = isArabic,
+                                        themeMode = settings.themeMode,
+                                        languageMode = settings.languageMode,
+                                        onSelectThemeMode = vm::setThemeMode,
+                                        onSelectLanguageMode = vm::setLanguageMode,
                                         onContinueToProfileSetup = {
                                             onboardingForwardState.value = true
                                             onboardingStep = OnboardingStep.CHOICE
@@ -997,7 +1009,7 @@ fun BaynanaRootApp(
                                 contentWindowInsets = WindowInsets.navigationBars,
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 bottomBar = {
-                                    if (!useRail && showNavChrome && !(currentRoute == ROUTE_CHAT && imeVisible)) {
+                                    if (!useRail && showNavChrome && !isAnyFullscreenOverlay && !(currentRoute == ROUTE_CHAT && imeVisible)) {
                                         NavigationBar {
                                             tabs.forEach { tab ->
                                                 if (tab.route == ROUTE_CHAT) {
@@ -1246,6 +1258,18 @@ fun BaynanaRootApp(
                                                 memories = memories,
                                                 albums = albums,
                                                 notes = notes,
+                                                myDisplayName = formatNameWithNickname(
+                                                    settings.myDisplayName,
+                                                    settings.myNickname,
+                                                    if (isArabic) "أنا" else "Me"
+                                                ),
+                                                partnerDisplayName = settings.partnerCustomNickname.ifBlank {
+                                                    formatNameWithNickname(
+                                                        settings.partnerName,
+                                                        settings.partnerNickname,
+                                                        if (isArabic) "شريكي" else "Partner"
+                                                    )
+                                                },
                                                 onAddMemoryMedia = vm::addMemoryMedia,
                                                 onAddMemoriesBatch = { uris, editedPathsByIndex, album, caption, epochDay ->
                                                     vm.addMemoriesBatch(
@@ -1543,6 +1567,7 @@ fun BaynanaRootApp(
                     onFinished = {
                         introHeartCurtainDirection = null
                     },
+                    useFullscreenDialog = true,
                     testTag = "intro_heart_curtain_overlay"
                 )
 
@@ -1555,6 +1580,7 @@ fun BaynanaRootApp(
                     onFinished = {
                         pairingHeartCurtainDirection = null
                     },
+                    useFullscreenDialog = true,
                     testTag = "pairing_heart_curtain_overlay"
                 )
 

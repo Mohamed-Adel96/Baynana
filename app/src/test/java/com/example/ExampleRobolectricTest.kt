@@ -200,7 +200,8 @@ class ExampleRobolectricTest {
         com.example.data.db.BaynanaDatabase.MIGRATION_1_2,
         com.example.data.db.BaynanaDatabase.MIGRATION_2_3,
         com.example.data.db.BaynanaDatabase.MIGRATION_3_4,
-        com.example.data.db.BaynanaDatabase.MIGRATION_4_5
+        com.example.data.db.BaynanaDatabase.MIGRATION_4_5,
+        com.example.data.db.BaynanaDatabase.MIGRATION_5_6
       )
       .fallbackToDestructiveMigration(dropAllTables = true)
       .build()
@@ -222,6 +223,20 @@ class ExampleRobolectricTest {
       )
     )
     assertEquals("[]", upgradedDb.chatDao().getById("batch_mig_1")?.mediaItemsJson)
+    // Verify v6 memory_photos.addedBy column works after migration
+    upgradedDb.memoryPhotoDao().upsert(
+      com.example.data.db.MemoryPhotoEntity(
+        id = "mem_mig_1",
+        storyDateEpochDay = 20500L,
+        albumName = "Photos",
+        caption = "Test",
+        localImagePath = "/tmp/test.jpg",
+        addedBy = "PARTNER",
+        createdAt = 1234L,
+        updatedAt = 1234L
+      )
+    )
+    assertEquals("PARTNER", upgradedDb.memoryPhotoDao().getAllMemories().firstOrNull { it.id == "mem_mig_1" }?.addedBy)
     upgradedDb.close()
     rawFile.delete()
   }

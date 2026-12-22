@@ -17,6 +17,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -84,6 +87,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -102,6 +106,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -111,6 +116,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -135,10 +141,21 @@ import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.abs
 
+val LocalSetFullscreenOverlay = compositionLocalOf<(Boolean) -> Unit> { {} }
+
+private fun clampZoomOffset(offset: Offset, scale: Float, containerSize: IntSize): Offset {
+    if (scale <= 1.01f || containerSize.width <= 0 || containerSize.height <= 0) return Offset.Zero
+    val maxX = containerSize.width * (scale - 1f) * 0.5f
+    val maxY = containerSize.height * (scale - 1f) * 0.5f
+    return Offset(
+        x = offset.x.coerceIn(-maxX, maxX),
+        y = offset.y.coerceIn(-maxY, maxY)
+    )
+}
+
 /**
- * Full-screen Original Quality Image Viewer supporting pinch-to-zoom & double-tap zoom up to 8x,
- * with a physical-left heart-framed zoom readout, a physical-right heart-shaped X close button,
- * and a Save Photo action button.
+ * Full-screen Original Quality Image Viewer supporting pinch-to-zoom & smooth double-tap zoom
+ * centered on the tapped point, with heart-styled controls and a Save Photo action button.
  */
 @Composable
 fun ZoomableImageDialog(
@@ -159,8 +176,9 @@ fun ZoomableImageDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val playSound = LocalSoundEffects.current
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    val scaleAnim = remember { Animatable(1f) }
+    val offsetAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var isSaving by remember { mutableStateOf(false) }
     var showSaveConfirmDialog by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
@@ -205,18 +223,23 @@ fun ZoomableImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { containerSize = it }
                 .background(if (isContentRevealed) Color.Black else Color.Transparent)
                 .then(
                     if (isContentRevealed) {
                         Modifier
                             .pointerInput(Unit) {
                                 detectTransformGestures { _, pan, zoom, _ ->
-                                    val nextScale = (scale * zoom).coerceIn(1f, 8f)
-                                    scale = nextScale
-                                    offset = if (nextScale > 1f) {
-                                        Offset(offset.x + pan.x, offset.y + pan.y)
+                                    val nextScale = (scaleAnim.value * zoom).coerceIn(1f, 8f)
+                                    val rawOffset = if (nextScale > 1f) {
+                                        Offset(offsetAnim.value.x + pan.x, offsetAnim.value.y + pan.y)
                                     } else {
                                         Offset.Zero
+                                    }
+                                    val nextOffset = clampZoomOffset(rawOffset, nextScale, containerSize)
+                                    scope.launch {
+                                        scaleAnim.snapTo(nextScale)
+                                        offsetAnim.snapTo(nextOffset)
                                     }
                                 }
                             }
@@ -225,12 +248,48 @@ fun ZoomableImageDialog(
                                     onTap = {
                                         showControls = !showControls
                                     },
-                                    onDoubleTap = {
-                                        if (scale > 1.5f) {
-                                            scale = 1f
-                                            offset = Offset.Zero
-                                        } else {
-                                            scale = 4f
+                                    onDoubleTap = { tapOffset ->
+                                        scope.launch {
+                                            if (scaleAnim.value > 1.25f) {
+                                                val zoomJob = launch {
+                                                    scaleAnim.animateTo(
+                                                        1f,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                val panJob = launch {
+                                                    offsetAnim.animateTo(
+                                                        Offset.Zero,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                zoomJob.join()
+                                                panJob.join()
+                                            } else {
+                                                val targetScale = 3.2f
+                                                val sz = if (containerSize.width > 0 && containerSize.height > 0) containerSize else size
+                                                val dx = tapOffset.x - sz.width / 2f
+                                                val dy = tapOffset.y - sz.height / 2f
+                                                val targetOffset = clampZoomOffset(
+                                                    Offset(-dx * (targetScale - 1f), -dy * (targetScale - 1f)),
+                                                    targetScale,
+                                                    sz
+                                                )
+                                                val zoomJob = launch {
+                                                    scaleAnim.animateTo(
+                                                        targetScale,
+                                                        tween(300, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                val panJob = launch {
+                                                    offsetAnim.animateTo(
+                                                        targetOffset,
+                                                        tween(300, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                zoomJob.join()
+                                                panJob.join()
+                                            }
                                         }
                                     },
                                     onLongPress = {
@@ -256,15 +315,15 @@ fun ZoomableImageDialog(
                     .fillMaxSize()
                     .graphicsLayer(
                         alpha = if (isContentRevealed) 1f else 0f,
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
+                        scaleX = scaleAnim.value,
+                        scaleY = scaleAnim.value,
+                        translationX = offsetAnim.value.x,
+                        translationY = offsetAnim.value.y
                     )
             )
 
             AnimatedVisibility(
-                visible = isContentRevealed && showControls && scale <= 1.05f,
+                visible = isContentRevealed && showControls && scaleAnim.value <= 1.05f,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier.fillMaxSize()
@@ -368,8 +427,9 @@ fun HomeCoverShowcaseDialog(
     val safeInitialPage = initialPage.coerceIn(0, (covers.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeInitialPage, pageCount = { covers.size })
 
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    val scaleAnim = remember { Animatable(1f) }
+    val offsetAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var showcaseContainerSize by remember { mutableStateOf(IntSize.Zero) }
     var isSaving by remember { mutableStateOf(false) }
     var showSaveConfirmDialog by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
@@ -377,8 +437,8 @@ fun HomeCoverShowcaseDialog(
     var isContentRevealed by remember { mutableStateOf(false) }
 
     LaunchedEffect(pagerState.currentPage) {
-        scale = 1f
-        offset = Offset.Zero
+        scaleAnim.snapTo(1f)
+        offsetAnim.snapTo(Offset.Zero)
         onPageChanged(pagerState.currentPage)
     }
 
@@ -427,6 +487,7 @@ fun HomeCoverShowcaseDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { showcaseContainerSize = it }
                 .background(if (isContentRevealed) Color.Black else Color.Transparent)
                 .then(
                     if (isContentRevealed) {
@@ -434,12 +495,48 @@ fun HomeCoverShowcaseDialog(
                             .pointerInput(pagerState.currentPage) {
                                 detectTapGestures(
                                     onTap = { showControls = !showControls },
-                                    onDoubleTap = {
-                                        if (scale > 1.5f) {
-                                            scale = 1f
-                                            offset = Offset.Zero
-                                        } else {
-                                            scale = 4f
+                                    onDoubleTap = { tapOffset ->
+                                        scope.launch {
+                                            if (scaleAnim.value > 1.25f) {
+                                                val zoomJob = launch {
+                                                    scaleAnim.animateTo(
+                                                        1f,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                val panJob = launch {
+                                                    offsetAnim.animateTo(
+                                                        Offset.Zero,
+                                                        tween(280, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                zoomJob.join()
+                                                panJob.join()
+                                            } else {
+                                                val targetScale = 3.2f
+                                                val sz = if (showcaseContainerSize.width > 0 && showcaseContainerSize.height > 0) showcaseContainerSize else size
+                                                val dx = tapOffset.x - sz.width / 2f
+                                                val dy = tapOffset.y - sz.height / 2f
+                                                val targetOffset = clampZoomOffset(
+                                                    Offset(-dx * (targetScale - 1f), -dy * (targetScale - 1f)),
+                                                    targetScale,
+                                                    sz
+                                                )
+                                                val zoomJob = launch {
+                                                    scaleAnim.animateTo(
+                                                        targetScale,
+                                                        tween(300, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                val panJob = launch {
+                                                    offsetAnim.animateTo(
+                                                        targetOffset,
+                                                        tween(300, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                zoomJob.join()
+                                                panJob.join()
+                                            }
                                         }
                                     },
                                     onLongPress = {
@@ -457,20 +554,22 @@ fun HomeCoverShowcaseDialog(
                                         val pressedCount = event.changes.count { it.pressed }
                                         val zoomChange = event.calculateZoom()
                                         val panChange = event.calculatePan()
-                                        if (pressedCount > 1 || scale > 1.02f) {
-                                            val nextScale = (scale * zoomChange).coerceIn(1f, 8f)
+                                        if (pressedCount > 1 || scaleAnim.value > 1.02f) {
+                                            val nextScale = (scaleAnim.value * zoomChange).coerceIn(1f, 8f)
+                                            val sz = if (showcaseContainerSize.width > 0 && showcaseContainerSize.height > 0) showcaseContainerSize else size
                                             val nextOffset = if (nextScale <= 1.01f) {
                                                 Offset.Zero
                                             } else {
-                                                val maxX = size.width * (nextScale - 1f) * 0.5f
-                                                val maxY = size.height * (nextScale - 1f) * 0.5f
-                                                Offset(
-                                                    x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
-                                                    y = (offset.y + panChange.y).coerceIn(-maxY, maxY)
+                                                clampZoomOffset(
+                                                    Offset(offsetAnim.value.x + panChange.x, offsetAnim.value.y + panChange.y),
+                                                    nextScale,
+                                                    sz
                                                 )
                                             }
-                                            scale = nextScale
-                                            offset = nextOffset
+                                            scope.launch {
+                                                scaleAnim.snapTo(nextScale)
+                                                offsetAnim.snapTo(nextOffset)
+                                            }
                                             if (pressedCount > 1 || abs(panChange.x) > 0.5f || abs(panChange.y) > 0.5f) {
                                                 event.changes.forEach { it.consume() }
                                             }
@@ -485,7 +584,7 @@ fun HomeCoverShowcaseDialog(
         ) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = isContentRevealed && covers.size > 1 && scale <= 1.02f,
+                userScrollEnabled = isContentRevealed && covers.size > 1 && scaleAnim.value <= 1.02f,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer(alpha = if (isContentRevealed) 1f else 0f)
@@ -505,10 +604,10 @@ fun HomeCoverShowcaseDialog(
                             .then(
                                 if (isCurrent) {
                                     Modifier.graphicsLayer(
-                                        scaleX = scale,
-                                        scaleY = scale,
-                                        translationX = offset.x,
-                                        translationY = offset.y
+                                        scaleX = scaleAnim.value,
+                                        scaleY = scaleAnim.value,
+                                        translationX = offsetAnim.value.x,
+                                        translationY = offsetAnim.value.y
                                     )
                                 } else {
                                     Modifier
@@ -519,7 +618,7 @@ fun HomeCoverShowcaseDialog(
             }
 
             AnimatedVisibility(
-                visible = isContentRevealed && showControls && scale <= 1.05f,
+                visible = isContentRevealed && showControls && scaleAnim.value <= 1.05f,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier.fillMaxSize()
@@ -1402,6 +1501,7 @@ private fun saveImageModelToGallery(context: Context, imageModel: Any): Boolean 
 fun ImmersiveDialogWindowEffect() {
     val view = LocalView.current
     val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+    val setFullscreenOverlay = LocalSetFullscreenOverlay.current
 
     fun applyTrueFullscreen(win: android.view.Window) {
         win.setDimAmount(0f)
@@ -1414,8 +1514,10 @@ fun ImmersiveDialogWindowEffect() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT
         )
+        @Suppress("DEPRECATION")
         win.addFlags(
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_FULLSCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
         )
@@ -1457,8 +1559,18 @@ fun ImmersiveDialogWindowEffect() {
         applyTrueFullscreen(win)
     }
 
+    DisposableEffect(Unit) {
+        setFullscreenOverlay(true)
+        onDispose {
+            setFullscreenOverlay(false)
+        }
+    }
+
     DisposableEffect(dialogWindow, view) {
         val win = dialogWindow
+        if (win != null) {
+            view.post { applyTrueFullscreen(win) }
+        }
         val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
             if (hasFocus && win != null) {
                 applyTrueFullscreen(win)

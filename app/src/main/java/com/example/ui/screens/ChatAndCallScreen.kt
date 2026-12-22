@@ -142,7 +142,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -2740,49 +2743,34 @@ private fun VoiceAudioBubble(
 @Composable
 private fun MessageStatusHearts(status: String) {
     val grayTint = Color(0xFF9CA3AF)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((-3).dp),
+    val tint = if (status == "READ") HeartGlow else grayTint
+    val isDouble = status == "READ" || status == "DELIVERED"
+    val desc = when (status) {
+        "READ" -> "READ"
+        "DELIVERED" -> "DELIVERED"
+        else -> "SENT"
+    }
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .padding(horizontal = 4.dp, vertical = 2.dp)
+            .semantics { contentDescription = desc }
             .testTag("message_status_hearts")
     ) {
-        when (status) {
-            "READ" -> {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = "READ",
-                    tint = HeartGlow,
-                    modifier = Modifier.size(14.dp)
-                )
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = null,
-                    tint = HeartGlow,
-                    modifier = Modifier.size(14.dp)
-                )
+        if (isDouble) {
+            Canvas(modifier = Modifier.size(width = 21.dp, height = 13.dp)) {
+                val heartW = 13.dp.toPx()
+                val heartH = size.height
+                val leftPath = buildBaynanaLogoHeartPath(heartW, heartH)
+                drawPath(path = leftPath, color = tint)
+                val rightPath = buildBaynanaLogoHeartPath(heartW, heartH)
+                rightPath.translate(Offset(size.width - heartW, 0f))
+                drawPath(path = rightPath, color = tint)
             }
-            "DELIVERED" -> {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = "DELIVERED",
-                    tint = grayTint,
-                    modifier = Modifier.size(14.dp)
-                )
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = null,
-                    tint = grayTint,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            else -> {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = "SENT",
-                    tint = grayTint,
-                    modifier = Modifier.size(14.dp)
-                )
+        } else {
+            Canvas(modifier = Modifier.size(width = 13.dp, height = 13.dp)) {
+                val path = buildBaynanaLogoHeartPath(size.width, size.height)
+                drawPath(path = path, color = tint)
             }
         }
     }

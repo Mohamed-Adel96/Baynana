@@ -46,6 +46,7 @@ data class MemoryPhotoEntity(
     val localImagePath: String,
     val isGifSelfie: Boolean = false,
     val isFavorite: Boolean = false,
+    val addedBy: String = "ME",
     val createdAt: Long,
     val updatedAt: Long
 )

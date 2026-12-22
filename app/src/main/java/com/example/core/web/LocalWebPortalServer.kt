@@ -9,6 +9,7 @@ import com.example.core.time.HolidayCatalog
 import com.example.core.weather.EgyptLocationsCatalog
 import com.example.data.db.BaynanaDatabase
 import com.example.data.prefs.AppPreferencesStore
+import com.example.data.prefs.SocialLinkItem
 import com.example.data.prefs.TrustedWebDevice
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.SafeEmojiCatalog
@@ -154,6 +155,19 @@ class LocalWebPortalServer(
     private val onBrowserApprovalRequested: (WebApprovalRequest) -> Unit = {},
     private val onNewBrowserLogin: (TrustedWebDevice) -> Unit = {},
     private val onUpdateExtendedProfile: (gender: String?, partnerCustomNickname: String?) -> Unit = { _, _ -> },
+    private val onUpdateFullProfileWeb: (
+        displayName: String?,
+        nickname: String?,
+        statusEmoji: String?,
+        statusMessage: String?,
+        gender: String?,
+        birthdayEpochDay: Long?,
+        clearBirthday: Boolean,
+        governorate: String?,
+        city: String?,
+        socialLinks: List<SocialLinkItem>?,
+        avatarBase64: String?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     private val onToggleHolidayCountry: (countryCode: String) -> Unit = {},
     private val onPinSpecialDay: (itemId: String) -> Unit = {},
     private val onUpdateAlertSettings: (
@@ -1332,6 +1346,7 @@ class LocalWebPortalServer(
                         .put("gender", s.myGender)
                         .put("age", s.myAge ?: JSONObject.NULL)
                         .put("birthdayText", s.myBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) } ?: "")
+                        .put("birthdayEpochDay", s.myBirthdayEpochDay ?: JSONObject.NULL)
                         .put("zodiac", buildZodiacJson(s.myBirthdayEpochDay))
                         .put("mood", s.myMood)
                         .put("statusMessage", s.myStatusMessage)
@@ -1350,6 +1365,11 @@ class LocalWebPortalServer(
                         .put("city", EgyptLocationsCatalog.localizeCity(s.myGovernorate, s.myCity, isAr))
                         .put("cityRaw", s.myCity)
                         .put("location", myLocLocalized)
+                        .put("socialLinks", JSONArray().apply {
+                            s.mySocialLinks.forEach { ln ->
+                                put(JSONObject().put("id", ln.id).put("platform", ln.platform).put("handleOrUrl", ln.handleOrUrl))
+                            }
+                        })
                         .put("avatarUrl", if (!s.myAvatarPath.isNullOrBlank()) "/api/media?type=my_avatar" else "")
                 )
                 .put(
@@ -1360,6 +1380,7 @@ class LocalWebPortalServer(
                         .put("gender", s.partnerGender)
                         .put("age", s.partnerAge ?: JSONObject.NULL)
                         .put("birthdayText", s.partnerBirthdayEpochDay?.let { EpochDayUtils.formatEpochDayUtc(it) } ?: "")
+                        .put("birthdayEpochDay", s.partnerBirthdayEpochDay ?: JSONObject.NULL)
                         .put("zodiac", buildZodiacJson(s.partnerBirthdayEpochDay))
                         .put("mood", s.partnerMood)
                         .put("statusMessage", s.partnerStatusMessage)
@@ -1374,6 +1395,11 @@ class LocalWebPortalServer(
                         )
                         .put("condition", EgyptLocationsCatalog.localizeWeatherCondition(s.partnerWeatherCondition, isAr))
                         .put("location", partnerLocLocalized)
+                        .put("socialLinks", JSONArray().apply {
+                            s.partnerSocialLinks.forEach { ln ->
+                                put(JSONObject().put("id", ln.id).put("platform", ln.platform).put("handleOrUrl", ln.handleOrUrl))
+                            }
+                        })
                         .put("avatarUrl", if (!s.partnerAvatarPath.isNullOrBlank()) "/api/media?type=partner_avatar" else "")
                 )
                 .put("specialDay", pinnedText ?: JSONObject.NULL)
@@ -2003,22 +2029,65 @@ class LocalWebPortalServer(
         fun optNullable(key: String): String? =
             if (json.has(key) && !json.isNull(key)) json.optString(key).trim() else null
 
-        onUpdateQuickProfile(
-            optNullable("displayName")?.take(60),
-            optNullable("nickname")?.take(40),
-            optNullable("mood")?.take(30),
-            optNullable("statusMessage")?.take(140),
-            optNullable("statusEmoji")?.take(24),
-            optNullable("weather")?.take(30),
-            optNullable("governorate")?.take(60),
-            optNullable("city")?.take(60),
-            optNullable("themeMode")?.take(20),
-            optNullable("languageMode")?.take(20)
-        )
-        val gender = optNullable("gender")?.take(20)
-        val partnerNick = optNullable("partnerCustomNickname")?.take(40)
-        if (gender != null || partnerNick != null) {
-            onUpdateExtendedProfile(gender, partnerNick)
+        val isFullModalEdit = json.optBoolean("fullProfileEdit", false)
+        if (isFullModalEdit) {
+            val clearBirthday = json.optBoolean("clearBirthday", false)
+            val bdayEpoch = if (json.has("birthdayEpochDay") && !json.isNull("birthdayEpochDay")) {
+                json.optLong("birthdayEpochDay")
+            } else null
+            val parsedLinks: List<SocialLinkItem>? = if (json.has("socialLinks") && !json.isNull("socialLinks")) {
+                val arr = json.optJSONArray("socialLinks")
+                if (arr != null) {
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val platform = o.optString("platform").trim().take(40)
+                            val handle = o.optString("handleOrUrl").trim().take(200)
+                            if (handle.isNotBlank()) {
+                                add(
+                                    SocialLinkItem(
+                                        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                                        platform = platform.ifBlank { "Link" },
+                                        handleOrUrl = handle
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else null
+            } else null
+            val avatarB64 = optNullable("avatarBase64")
+            onUpdateFullProfileWeb(
+                optNullable("displayName")?.take(60),
+                optNullable("nickname")?.take(40),
+                optNullable("statusEmoji")?.take(24),
+                optNullable("statusMessage")?.take(140),
+                optNullable("gender")?.take(20),
+                bdayEpoch,
+                clearBirthday,
+                optNullable("governorate")?.take(60),
+                optNullable("city")?.take(60),
+                parsedLinks,
+                avatarB64
+            )
+        } else {
+            onUpdateQuickProfile(
+                optNullable("displayName")?.take(60),
+                optNullable("nickname")?.take(40),
+                optNullable("mood")?.take(30),
+                optNullable("statusMessage")?.take(140),
+                optNullable("statusEmoji")?.take(24),
+                optNullable("weather")?.take(30),
+                optNullable("governorate")?.take(60),
+                optNullable("city")?.take(60),
+                optNullable("themeMode")?.take(20),
+                optNullable("languageMode")?.take(20)
+            )
+            val gender = optNullable("gender")?.take(20)
+            val partnerNick = optNullable("partnerCustomNickname")?.take(40)
+            if (gender != null || partnerNick != null) {
+                onUpdateExtendedProfile(gender, partnerNick)
+            }
         }
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
@@ -2339,7 +2408,8 @@ class LocalWebPortalServer(
     0%, 100% { transform: scale(0.92); opacity: 0.85; }
     50% { transform: scale(1.06); opacity: 1; }
   }
-  .seen-hearts { display: inline-flex; align-items: center; letter-spacing: -4px; font-size: 13px; font-weight: 800; margin-inline-start: 5px; user-select: none; }
+  .seen-hearts { display: inline-flex; align-items: center; margin-inline-start: 5px; user-select: none; line-height: 1; vertical-align: middle; }
+  .seen-hearts svg { display: block; }
   .seen-hearts.read { color: #EC4899; }
   .seen-hearts.sent { color: #9CA3AF; }
   .typing-bubble { align-self: flex-start; background: var(--surface); border: 1.5px solid #F472B6; border-radius: 18px; padding: 8px 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--primary-dark); }
@@ -2625,9 +2695,82 @@ class LocalWebPortalServer(
   .resource-card { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: 20px; border: 1.5px solid var(--border); background: var(--surface); }
   .mem-meta-preview { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0; }
   .mem-meta-thumb { width: 72px; height: 72px; border-radius: 12px; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; background: #140B0E; }
+
+  /* ===== Theme-colored Hearts Browser Frame ===== */
+  body { padding: 20px; position: relative; }
+  #heartsFrameLayer { position: fixed; inset: 0; pointer-events: none; z-index: 60; }
+  .hf-strip { position: fixed; pointer-events: none; background-color: var(--primary); opacity: 0.72; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23000' d='M12 20.5l-1.2-1.1C5.6 14.8 2.5 12 2.5 8.5 2.5 5.8 4.6 3.7 7.3 3.7c1.5 0 3 .7 3.9 1.9L12 6.5l.8-.9c.9-1.2 2.4-1.9 3.9-1.9 2.7 0 4.8 2.1 4.8 4.8 0 3.5-3.1 6.3-8.3 10.9L12 20.5z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23000' d='M12 20.5l-1.2-1.1C5.6 14.8 2.5 12 2.5 8.5 2.5 5.8 4.6 3.7 7.3 3.7c1.5 0 3 .7 3.9 1.9L12 6.5l.8-.9c.9-1.2 2.4-1.9 3.9-1.9 2.7 0 4.8 2.1 4.8 4.8 0 3.5-3.1 6.3-8.3 10.9L12 20.5z'/%3E%3C/svg%3E"); -webkit-mask-size: 18px 18px; mask-size: 18px 18px; }
+  .hf-top { top: 2px; left: 2px; right: 2px; height: 18px; -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x; }
+  .hf-bottom { bottom: 2px; left: 2px; right: 2px; height: 18px; -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x; }
+  .hf-left { top: 20px; bottom: 20px; left: 2px; width: 18px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
+  .hf-right { top: 20px; bottom: 20px; right: 2px; width: 18px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
+  .shell { border: 2px solid color-mix(in srgb, var(--primary) 55%, var(--border)); border-radius: 26px; background: color-mix(in srgb, var(--bg) 96%, var(--surface)); }
+
+  /* ===== Enforce visible borders on EVERY button across the browser portal ===== */
+  button, .btn, .btn-outline, .btn-cancel-pill, .btn-danger-pill, .tab-btn, .wa-icon, .wa-icon.btn,
+  .emoji-cell, .settings-pill-btn, .settings-radio-pill, .web-sticker-tile, .bubble-menu-btn,
+  .hero-nav-btn, .hero-owner-pill, .hero-dl-btn, .hero-del-btn, .lightbox-hud-btn, .lightbox-close,
+  .lightbox-nav, .lightbox-owner-pill, .lightbox-dl-btn, a.btn-outline {
+    border-width: 1.5px !important;
+    border-style: solid !important;
+  }
+  button:not(.btn):not(.btn-danger-pill):not(.tab-btn.active):not(.hero-del-btn):not(.lightbox-close),
+  .tab-btn:not(.active), .wa-icon:not(.btn), .bubble-menu-btn, .emoji-cell, .settings-pill-btn,
+  .settings-radio-pill, .web-sticker-tile, .btn-outline, .btn-cancel-pill, a.btn-outline {
+    border-color: color-mix(in srgb, var(--primary) 48%, var(--border)) !important;
+  }
+  .btn, .tab-btn.active, .wa-icon.btn, .lightbox-close {
+    border-color: var(--primary-dark) !important;
+  }
+  .btn-danger-pill, .btn-outline-danger {
+    border-color: #DC2626 !important;
+  }
+
+  /* ===== Account Stacked Data Cards & Edit Profile Modal (matches app Screenshots 3 & 4) ===== */
+  .account-person-card { display: flex; flex-direction: column; gap: 12px; border: 1.5px solid color-mix(in srgb, var(--primary) 35%, var(--border)); }
+  .account-person-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .account-person-avatar { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; border: 3px solid var(--primary); background: var(--surface-var); cursor: zoom-in; flex-shrink: 0; }
+  .account-person-avatar.online { border-color: var(--online); }
+  .account-person-avatar-ph { width: 72px; height: 72px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 28px; border: 3px solid var(--primary); background: var(--surface-var); color: var(--primary); flex-shrink: 0; }
+  .account-data-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ep-modal-card { max-width: 470px; width: 100%; max-height: 92vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; border-radius: 28px; border: 1.5px solid color-mix(in srgb, var(--primary) 35%, var(--border)); }
+  .ep-modal-head { padding: 18px 22px 10px; display: flex; align-items: center; justify-content: space-between; }
+  .ep-modal-head h2 { margin: 0; font-size: 22px; font-weight: 800; color: var(--text); }
+  .ep-modal-body { padding: 6px 22px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .ep-avatar-wrap { position: relative; width: 104px; height: 104px; margin: 2px auto 6px; }
+  .ep-avatar-img, .ep-avatar-ph { width: 104px; height: 104px; border-radius: 50%; object-fit: cover; border: 3px solid var(--primary); background: var(--surface-var); display: flex; align-items: center; justify-content: center; font-size: 38px; color: var(--primary); }
+  .ep-avatar-edit-btn { position: absolute; bottom: 2px; inset-inline-end: 0; width: 38px; height: 38px; min-width: 38px; min-height: 38px; border-radius: 50%; background: var(--primary); color: var(--btn-ink); font-size: 16px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; box-shadow: 0 3px 10px rgba(0,0,0,0.3); }
+  .ep-field { position: relative; display: flex; flex-direction: column; gap: 4px; }
+  .ep-field label { font-size: 12px; font-weight: 700; color: var(--muted); padding-inline-start: 14px; }
+  .ep-input { width: 100%; border-radius: 999px; border: 1.5px solid var(--border); background: transparent; color: var(--text); padding: 13px 18px; font-size: 15px; outline: none; min-height: 50px; }
+  .ep-input:focus { border-color: var(--primary); }
+  .ep-input[readonly] { color: var(--text); opacity: 0.92; cursor: default; }
+  .ep-status-row { display: flex; align-items: center; gap: 10px; }
+  .ep-emoji-btn { width: 52px; height: 52px; min-width: 52px; min-height: 52px; border-radius: 50%; background: var(--surface-var); font-size: 24px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .ep-gender-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ep-gender-pill { min-height: 48px; border-radius: 999px; background: transparent; color: var(--text); font-weight: 700; font-size: 15px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+  .ep-gender-pill.active { background: color-mix(in srgb, var(--primary) 26%, var(--surface)); color: var(--text); border-color: var(--primary) !important; border-width: 2px !important; }
+  .ep-zodiac-card { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 999px; border: 1.5px solid var(--border); background: color-mix(in srgb, var(--surface-var) 45%, transparent); font-weight: 700; font-size: 15px; }
+  .ep-zodiac-icon { width: 34px; height: 34px; border-radius: 10px; background: var(--surface-var); padding: 4px; object-fit: contain; flex-shrink: 0; }
+  .ep-social-card { border: 1.5px solid var(--border); border-radius: 20px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .ep-social-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .ep-social-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 14px; background: var(--surface-var); font-size: 13px; }
+  .ep-modal-footer { padding: 12px 22px 18px; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: var(--surface); }
+  .ep-modal-footer button { min-height: 48px; border-radius: 999px; font-size: 15px; font-weight: 800; }
+  @media (max-width: 520px) {
+    body { padding: 14px; }
+    .hf-top, .hf-bottom { height: 14px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+    .hf-left, .hf-right { width: 14px; top: 16px; bottom: 16px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+  }
 </style>
 </head>
 <body>
+<div id="heartsFrameLayer" aria-hidden="true">
+  <div class="hf-strip hf-top"></div>
+  <div class="hf-strip hf-bottom"></div>
+  <div class="hf-strip hf-left"></div>
+  <div class="hf-strip hf-right"></div>
+</div>
 <div id="authScreen" class="center-wrap">
   <header class="auth-head">
     <a class="auth-brand" href="/"><img src="/logo.svg" alt="" width="36" height="36"><b>$initialTitle</b></a>
@@ -2689,6 +2832,7 @@ class LocalWebPortalServer(
       <button class="tab-btn" data-tab="letters" id="tabBtnLetters" type="button">جوابات الحب</button>
       <button class="tab-btn" data-tab="notifications" id="tabBtnNotifications" type="button">الإشعارات</button>
       <button class="tab-btn" data-tab="profile" id="tabBtnProfile" type="button">حسابي</button>
+      <button class="tab-btn" data-tab="settings" id="tabBtnSettings" type="button">⚙️ الإعدادات</button>
     </nav>
   </header>
 
@@ -2957,41 +3101,37 @@ class LocalWebPortalServer(
 
       <div id="tabProfile" class="stack hidden">
         <div id="profileViewAccount" class="stack">
-          <div id="profileDetailsSummaryCard" class="card stack">
-            <div class="row-wrap" style="justify-content:space-between;">
-              <div class="row-wrap">
-                <div id="profileZodiacPreview" class="zodiac-inline"></div>
-              </div>
-              <div class="row-wrap">
-                <button id="viewMyProfileBtn" class="btn-outline btn-sm" type="button">🪪 عرض بياناتي</button>
-                <button id="viewPartnerProfileBtn" class="btn-outline btn-sm" type="button">💞 بيانات شريكي</button>
+          <div id="myAccountDataCard" class="card account-person-card">
+            <div class="row-wrap" style="justify-content:space-between;align-items:center;">
+              <h3 id="myAccountHeading" style="margin:0;">بياناتي</h3>
+              <button id="openEditProfileModalBtn" class="btn btn-sm" type="button">✏️ تعديل بياناتي</button>
+            </div>
+            <div class="account-person-head">
+              <img id="myAccountAvatarImg" class="account-person-avatar hidden" alt="">
+              <div id="myAccountAvatarPh" class="account-person-avatar-ph">👤</div>
+              <div style="flex:1;min-width:160px;">
+                <div id="myAccountNameTxt" style="font-size:18px;font-weight:800;"></div>
+                <div id="myAccountStatusTxt" style="font-size:13px;color:var(--muted);"></div>
               </div>
             </div>
+            <div id="myAccountPills" class="account-data-grid"></div>
+            <div id="myAccountSocialList" class="stack hidden"></div>
           </div>
-          <div class="card">
-            <div class="row-wrap" style="justify-content:space-between;align-items:center;margin-bottom:10px;">
-              <h3 id="profileHeading" style="margin:0;">حسابي</h3>
-              <button id="openSettingsHubBtn" class="btn-outline btn-sm" type="button">⚙️ الإعدادات</button>
+
+          <div id="partnerAccountDataCard" class="card account-person-card">
+            <h3 id="partnerAccountHeading" style="margin:0;">بيانات شريكي</h3>
+            <div class="account-person-head">
+              <img id="partnerAccountAvatarImg" class="account-person-avatar hidden" alt="">
+              <div id="partnerAccountAvatarPh" class="account-person-avatar-ph">💞</div>
+              <div style="flex:1;min-width:160px;">
+                <div id="partnerAccountNameTxt" style="font-size:18px;font-weight:800;"></div>
+                <div id="partnerAccountStatusTxt" style="font-size:13px;color:var(--muted);"></div>
+              </div>
             </div>
-            <form id="profileForm" class="stack">
-              <div class="grid2">
-                <input id="profNameInput" class="input-field" placeholder="اسمك">
-                <input id="profNickInput" class="input-field" placeholder="اسم الدلع (اختياري)">
-              </div>
-              <div>
-                <select id="profGenderSelect" class="input-field" style="width:100%;">
-                  <option value="">الجنس: غير محدد</option>
-                  <option value="MALE">ذكر</option>
-                  <option value="FEMALE">أنثى</option>
-                </select>
-              </div>
-              <div class="grid2">
-                <select id="profGovSelect" class="input-field"></select>
-                <select id="profCitySelect" class="input-field"></select>
-              </div>
-              <button type="submit" class="btn btn-pill" id="saveProfileWebBtn">حفظ ومزامنة</button>
-            </form>
+            <div id="partnerAccountPills" class="account-data-grid"></div>
+            <div id="partnerAccountSocialList" class="stack hidden"></div>
           </div>
+
           <div class="card" id="statusQuickCard">
             <h4 id="statusQuickCardHeading" style="margin:0 0 10px;">✨ حالتي الآن</h4>
             <div class="row-wrap" style="justify-content:space-between;">
@@ -3013,6 +3153,8 @@ class LocalWebPortalServer(
               <div id="webEmojiGrid" class="emoji-grid"></div>
             </div>
           </div>
+          <!-- Hidden legacy hooks preserved for quick access compatibility -->
+          <div id="profileDetailsSummaryCard" class="hidden"><div id="profileZodiacPreview" class="zodiac-inline"></div><button id="viewMyProfileBtn" type="button"></button><button id="viewPartnerProfileBtn" type="button"></button><button id="openSettingsHubBtn" type="button"></button><form id="profileForm"><input id="profNameInput"><input id="profNickInput"><select id="profGenderSelect"></select><select id="profGovSelect"></select><select id="profCitySelect"></select><button id="saveProfileWebBtn" type="submit"></button></form><h3 id="profileHeading"></h3></div>
         </div>
 
         <div id="profileViewHub" class="card stack hidden">
@@ -3415,6 +3557,86 @@ class LocalWebPortalServer(
   </div>
 </div>
 
+<div id="editProfileModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card ep-modal-card">
+    <div class="ep-modal-head">
+      <h2 id="epModalTitle">تعديل بياناتي</h2>
+    </div>
+    <div class="ep-modal-body">
+      <div class="ep-avatar-wrap">
+        <img id="epAvatarPreviewImg" class="ep-avatar-img hidden" alt="">
+        <div id="epAvatarPreviewPh" class="ep-avatar-ph">👤</div>
+        <button id="epAvatarEditBtn" class="ep-avatar-edit-btn" type="button" title="تغيير الصورة">✏️</button>
+        <input id="epAvatarFileInput" type="file" accept="image/*" class="hidden">
+      </div>
+      <div class="ep-field">
+        <label id="epNameLabel" for="epNameInput">اسمك إيه؟</label>
+        <input id="epNameInput" class="ep-input" maxlength="60" placeholder="اسمك">
+      </div>
+      <div class="ep-field">
+        <label id="epNickLabel" for="epNickInput">اسم الدلع (اختياري)</label>
+        <input id="epNickInput" class="ep-input" maxlength="40" placeholder="اسم الدلع (اختياري)">
+      </div>
+      <div class="ep-field">
+        <label id="epStatusLabel" for="epStatusMsgInput">رسالة الحالة</label>
+        <div class="ep-status-row">
+          <button id="epEmojiBtn" class="ep-emoji-btn" type="button" title="إيموجي الحالة">😊</button>
+          <input id="epStatusMsgInput" class="ep-input" maxlength="140" placeholder="رسالة الحالة" style="flex:1;">
+        </div>
+        <div id="epEmojiDrawer" class="emoji-drawer hidden" style="margin-top:6px;">
+          <div id="epEmojiGrid" class="emoji-grid"></div>
+        </div>
+      </div>
+      <div class="ep-field">
+        <label id="epGenderLabel">النوع</label>
+        <div class="ep-gender-row">
+          <button id="epGenderMaleBtn" class="ep-gender-pill" type="button">ذكر</button>
+          <button id="epGenderFemaleBtn" class="ep-gender-pill" type="button">أنثى</button>
+        </div>
+      </div>
+      <div class="ep-field">
+        <label id="epBirthdayLabel" for="epBirthdayInput">🎂 تاريخ ميلادك</label>
+        <input id="epBirthdayInput" class="ep-input" type="date">
+      </div>
+      <div class="ep-field">
+        <label id="epAgeLabel" for="epAgeOutput">عمرك</label>
+        <input id="epAgeOutput" class="ep-input" type="text" readonly placeholder="—">
+      </div>
+      <div id="epZodiacCard" class="ep-zodiac-card hidden">
+        <img id="epZodiacIconImg" class="ep-zodiac-icon hidden" alt="">
+        <span id="epZodiacText"></span>
+      </div>
+      <div class="ep-field">
+        <label id="epGovLabel" for="epGovSelect">المحافظة</label>
+        <select id="epGovSelect" class="ep-input"></select>
+      </div>
+      <div class="ep-field">
+        <label id="epCityLabel" for="epCitySelect">المدينة</label>
+        <select id="epCitySelect" class="ep-input"></select>
+      </div>
+      <div class="ep-social-card">
+        <div class="ep-social-head">
+          <span id="epSocialTitle" style="font-weight:700;font-size:14px;">🔗 روابط السوشيال ميديا</span>
+          <button id="epAddSocialBtn" class="btn-outline btn-sm" type="button">+ إضافة رابط سوشيال</button>
+        </div>
+        <div id="epSocialFormRow" class="hidden stack" style="gap:8px;">
+          <input id="epSocialPlatformInput" class="input-field" placeholder="المنصة (Instagram, TikTok...)" maxlength="30">
+          <input id="epSocialHandleInput" class="input-field" placeholder="@username أو الرابط" maxlength="200">
+          <div class="row-wrap">
+            <button id="epSocialConfirmAddBtn" class="btn btn-sm" type="button">إضافة</button>
+            <button id="epSocialCancelAddBtn" class="btn-outline btn-sm" type="button">إلغاء</button>
+          </div>
+        </div>
+        <div id="epSocialList" class="stack" style="gap:6px;"></div>
+      </div>
+    </div>
+    <div class="ep-modal-footer">
+      <button id="epSaveBtn" class="btn" type="button">حفظ</button>
+      <button id="epCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+    </div>
+  </div>
+</div>
+
 <div id="heartToast" class="heart-toast hidden"></div>
 
 <script>
@@ -3485,6 +3707,7 @@ class LocalWebPortalServer(
   let webAudioCtx = null;
   let prevMsgCount = -1;
   let lastIncomingMsgId = null;
+  let prevMsgStatuses = null;
   let lastSentTyping = false;
   let typingKeepaliveTimer = null;
   let floatingHeartsRenderedKey = '';
@@ -3611,7 +3834,10 @@ class LocalWebPortalServer(
       else if (kind === 'tab') { tone(540, 0, 0.07, 0.06, 'sine'); tone(680, 0.04, 0.07, 0.05, 'sine'); }
       else if (kind === 'send') { tone(520, 0, 0.08, 0.09, 'sine'); tone(780, 0.055, 0.11, 0.08, 'sine'); }
       else if (kind === 'receive') { tone(660, 0, 0.10, 0.09, 'sine'); tone(880, 0.08, 0.14, 0.08, 'sine'); }
+      else if (kind === 'read') { tone(880, 0, 0.06, 0.07, 'sine'); tone(1175, 0.055, 0.13, 0.08, 'sine'); }
       else if (kind === 'heart') { tone(440, 0, 0.12, 0.10, 'sine'); tone(554, 0.09, 0.12, 0.10, 'sine'); tone(660, 0.18, 0.24, 0.11, 'sine'); }
+      else if (kind === 'heart_curtain') { tone(392, 0, 0.18, 0.08, 'sine'); tone(523, 0.09, 0.20, 0.09, 'sine'); tone(659, 0.19, 0.24, 0.09, 'sine'); tone(784, 0.30, 0.30, 0.08, 'sine'); }
+      else if (kind === 'floating_hearts') { tone(587, 0, 0.10, 0.07, 'sine'); tone(740, 0.075, 0.12, 0.07, 'sine'); tone(880, 0.15, 0.14, 0.07, 'sine'); tone(1175, 0.23, 0.18, 0.06, 'sine'); }
       else if (kind === 'letter') { tone(523, 0, 0.14, 0.09, 'triangle'); tone(659, 0.11, 0.14, 0.09, 'triangle'); tone(784, 0.22, 0.24, 0.10, 'sine'); }
       else if (kind === 'save') { tone(620, 0, 0.08, 0.08, 'sine'); tone(930, 0.07, 0.16, 0.09, 'sine'); }
       else if (kind === 'swipe') { tone(490, 0, 0.06, 0.06, 'triangle'); }
@@ -3670,6 +3896,14 @@ class LocalWebPortalServer(
     document.getElementById('tabBtnLetters').textContent = ar ? 'جوابات الحب' : 'Love Letters';
     document.getElementById('tabBtnNotifications').textContent = ar ? 'الإشعارات' : 'Notifications';
     document.getElementById('tabBtnProfile').textContent = ar ? 'حسابي' : 'My Account';
+    const tbSet = document.getElementById('tabBtnSettings');
+    if (tbSet) tbSet.textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
+    const myAccH = document.getElementById('myAccountHeading');
+    if (myAccH) myAccH.textContent = ar ? '🪪 بياناتي' : '🪪 My Profile';
+    const pAccH = document.getElementById('partnerAccountHeading');
+    if (pAccH) pAccH.textContent = ar ? '💞 بيانات شريكي' : '💞 Partner Profile';
+    const epOpenBtn = document.getElementById('openEditProfileModalBtn');
+    if (epOpenBtn) epOpenBtn.textContent = ar ? '✏️ تعديل بياناتي' : '✏️ Edit My Profile';
     document.getElementById('notifScreenHeading').textContent = ar ? '🔔 الإشعارات' : '🔔 Notifications';
     document.getElementById('notifSelectModeBtn').textContent = notifSelectMode ? (ar ? 'إلغاء' : 'Cancel') : (ar ? '☑️ تحديد' : '☑️ Select');
     document.getElementById('notifSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
@@ -4610,8 +4844,21 @@ class LocalWebPortalServer(
           playWebSound(newest.msgType === 'HEART_BURST' ? 'heart' : 'receive');
         }
       }
+      const nextStatuses = new Map();
+      let newlyRead = false;
+      for (const m of msgs) {
+        if (!m || !m.id) continue;
+        const st = (m.status || 'SENT').toUpperCase();
+        nextStatuses.set(m.id, st);
+        if (prevMsgStatuses && m.senderId === 'ME' && st === 'READ') {
+          const prevSt = prevMsgStatuses.get(m.id);
+          if (prevSt && prevSt !== 'READ') newlyRead = true;
+        }
+      }
+      prevMsgStatuses = nextStatuses;
       prevMsgCount = msgs.length;
       lastSnapshot = d;
+      if (newlyRead) playWebSound('read');
       setLabels(d.isArabic);
       applyTheme(d.themeMode);
       renderHeader(d);
@@ -4865,17 +5112,96 @@ class LocalWebPortalServer(
       descEl.textContent = d.aboutAppDescription || '';
     }
     const zPrev = document.getElementById('profileZodiacPreview');
-    if (!zPrev || !d || !d.me) return;
-    zPrev.textContent = '';
-    if (d.me.zodiac) {
-      const im = document.createElement('img');
-      im.src = '/zodiac/' + encodeURIComponent(activeThemeVariant) + '/' + encodeURIComponent(d.me.zodiac.id) + '.png';
-      im.alt = isArabic ? d.me.zodiac.nameAr : d.me.zodiac.nameEn;
-      zPrev.appendChild(im);
+    if (zPrev && d && d.me) {
+      zPrev.textContent = '';
+      if (d.me.zodiac) {
+        const im = document.createElement('img');
+        im.src = '/zodiac/' + encodeURIComponent(activeThemeVariant) + '/' + encodeURIComponent(d.me.zodiac.id) + '.png';
+        im.alt = isArabic ? d.me.zodiac.nameAr : d.me.zodiac.nameEn;
+        zPrev.appendChild(im);
+      }
+      const nm = document.createElement('strong');
+      nm.textContent = d.me.name + (d.me.zodiac ? (' • ' + (isArabic ? d.me.zodiac.nameAr : d.me.zodiac.nameEn)) : '');
+      zPrev.appendChild(nm);
     }
-    const nm = document.createElement('strong');
-    nm.textContent = d.me.name + (d.me.zodiac ? (' • ' + (isArabic ? d.me.zodiac.nameAr : d.me.zodiac.nameEn)) : '');
-    zPrev.appendChild(nm);
+
+    function fillAccountPersonCard(person, isPartner) {
+      if (!person) return;
+      const prefix = isPartner ? 'partnerAccount' : 'myAccount';
+      const avImg = document.getElementById(prefix + 'AvatarImg');
+      const avPh = document.getElementById(prefix + 'AvatarPh');
+      const nmEl = document.getElementById(prefix + 'NameTxt');
+      const stEl = document.getElementById(prefix + 'StatusTxt');
+      const pillsEl = document.getElementById(prefix + 'Pills');
+      const socEl = document.getElementById(prefix + 'SocialList');
+      if (!avImg || !nmEl || !pillsEl) return;
+      if (person.avatarUrl) {
+        loadAuthMedia(avImg, person.avatarUrl, false);
+        avImg.classList.remove('hidden');
+        avImg.classList.toggle('online', isPartner && !!(d && d.partnerOnline));
+        if (avPh) avPh.classList.add('hidden');
+        avImg.onclick = () => openGalleryLightbox([{ url: person.avatarUrl, ownerLabel: person.name, ownerIsPartner: !!isPartner }], 0);
+      } else {
+        avImg.classList.add('hidden');
+        if (avPh) avPh.classList.remove('hidden');
+      }
+      nmEl.textContent = person.name || '';
+      const stLine = [person.statusEmoji || '', person.statusMessage || ''].filter(Boolean).join(' ').trim();
+      stEl.textContent = stLine || (isPartner
+        ? (d && d.partnerOnline ? (isArabic ? 'متصل الآن' : 'Online now') : (isArabic ? 'غير متصل حالياً' : 'Offline'))
+        : (isArabic ? 'مفيش رسالة حالة لسه' : 'No status message yet'));
+      pillsEl.textContent = '';
+      const addDataPill = (txt, imgUrl) => {
+        if (!txt) return;
+        const sp = document.createElement('span');
+        sp.className = 'pill';
+        if (imgUrl) {
+          const im = document.createElement('img');
+          im.src = imgUrl;
+          im.style.width = '18px';
+          im.style.height = '18px';
+          im.style.objectFit = 'contain';
+          sp.appendChild(im);
+        }
+        const tx = document.createElement('span');
+        tx.textContent = txt;
+        sp.appendChild(tx);
+        pillsEl.appendChild(sp);
+      };
+      if (person.gender === 'MALE' || person.gender === 'FEMALE') {
+        addDataPill(person.gender === 'MALE' ? (isArabic ? '👨 ذكر' : '👨 Male') : (isArabic ? '👩 أنثى' : '👩 Female'));
+      }
+      if (person.age !== null && person.age !== undefined) {
+        addDataPill(isArabic ? (person.age + ' سنة') : ('Age ' + person.age));
+      }
+      if (person.birthdayText) addDataPill('🎂 ' + person.birthdayText);
+      if (person.zodiac) {
+        const zImg = '/zodiac/' + encodeURIComponent(activeThemeVariant) + '/' + encodeURIComponent(person.zodiac.id) + '.png';
+        addDataPill(isArabic ? person.zodiac.nameAr : person.zodiac.nameEn, zImg);
+      }
+      if (person.location) addDataPill('📍 ' + person.location);
+      const wthTxt = [person.weather || '', person.weatherDisplay || '', person.condition || ''].filter(Boolean).join(' ').trim();
+      if (wthTxt) addDataPill('☁️ ' + wthTxt);
+      if (socEl) {
+        socEl.textContent = '';
+        const links = person.socialLinks || [];
+        if (links.length > 0) {
+          socEl.classList.remove('hidden');
+          for (const ln of links) {
+            const row = document.createElement('div');
+            row.className = 'ep-social-item';
+            const left = document.createElement('span');
+            left.textContent = (ln.platform || 'Link') + ': ' + (ln.handleOrUrl || '');
+            row.appendChild(left);
+            socEl.appendChild(row);
+          }
+        } else {
+          socEl.classList.add('hidden');
+        }
+      }
+    }
+    if (d && d.me) fillAccountPersonCard(d.me, false);
+    if (d && d.partner) fillAccountPersonCard(d.partner, true);
   }
 
   function renderHeader(d) {
@@ -5669,7 +5995,12 @@ class LocalWebPortalServer(
         const heartsSpan = document.createElement('span');
         const st = (m.status || 'SENT').toUpperCase();
         heartsSpan.className = 'seen-hearts ' + (st === 'READ' ? 'read' : 'sent');
-        heartsSpan.textContent = st === 'SENT' ? '♥' : '♥♥';
+        heartsSpan.setAttribute('aria-label', st);
+        if (st === 'SENT') {
+          heartsSpan.innerHTML = '<svg width="13" height="12" viewBox="0 0 24 22" fill="currentColor" aria-hidden="true"><path d="M12 21.5C11.1 21.5 0 14.2 0 6.7 0 2.8 3.2 0 6.9 0 9.1 0 10.9 1.1 12 2.6 13.1 1.1 14.9 0 17.1 0 20.8 0 24 2.8 24 6.7 24 14.2 12.9 21.5 12 21.5Z"/></svg>';
+        } else {
+          heartsSpan.innerHTML = '<svg width="21" height="12" viewBox="0 0 38 22" fill="currentColor" aria-hidden="true"><path d="M12 21.5C11.1 21.5 0 14.2 0 6.7 0 2.8 3.2 0 6.9 0 9.1 0 10.9 1.1 12 2.6 13.1 1.1 14.9 0 17.1 0 20.8 0 24 2.8 24 6.7 24 14.2 12.9 21.5 12 21.5Z"/><path transform="translate(14,0)" d="M12 21.5C11.1 21.5 0 14.2 0 6.7 0 2.8 3.2 0 6.9 0 9.1 0 10.9 1.1 12 2.6 13.1 1.1 14.9 0 17.1 0 20.8 0 24 2.8 24 6.7 24 14.2 12.9 21.5 12 21.5Z"/></svg>';
+        }
         tmWrap.appendChild(heartsSpan);
       }
       meta.appendChild(tmWrap);
@@ -6351,13 +6682,17 @@ class LocalWebPortalServer(
   }
 
   function selectTab(nextTab) {
+    const isSettingsShortcut = nextTab === 'settings';
+    const targetDomTab = isSettingsShortcut ? 'profile' : nextTab;
     const prevTab = activeTab;
     const prevIdx = navTabOrder.indexOf(prevTab);
-    const nextIdx = navTabOrder.indexOf(nextTab);
-    activeTab = nextTab;
+    const nextIdx = navTabOrder.indexOf(targetDomTab);
+    activeTab = targetDomTab;
     playWebSound('tab');
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
-    const isBack = (nextTab === 'home') || (nextIdx < prevIdx && prevTab !== 'home');
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === (isSettingsShortcut ? 'settings' : targetDomTab));
+    });
+    const isBack = (targetDomTab === 'home') || (nextIdx < prevIdx && prevTab !== 'home');
     navTabOrder.forEach(t => {
       const el = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
       if (!el) return;
@@ -6368,10 +6703,12 @@ class LocalWebPortalServer(
         el.classList.add(isBack ? 'anim-slide-back' : 'anim-slide-forward');
       }
     });
-    if (nextTab === 'profile') {
+    if (isSettingsShortcut) {
+      navigateSettings('hub');
+    } else if (targetDomTab === 'profile') {
       navigateSettings('account');
     }
-    if (nextTab === 'notifications' && sessionToken) {
+    if (targetDomTab === 'notifications' && sessionToken) {
       apiFetch('/api/notifications/read', { method: 'POST' }).catch(() => {});
     }
   }
@@ -6395,7 +6732,7 @@ class LocalWebPortalServer(
 
   document.getElementById('homeFloatingHeartsBtn').addEventListener('click', async () => {
     const next = !(lastSnapshot && lastSnapshot.floatingHomeHeartsEnabled);
-    playWebSound(next ? 'heart' : 'tap');
+    playWebSound(next ? 'floating_hearts' : 'tap');
     await apiFetch('/api/home/floating-hearts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -8762,10 +9099,268 @@ class LocalWebPortalServer(
     await refreshState(true);
   });
 
-  document.getElementById('openSettingsHubBtn').addEventListener('click', () => navigateSettings('hub'));
-  document.getElementById('settingsBackToAccountBtn').addEventListener('click', () => navigateSettings('account'));
+  document.getElementById('openSettingsHubBtn').addEventListener('click', () => selectTab('settings'));
+  document.getElementById('settingsBackToAccountBtn').addEventListener('click', () => selectTab('profile'));
   document.querySelectorAll('.settings-pill-btn[data-sub]').forEach(btn => {
     btn.addEventListener('click', () => navigateSettings(btn.dataset.sub));
+  });
+
+  // ===== Edit My Profile Modal (matching app Screenshots 3 & 4) =====
+  const epModal = document.getElementById('editProfileModal');
+  let epSelectedGender = '';
+  let epSelectedEmoji = '😊';
+  let epSocialLinksDraft = [];
+  let epPendingAvatarBase64 = null;
+
+  function epComputeAgeAndZodiac(ymd) {
+    if (!ymd) return { age: '', zodiac: null };
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return { age: '', zodiac: null };
+    const [y, m, d] = parts;
+    const now = new Date();
+    let age = now.getFullYear() - y;
+    const mm = now.getMonth() + 1;
+    const dd = now.getDate();
+    if (mm < m || (mm === m && dd < d)) age--;
+    const md = m * 100 + d;
+    let z = { id: 'capricorn', nameAr: 'الجدي', nameEn: 'Capricorn' };
+    if (md >= 120 && md <= 218) z = { id: 'aquarius', nameAr: 'الدلو', nameEn: 'Aquarius' };
+    else if (md >= 219 && md <= 320) z = { id: 'pisces', nameAr: 'الحوت', nameEn: 'Pisces' };
+    else if (md >= 321 && md <= 419) z = { id: 'aries', nameAr: 'الحمل', nameEn: 'Aries' };
+    else if (md >= 420 && md <= 520) z = { id: 'taurus', nameAr: 'الثور', nameEn: 'Taurus' };
+    else if (md >= 521 && md <= 620) z = { id: 'gemini', nameAr: 'الجوزاء', nameEn: 'Gemini' };
+    else if (md >= 621 && md <= 722) z = { id: 'cancer', nameAr: 'السرطان', nameEn: 'Cancer' };
+    else if (md >= 723 && md <= 822) z = { id: 'leo', nameAr: 'الأسد', nameEn: 'Leo' };
+    else if (md >= 823 && md <= 922) z = { id: 'virgo', nameAr: 'العذراء', nameEn: 'Virgo' };
+    else if (md >= 923 && md <= 1022) z = { id: 'libra', nameAr: 'الميزان', nameEn: 'Libra' };
+    else if (md >= 1023 && md <= 1121) z = { id: 'scorpio', nameAr: 'العقرب', nameEn: 'Scorpio' };
+    else if (md >= 1122 && md <= 1221) z = { id: 'sagittarius', nameAr: 'القوس', nameEn: 'Sagittarius' };
+    return { age: (age >= 0 && age <= 130) ? String(age) : '', zodiac: z };
+  }
+
+  function epRefreshComputed() {
+    const ymd = document.getElementById('epBirthdayInput').value;
+    const { age, zodiac } = epComputeAgeAndZodiac(ymd);
+    document.getElementById('epAgeOutput').value = age;
+    const zCard = document.getElementById('epZodiacCard');
+    const zImg = document.getElementById('epZodiacIconImg');
+    const zTxt = document.getElementById('epZodiacText');
+    if (zodiac) {
+      zCard.classList.remove('hidden');
+      zImg.src = '/zodiac/' + encodeURIComponent(activeThemeVariant) + '/' + encodeURIComponent(zodiac.id) + '.png';
+      zImg.classList.remove('hidden');
+      zTxt.textContent = (isArabic ? 'البرج: ' : 'Zodiac: ') + (isArabic ? zodiac.nameAr : zodiac.nameEn);
+    } else {
+      zCard.classList.add('hidden');
+    }
+  }
+
+  function epRefreshGenderButtons() {
+    document.getElementById('epGenderMaleBtn').classList.toggle('active', epSelectedGender === 'MALE');
+    document.getElementById('epGenderFemaleBtn').classList.toggle('active', epSelectedGender === 'FEMALE');
+  }
+
+  function epRenderSocialDraft() {
+    const list = document.getElementById('epSocialList');
+    list.textContent = '';
+    if (!epSocialLinksDraft.length) {
+      const empty = document.createElement('div');
+      empty.style.fontSize = '13px';
+      empty.style.color = 'var(--muted)';
+      empty.textContent = isArabic ? 'مفيش روابط متضافة لسه' : 'No social links added yet';
+      list.appendChild(empty);
+      return;
+    }
+    epSocialLinksDraft.forEach((ln, idx) => {
+      const row = document.createElement('div');
+      row.className = 'ep-social-item';
+      const lbl = document.createElement('span');
+      lbl.textContent = (ln.platform || 'Link') + ': ' + (ln.handleOrUrl || '');
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn-outline btn-sm';
+      del.textContent = '🗑️';
+      del.onclick = () => {
+        epSocialLinksDraft.splice(idx, 1);
+        epRenderSocialDraft();
+      };
+      row.appendChild(lbl);
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+
+  function epEpochDayToYmd(ed) {
+    if (ed === null || ed === undefined || ed === '') return '';
+    const dt = new Date(Number(ed) * 86400000);
+    if (isNaN(dt.getTime())) return '';
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(dt.getUTCDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
+  }
+
+  function epPopulateCities(selectedGovNameAr, selectedCityNameAr) {
+    const govs = (lastSnapshot && lastSnapshot.governorates) || [];
+    const g = govs.find(x => x.nameAr === selectedGovNameAr || x.nameEn === selectedGovNameAr) || govs[0];
+    const citySel = document.getElementById('epCitySelect');
+    citySel.textContent = '';
+    if (!g) return;
+    for (const c of g.cities || []) {
+      const opt = document.createElement('option');
+      opt.value = c.nameAr;
+      opt.textContent = isArabic ? c.nameAr : c.nameEn;
+      if (c.nameAr === selectedCityNameAr || c.nameEn === selectedCityNameAr) opt.selected = true;
+      citySel.appendChild(opt);
+    }
+  }
+
+  function openEditProfileModal() {
+    if (!lastSnapshot || !lastSnapshot.me) return;
+    const me = lastSnapshot.me;
+    epPendingAvatarBase64 = null;
+    document.getElementById('epModalTitle').textContent = isArabic ? 'تعديل بياناتي' : 'Edit My Profile';
+    document.getElementById('epNameLabel').textContent = isArabic ? 'اسمك إيه؟' : 'Your name';
+    document.getElementById('epNickLabel').textContent = isArabic ? 'اسم الدلع (اختياري)' : 'Nickname (optional)';
+    document.getElementById('epStatusLabel').textContent = isArabic ? 'رسالة الحالة' : 'Status message';
+    document.getElementById('epGenderLabel').textContent = isArabic ? 'النوع' : 'Gender';
+    document.getElementById('epGenderMaleBtn').textContent = isArabic ? 'ذكر' : 'Male';
+    document.getElementById('epGenderFemaleBtn').textContent = isArabic ? 'أنثى' : 'Female';
+    document.getElementById('epBirthdayLabel').textContent = isArabic ? '🎂 تاريخ ميلادك' : '🎂 Birthday';
+    document.getElementById('epAgeLabel').textContent = isArabic ? 'عمرك' : 'Your age';
+    document.getElementById('epGovLabel').textContent = isArabic ? 'المحافظة' : 'Governorate';
+    document.getElementById('epCityLabel').textContent = isArabic ? 'المدينة' : 'City';
+    document.getElementById('epSocialTitle').textContent = isArabic ? '🔗 روابط السوشيال ميديا' : '🔗 Social Links';
+    document.getElementById('epAddSocialBtn').textContent = isArabic ? '+ إضافة رابط سوشيال' : '+ Add social link';
+    document.getElementById('epSaveBtn').textContent = isArabic ? 'حفظ' : 'Save';
+    document.getElementById('epCancelBtn').textContent = isArabic ? 'إلغاء' : 'Cancel';
+
+    document.getElementById('epNameInput').value = me.displayName || '';
+    document.getElementById('epNickInput').value = me.nickname || '';
+    document.getElementById('epStatusMsgInput').value = me.statusMessage || '';
+    epSelectedEmoji = me.statusEmoji || '😊';
+    document.getElementById('epEmojiBtn').textContent = epSelectedEmoji;
+    epSelectedGender = (me.gender || '').toUpperCase();
+    epRefreshGenderButtons();
+    document.getElementById('epBirthdayInput').value = epEpochDayToYmd(me.birthdayEpochDay);
+    epRefreshComputed();
+
+    const avImg = document.getElementById('epAvatarPreviewImg');
+    const avPh = document.getElementById('epAvatarPreviewPh');
+    if (me.avatarUrl) {
+      loadAuthMedia(avImg, me.avatarUrl, false);
+      avImg.classList.remove('hidden');
+      avPh.classList.add('hidden');
+    } else {
+      avImg.classList.add('hidden');
+      avPh.classList.remove('hidden');
+    }
+
+    const govSel = document.getElementById('epGovSelect');
+    govSel.textContent = '';
+    for (const g of lastSnapshot.governorates || []) {
+      const opt = document.createElement('option');
+      opt.value = g.nameAr;
+      opt.textContent = isArabic ? g.nameAr : g.nameEn;
+      if (g.nameAr === me.governorateRaw || g.nameAr === me.governorate || g.nameEn === me.governorate) opt.selected = true;
+      govSel.appendChild(opt);
+    }
+    epPopulateCities(govSel.value, me.cityRaw || me.city || '');
+    epSocialLinksDraft = (me.socialLinks || []).map(x => ({ id: x.id, platform: x.platform, handleOrUrl: x.handleOrUrl }));
+    epRenderSocialDraft();
+    document.getElementById('epEmojiDrawer').classList.add('hidden');
+    document.getElementById('epSocialFormRow').classList.add('hidden');
+    epModal.classList.remove('hidden');
+  }
+
+  document.getElementById('openEditProfileModalBtn').addEventListener('click', openEditProfileModal);
+  document.getElementById('epCancelBtn').addEventListener('click', () => epModal.classList.add('hidden'));
+  document.getElementById('epGenderMaleBtn').addEventListener('click', () => { epSelectedGender = 'MALE'; epRefreshGenderButtons(); });
+  document.getElementById('epGenderFemaleBtn').addEventListener('click', () => { epSelectedGender = 'FEMALE'; epRefreshGenderButtons(); });
+  document.getElementById('epBirthdayInput').addEventListener('change', epRefreshComputed);
+  document.getElementById('epGovSelect').addEventListener('change', (e) => epPopulateCities(e.target.value, ''));
+  document.getElementById('epAvatarEditBtn').addEventListener('click', () => document.getElementById('epAvatarFileInput').click());
+  document.getElementById('epAvatarFileInput').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      epPendingAvatarBase64 = dataUrl;
+      const avImg = document.getElementById('epAvatarPreviewImg');
+      avImg.src = dataUrl;
+      avImg.classList.remove('hidden');
+      document.getElementById('epAvatarPreviewPh').classList.add('hidden');
+    };
+    reader.readAsDataURL(file);
+  });
+  document.getElementById('epEmojiBtn').addEventListener('click', () => {
+    const drawer = document.getElementById('epEmojiDrawer');
+    drawer.classList.toggle('hidden');
+    if (!drawer.classList.contains('hidden')) {
+      const grid = document.getElementById('epEmojiGrid');
+      grid.textContent = '';
+      ['😊','🥰','😍','😘','💖','💕','✨','🎉','😴','🤗','😌','😢','🤔','🔥','🌹','☕','🌙','☀️','🎵','🏡','💪','😎','🥳','❤️'].forEach(em => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'emoji-cell';
+        b.textContent = em;
+        b.onclick = () => {
+          epSelectedEmoji = em;
+          document.getElementById('epEmojiBtn').textContent = em;
+          drawer.classList.add('hidden');
+        };
+        grid.appendChild(b);
+      });
+    }
+  });
+  document.getElementById('epAddSocialBtn').addEventListener('click', () => {
+    document.getElementById('epSocialFormRow').classList.toggle('hidden');
+  });
+  document.getElementById('epSocialCancelAddBtn').addEventListener('click', () => {
+    document.getElementById('epSocialFormRow').classList.add('hidden');
+  });
+  document.getElementById('epSocialConfirmAddBtn').addEventListener('click', () => {
+    const plat = document.getElementById('epSocialPlatformInput').value.trim();
+    const handle = document.getElementById('epSocialHandleInput').value.trim();
+    if (!handle) return;
+    epSocialLinksDraft.push({ id: String(Date.now()), platform: plat || 'Link', handleOrUrl: handle });
+    document.getElementById('epSocialPlatformInput').value = '';
+    document.getElementById('epSocialHandleInput').value = '';
+    document.getElementById('epSocialFormRow').classList.add('hidden');
+    epRenderSocialDraft();
+  });
+  document.getElementById('epSaveBtn').addEventListener('click', async () => {
+    const ymd = document.getElementById('epBirthdayInput').value;
+    let bdayEpoch = null;
+    if (ymd) {
+      const parts = ymd.split('-').map(Number);
+      if (parts.length === 3 && !parts.some(isNaN)) {
+        bdayEpoch = Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86400000);
+      }
+    }
+    playWebSound('save');
+    await apiFetch('/api/profile/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullProfileEdit: true,
+        displayName: document.getElementById('epNameInput').value.trim(),
+        nickname: document.getElementById('epNickInput').value.trim(),
+        statusEmoji: epSelectedEmoji,
+        statusMessage: document.getElementById('epStatusMsgInput').value.trim(),
+        gender: epSelectedGender,
+        birthdayEpochDay: bdayEpoch,
+        clearBirthday: !ymd,
+        governorate: document.getElementById('epGovSelect').value,
+        city: document.getElementById('epCitySelect').value,
+        socialLinks: epSocialLinksDraft,
+        avatarBase64: epPendingAvatarBase64
+      })
+    });
+    epModal.classList.add('hidden');
+    showToast(isArabic ? '✓ اتحفظت بياناتك واتزامنت' : '✓ Profile saved & synced');
+    await refreshState(true);
   });
   document.querySelectorAll('.settings-back-hub').forEach(btn => {
     btn.addEventListener('click', () => navigateSettings('hub'));
@@ -8829,8 +9424,9 @@ class LocalWebPortalServer(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: heartsOn })
     });
+    const prevHearts = !!(lastSnapshot && lastSnapshot.floatingHomeHeartsEnabled);
     if (lastSnapshot) lastSnapshot.soundEffectsEnabled = soundOn;
-    playWebSound('save');
+    playWebSound(heartsOn && !prevHearts ? 'floating_hearts' : 'save');
     showToast(isArabic ? '✓ اتحفظت إعدادات العرض والصوت' : '✓ Display & Sound saved');
     await refreshState(true);
   });

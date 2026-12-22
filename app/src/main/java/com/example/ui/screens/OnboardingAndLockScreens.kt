@@ -24,6 +24,7 @@ import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
@@ -33,8 +34,10 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -42,6 +45,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -82,6 +86,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
@@ -91,8 +96,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
@@ -149,6 +156,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -156,6 +166,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -180,12 +194,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.audio.AppSoundEffect
+import com.example.core.audio.LocalSoundEffects
 import com.example.core.crypto.QrCodeUtils
 import com.example.core.p2p.DiscoveredWifiPeer
 import com.example.core.p2p.P2pUiState
 import com.example.core.p2p.SasPromptState
 import com.example.core.time.EpochDayUtils
 import com.example.core.weather.EgyptLocationsCatalog
+import com.example.data.prefs.LanguageMode
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.ZodiacThemeIcon
@@ -193,6 +210,7 @@ import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.components.rememberSafeSingleImagePicker
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.HeartGlow
+import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.SoftSageOnline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -564,7 +582,211 @@ internal fun buildBaynanaLogoHeartPath(width: Float, height: Float): Path {
 }
 
 @Composable
+private fun WelcomeCoupleHeartIllustration() {
+    val colors = MaterialTheme.colorScheme
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier = Modifier
+                .width(300.dp)
+                .height(312.dp)
+                .testTag("walkthrough_logo_heart_welcome_hero"),
+            contentAlignment = Alignment.Center
+        ) {
+            // Layer 1: Warm ambient halo + static signature Baynana heart directly behind the couple
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = 20.dp)
+                    .size(width = 232.dp, height = 218.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                colors.primary.copy(alpha = 0.30f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.48f),
+                            radius = size.width * 0.62f
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.48f),
+                        radius = size.width * 0.62f
+                    )
+                    val outerHeart = buildBaynanaLogoHeartPath(size.width, size.height)
+                    drawPath(
+                        path = outerHeart,
+                        brush = Brush.radialGradient(
+                            listOf(
+                                colors.primary.copy(alpha = 0.32f),
+                                colors.primaryContainer.copy(alpha = 0.88f)
+                            )
+                        )
+                    )
+                    drawPath(
+                        path = outerHeart,
+                        color = colors.primary.copy(alpha = 0.55f),
+                        style = Stroke(
+                            width = 2.4.dp.toPx(),
+                            join = StrokeJoin.Round,
+                            cap = StrokeCap.Round
+                        )
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(y = (-8).dp)
+                        .size(width = 152.dp, height = 142.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val innerHeart = buildBaynanaLogoHeartPath(size.width, size.height)
+                        drawPath(
+                            path = innerHeart,
+                            color = colors.surface.copy(alpha = 0.82f)
+                        )
+                        drawPath(
+                            path = innerHeart,
+                            color = colors.primary.copy(alpha = 0.22f),
+                            style = Stroke(
+                                width = 1.6.dp.toPx(),
+                                join = StrokeJoin.Round,
+                                cap = StrokeCap.Round
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Layer 2: Calm static mini hearts around the glowing heart & couple
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val u = size.width / 300f
+                val hearts = listOf(
+                    Triple(0.16f, 0.24f, 9.5f * u),
+                    Triple(0.84f, 0.28f, 10.0f * u),
+                    Triple(0.22f, 0.48f, 7.5f * u),
+                    Triple(0.78f, 0.50f, 8.0f * u),
+                    Triple(0.19f, 0.70f, 6.5f * u),
+                    Triple(0.82f, 0.72f, 7.0f * u)
+                )
+                hearts.forEach { (xf, yf, r) ->
+                    val hx = size.width * xf
+                    val hy = size.height * yf
+                    val path = buildBaynanaLogoHeartPath(r * 2f, r * 1.9f)
+                    withTransform({ translate(left = hx - r, top = hy - r) }) {
+                        drawPath(path = path, color = colors.primary.copy(alpha = 0.62f))
+                    }
+                }
+            }
+
+            // Layer 3: Soft translucent ground shadow beneath both pairs of shoes
+            Canvas(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+                    .size(width = 160.dp, height = 22.dp)
+            ) {
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            colors.onBackground.copy(alpha = 0.26f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = size.width * 0.48f
+                    ),
+                    topLeft = Offset.Zero,
+                    size = size
+                )
+            }
+
+            // Layer 4: Static seamless transparent comic-cartoon young adult couple hugging at the heart
+            Image(
+                painter = painterResource(id = R.drawable.img_welcome_couple_cutout),
+                contentDescription = "Comic-cartoon young couple hugging lovingly in front of the glowing heart",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 18.dp)
+                    .height(282.dp)
+                    .testTag("welcome_couple_cutout_image")
+            )
+
+            // Accessible semantic anchors for automated tests (non-visual)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(x = (-32).dp, y = (-20).dp)
+                    .size(width = 64.dp, height = 220.dp)
+                    .testTag("welcome_girl_character")
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(x = 32.dp, y = (-20).dp)
+                    .size(width = 64.dp, height = 240.dp)
+                    .testTag("welcome_boy_character")
+            )
+        }
+    }
+}
+
+@Composable
+private fun WelcomeRadioPillOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(
+            width = if (selected) 1.8.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WalkthroughHeartLogoIllustration(art: WalkthroughArt) {
+    if (art == WalkthroughArt.WELCOME_HERO) {
+        WelcomeCoupleHeartIllustration()
+        return
+    }
     val colors = MaterialTheme.colorScheme
     val (mainIcon, badgeIcon) = when (art) {
         WalkthroughArt.WELCOME_HERO -> Icons.Default.Favorite to Icons.AutoMirrored.Filled.Chat
@@ -691,19 +913,19 @@ private fun WalkthroughHeartLogoIllustration(art: WalkthroughArt) {
 fun OnboardingWalkthroughScreen(
     strings: AppStrings,
     isArabic: Boolean,
+    themeMode: ThemeMode = ThemeMode.AUTO,
+    languageMode: LanguageMode = LanguageMode.AUTO,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
+    onSelectLanguageMode: (LanguageMode) -> Unit = {},
     onContinueToProfileSetup: () -> Unit
 ) {
-    val slides = remember(strings) {
+    val playSound = LocalSoundEffects.current
+    var showFeaturesWalkthrough by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var activeThemeGroupDialog by remember { mutableStateOf<String?>(null) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    val featureSlides = remember {
         listOf(
-            WalkthroughSlide(
-                art = WalkthroughArt.WELCOME_HERO,
-                titleAr = strings.welcomeTitle,
-                titleEn = strings.welcomeTitle,
-                titleAccentAr = strings.welcomeTitleAccent,
-                titleAccentEn = strings.welcomeTitleAccent,
-                descAr = strings.welcomeSubtitle,
-                descEn = strings.welcomeSubtitle
-            ),
             WalkthroughSlide(
                 art = WalkthroughArt.CHAT_CALLS,
                 titleAr = "شات ومكالمات مشفرة بخصوصية تامة",
@@ -736,146 +958,486 @@ fun OnboardingWalkthroughScreen(
         )
     }
 
-    val pagerState = rememberPagerState(pageCount = { slides.size })
+    val pagerState = rememberPagerState(pageCount = { featureSlides.size })
     val scope = rememberCoroutineScope()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Spacer(Modifier.height(12.dp))
+    BackHandler(enabled = showFeaturesWalkthrough) {
+        if (pagerState.currentPage > 0) {
+            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+        } else {
+            showFeaturesWalkthrough = false
+        }
+    }
 
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier
-                .weight(1f)
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-        ) { page ->
-            val slide = slides[page]
+    Crossfade(
+        targetState = showFeaturesWalkthrough,
+        animationSpec = tween(durationMillis = 280),
+        label = "welcome_to_features_transition"
+    ) { inFeatures ->
+        if (!inFeatures) {
+            // Standalone First-Launch Welcome Hero Screen (Theme & Language buttons at top-left, NO heart pager indicators)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.background,
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
+                                MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                WalkthroughHeartLogoIllustration(art = slide.art)
-                Spacer(Modifier.height(24.dp))
-                val accentTitle = if (isArabic) slide.titleAccentAr else slide.titleAccentEn
-                if (!accentTitle.isNullOrBlank()) {
+                // Physical LTR top bar: Theme and Language buttons side-by-side on the LEFT
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 520.dp)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.Start),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                activeThemeGroupDialog = null
+                                showThemeDialog = true
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(
+                                1.5.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("welcome_theme_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Palette,
+                                    contentDescription = strings.themeModeTitle,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (isArabic) "الثيم" else "Theme",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                showLanguageDialog = true
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(
+                                1.5.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("welcome_language_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = strings.languageTitle,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (isArabic) "اللغة" else "Language",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    WelcomeCoupleHeartIllustration()
+                    Spacer(Modifier.height(24.dp))
                     Text(
-                        text = if (isArabic) slide.titleAr else slide.titleEn,
+                        text = strings.welcomeTitle,
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = accentTitle,
+                        text = strings.welcomeTitleAccent,
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                         textAlign = TextAlign.Center
                     )
-                } else {
+                    Spacer(Modifier.height(14.dp))
                     Text(
-                        text = if (isArabic) slide.titleAr else slide.titleEn,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
+                        text = strings.welcomeSubtitle,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = if (isArabic) slide.descAr else slide.descEn,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
 
-        Column(
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val primaryColor = MaterialTheme.colorScheme.primary
-                val inactiveColor = MaterialTheme.colorScheme.outlineVariant
-                repeat(slides.size) { index ->
-                    val active = pagerState.currentPage == index
-                    val heartW by animateDpAsState(
-                        targetValue = if (active) 24.dp else 15.dp,
-                        label = "walkthrough_heart_w_$index"
-                    )
-                    val heartH by animateDpAsState(
-                        targetValue = if (active) 22.dp else 14.dp,
-                        label = "walkthrough_heart_h_$index"
-                    )
-                    Canvas(
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Button(
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            showThemeDialog = false
+                            activeThemeGroupDialog = null
+                            showLanguageDialog = false
+                            showFeaturesWalkthrough = true
+                        },
+                        shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
-                            .size(width = heartW, height = heartH)
-                            .testTag("walkthrough_heart_indicator_$index")
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 54.dp)
+                            .testTag("welcome_start_space_button")
                     ) {
-                        val path = buildBaynanaLogoHeartPath(size.width, size.height)
-                        if (active) {
-                            drawPath(path = path, color = primaryColor)
-                        } else {
-                            drawPath(
-                                path = path,
-                                color = inactiveColor,
-                                style = Stroke(
-                                    width = 1.8.dp.toPx(),
-                                    join = StrokeJoin.Round,
-                                    cap = StrokeCap.Round
-                                )
-                            )
-                        }
+                        Text(
+                            text = strings.tourFeaturesBtn,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center
+                        )
                     }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
-            Spacer(Modifier.height(20.dp))
-            val isLast = pagerState.currentPage == slides.lastIndex
-            Button(
-                onClick = {
-                    if (isLast) {
-                        onContinueToProfileSetup()
-                    } else {
-                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                    }
-                },
-                shape = RoundedCornerShape(20.dp),
+        } else {
+            // Separate Features Walkthrough Screen (NO Theme & Language buttons, shows heart pager indicators)
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 54.dp)
-                    .testTag("onboarding_next_or_start_button")
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.background,
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
+                                MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = if (isLast) strings.startSpaceBtn else strings.nextBtn,
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                ) { page ->
+                    val slide = featureSlides[page]
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        WalkthroughHeartLogoIllustration(art = slide.art)
+                        Spacer(Modifier.height(24.dp))
+                        val accentTitle = if (isArabic) slide.titleAccentAr else slide.titleAccentEn
+                        if (!accentTitle.isNullOrBlank()) {
+                            Text(
+                                text = if (isArabic) slide.titleAr else slide.titleEn,
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = accentTitle,
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Text(
+                                text = if (isArabic) slide.titleAr else slide.titleEn,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = if (isArabic) slide.descAr else slide.descEn,
+                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val inactiveColor = MaterialTheme.colorScheme.outlineVariant
+                        repeat(featureSlides.size) { index ->
+                            val active = pagerState.currentPage == index
+                            val heartW by animateDpAsState(
+                                targetValue = if (active) 24.dp else 15.dp,
+                                label = "walkthrough_heart_w_$index"
+                            )
+                            val heartH by animateDpAsState(
+                                targetValue = if (active) 22.dp else 14.dp,
+                                label = "walkthrough_heart_h_$index"
+                            )
+                            Canvas(
+                                modifier = Modifier
+                                    .size(width = heartW, height = heartH)
+                                    .testTag("walkthrough_heart_indicator_$index")
+                            ) {
+                                val path = buildBaynanaLogoHeartPath(size.width, size.height)
+                                if (active) {
+                                    drawPath(path = path, color = primaryColor)
+                                } else {
+                                    drawPath(
+                                        path = path,
+                                        color = inactiveColor,
+                                        style = Stroke(
+                                            width = 1.8.dp.toPx(),
+                                            join = StrokeJoin.Round,
+                                            cap = StrokeCap.Round
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    val isLast = pagerState.currentPage == featureSlides.lastIndex
+                    Button(
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            if (isLast) {
+                                onContinueToProfileSetup()
+                            } else {
+                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                            }
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 54.dp)
+                            .testTag("onboarding_next_or_start_button")
+                    ) {
+                        Text(
+                            text = if (isLast) strings.startSpaceBtn else strings.nextBtn,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+        }
+    }
+
+    if (showThemeDialog) {
+        val isCalmGroup = themeMode in listOf(
+            ThemeMode.AUTO,
+            ThemeMode.LIGHT,
+            ThemeMode.DARK
+        )
+        val isRomanticGroup = themeMode in listOf(
+            ThemeMode.ROMANTIC_AUTO,
+            ThemeMode.ROMANTIC_DAY,
+            ThemeMode.BURGUNDY
+        )
+        val activeSubLabel = when (themeMode) {
+            ThemeMode.AUTO, ThemeMode.ROMANTIC_AUTO -> strings.themeSubAuto
+            ThemeMode.LIGHT, ThemeMode.ROMANTIC_DAY -> strings.themeSubLight
+            ThemeMode.DARK, ThemeMode.BURGUNDY -> strings.themeSubDark
+        }
+        AlertDialog(
+            onDismissRequest = {
+                activeThemeGroupDialog = null
+                showThemeDialog = false
+            },
+            title = { Text(strings.themeModeTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WelcomeRadioPillOption(
+                        label = if (isCalmGroup) "${strings.themeCalmGroup} ($activeSubLabel)" else strings.themeCalmGroup,
+                        selected = isCalmGroup,
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            activeThemeGroupDialog = "CALM"
+                        },
+                        modifier = Modifier.testTag("welcome_theme_group_calm")
+                    )
+                    WelcomeRadioPillOption(
+                        label = if (isRomanticGroup) "${strings.themeRomanticGroup} ($activeSubLabel)" else strings.themeRomanticGroup,
+                        selected = isRomanticGroup,
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            activeThemeGroupDialog = "ROMANTIC"
+                        },
+                        modifier = Modifier.testTag("welcome_theme_group_romantic")
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = {
+                        playSound(AppSoundEffect.TAP)
+                        activeThemeGroupDialog = null
+                        showThemeDialog = false
+                    }
                 )
             }
-            Spacer(Modifier.height(16.dp))
+        )
+
+        activeThemeGroupDialog?.let { groupKey ->
+            val isCalm = groupKey == "CALM"
+            val autoMode = if (isCalm) ThemeMode.AUTO else ThemeMode.ROMANTIC_AUTO
+            val lightMode = if (isCalm) ThemeMode.LIGHT else ThemeMode.ROMANTIC_DAY
+            val darkMode = if (isCalm) ThemeMode.DARK else ThemeMode.BURGUNDY
+            AlertDialog(
+                onDismissRequest = { activeThemeGroupDialog = null },
+                title = {
+                    Text(if (isCalm) strings.themeCalmGroup else strings.themeRomanticGroup)
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        WelcomeRadioPillOption(
+                            label = strings.themeSubAuto,
+                            selected = themeMode == autoMode,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                onSelectThemeMode(autoMode)
+                                activeThemeGroupDialog = null
+                            },
+                            modifier = Modifier.testTag("welcome_theme_sub_auto")
+                        )
+                        WelcomeRadioPillOption(
+                            label = strings.themeSubLight,
+                            selected = themeMode == lightMode,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                onSelectThemeMode(lightMode)
+                                activeThemeGroupDialog = null
+                            },
+                            modifier = Modifier.testTag("welcome_theme_sub_light")
+                        )
+                        WelcomeRadioPillOption(
+                            label = strings.themeSubDark,
+                            selected = themeMode == darkMode,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                onSelectThemeMode(darkMode)
+                                activeThemeGroupDialog = null
+                            },
+                            modifier = Modifier.testTag("welcome_theme_sub_dark")
+                        )
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    CircularCancelButton(
+                        text = strings.closeBtn,
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            activeThemeGroupDialog = null
+                        }
+                    )
+                }
+            )
         }
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            title = { Text(strings.languageTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WelcomeRadioPillOption(
+                        label = strings.langAuto,
+                        selected = languageMode == LanguageMode.AUTO,
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            onSelectLanguageMode(LanguageMode.AUTO)
+                        },
+                        modifier = Modifier.testTag("welcome_lang_auto")
+                    )
+                    WelcomeRadioPillOption(
+                        label = strings.langArEg,
+                        selected = languageMode == LanguageMode.AR_EG,
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            onSelectLanguageMode(LanguageMode.AR_EG)
+                        },
+                        modifier = Modifier.testTag("welcome_lang_ar")
+                    )
+                    WelcomeRadioPillOption(
+                        label = strings.langEn,
+                        selected = languageMode == LanguageMode.EN,
+                        onClick = {
+                            playSound(AppSoundEffect.TAP)
+                            onSelectLanguageMode(LanguageMode.EN)
+                        },
+                        modifier = Modifier.testTag("welcome_lang_en")
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = {
+                        playSound(AppSoundEffect.TAP)
+                        showLanguageDialog = false
+                    }
+                )
+            }
+        )
     }
 }
 

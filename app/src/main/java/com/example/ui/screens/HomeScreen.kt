@@ -120,6 +120,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.LocalSoundEffects
@@ -135,6 +136,7 @@ import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.EqualWidthDialogActionRow
 import com.example.ui.components.HomeCoverShowcaseDialog
+import com.example.ui.components.ImmersiveDialogWindowEffect
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.ZodiacThemeIcon
 import com.example.ui.components.ZoomableImageDialog
@@ -1751,7 +1753,11 @@ private fun ContinuousHomeFloatingHeartsOverlay() {
 @Composable
 private fun OneShotFloatingHeartsBurst(trigger: Int) {
     val progress = remember(trigger) { Animatable(0f) }
+    val playSound = LocalSoundEffects.current
     LaunchedEffect(trigger) {
+        if (trigger > 0) {
+            playSound(AppSoundEffect.FLOATING_HEARTS)
+        }
         progress.snapTo(0f)
         progress.animateTo(1f, tween(durationMillis = 2600, easing = FastOutSlowInEasing))
     }
@@ -1819,6 +1825,7 @@ internal fun HeartCurtainTransitionOverlay(
     onHalfway: () -> Unit,
     onFinished: () -> Unit,
     backdropAlpha: Float = 1f,
+    useFullscreenDialog: Boolean = false,
     testTag: String = "home_heart_curtain_overlay"
 ) {
     if (direction == null) return
@@ -1852,7 +1859,9 @@ internal fun HeartCurtainTransitionOverlay(
         }
     }
 
+    val playSound = LocalSoundEffects.current
     LaunchedEffect(direction) {
+        playSound(AppSoundEffect.HEART_CURTAIN)
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 0.50f,
@@ -1870,39 +1879,58 @@ internal fun HeartCurtainTransitionOverlay(
         onFinished()
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {}
-                .testTag(testTag)
-        ) {
-            val p = progress.value
-            val curtainAlpha = when {
-                p < 0.24f -> p / 0.24f
-                p > 0.64f -> (1f - p) / 0.36f
-                else -> 1f
-            }.coerceIn(0f, 1f)
+    val drawCurtain: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {}
+                    .testTag(testTag)
+            ) {
+                val p = progress.value
+                val curtainAlpha = when {
+                    p < 0.24f -> p / 0.24f
+                    p > 0.64f -> (1f - p) / 0.36f
+                    else -> 1f
+                }.coerceIn(0f, 1f)
 
-            drawRect(color = Color(0xFFD83B66).copy(alpha = backdropAlpha * curtainAlpha))
+                drawRect(color = Color(0xFFD83B66).copy(alpha = backdropAlpha * curtainAlpha))
 
-            val wPx = size.width.coerceAtLeast(1f)
-            val hPx = size.height.coerceAtLeast(1f)
-            specs.forEachIndexed { idx, spec ->
-                val travel = (p * spec.speedMult).coerceIn(0f, 1.35f)
-                val cy = hPx * (1.06f + spec.yOffsetFraction * 0.72f - travel * 1.56f)
-                val cx = wPx * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
-                val heartPath = pathByRadiusDp[spec.radiusDp] ?: return@forEachIndexed
-                withTransform({
-                    translate(left = cx, top = cy)
-                }) {
-                    drawPath(
-                        path = heartPath,
-                        color = spec.color.copy(alpha = curtainAlpha)
-                    )
+                val wPx = size.width.coerceAtLeast(1f)
+                val hPx = size.height.coerceAtLeast(1f)
+                specs.forEachIndexed { idx, spec ->
+                    val travel = (p * spec.speedMult).coerceIn(0f, 1.35f)
+                    val cy = hPx * (1.06f + spec.yOffsetFraction * 0.72f - travel * 1.56f)
+                    val cx = wPx * spec.xFraction + sin(travel * 4f * PI.toFloat() + idx) * spec.swayPx
+                    val heartPath = pathByRadiusDp[spec.radiusDp] ?: return@forEachIndexed
+                    withTransform({
+                        translate(left = cx, top = cy)
+                    }) {
+                        drawPath(
+                            path = heartPath,
+                            color = spec.color.copy(alpha = curtainAlpha)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (useFullscreenDialog) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            )
+        ) {
+            ImmersiveDialogWindowEffect()
+            drawCurtain()
+        }
+    } else {
+        drawCurtain()
     }
 }
 

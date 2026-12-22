@@ -145,6 +145,8 @@ fun MemoriesAndNotesScreen(
     memories: List<MemoryPhotoEntity>,
     notes: List<SharedNoteEntity>,
     albums: List<AlbumEntity> = emptyList(),
+    myDisplayName: String = "",
+    partnerDisplayName: String = "",
     onAddMemoryMedia: (uri: Uri?, editedPath: String?, isVideo: Boolean, album: String, caption: String, epochDay: Long) -> Unit,
     onAddMemoriesBatch: (uris: List<Uri>, editedPathsByIndex: Map<Int, String>, album: String, caption: String, epochDay: Long) -> Unit = { uris, editedPathsByIndex, album, caption, epochDay ->
         uris.forEachIndexed { idx, u ->
@@ -198,7 +200,9 @@ fun MemoriesAndNotesScreen(
     var showBatchAssignAlbumDialog by remember { mutableStateOf(false) }
     var showBatchCommentDialog by remember { mutableStateOf(false) }
     var zoomImagePath by remember { mutableStateOf<String?>(null) }
+    var zoomImageIsPartner by remember { mutableStateOf(false) }
     var playingVideoPath by remember { mutableStateOf<String?>(null) }
+    var playingVideoIsPartner by remember { mutableStateOf(false) }
 
     var showNoteEditor by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<SharedNoteEntity?>(null) }
@@ -434,9 +438,12 @@ fun MemoriesAndNotesScreen(
                                                     selectedMemIds = if (item.id in selectedMemIds) selectedMemIds - item.id else selectedMemIds + item.id
                                                 },
                                                 onOpenMedia = {
+                                                    val isPartner = item.addedBy.equals("PARTNER", ignoreCase = true)
                                                     if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
+                                                        playingVideoIsPartner = isPartner
                                                         playingVideoPath = item.localImagePath
                                                     } else {
+                                                        zoomImageIsPartner = isPartner
                                                         zoomImagePath = item.localImagePath
                                                     }
                                                 },
@@ -490,9 +497,12 @@ fun MemoriesAndNotesScreen(
                                                     selectedMemIds = selectedMemIds + item.id
                                                 },
                                                 onOpenMedia = {
+                                                    val isPartner = item.addedBy.equals("PARTNER", ignoreCase = true)
                                                     if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
+                                                        playingVideoIsPartner = isPartner
                                                         playingVideoPath = item.localImagePath
                                                     } else {
+                                                        zoomImageIsPartner = isPartner
                                                         zoomImagePath = item.localImagePath
                                                     }
                                                 },
@@ -989,9 +999,12 @@ fun MemoriesAndNotesScreen(
                                                 selectedMemIds = if (item.id in selectedMemIds) selectedMemIds - item.id else selectedMemIds + item.id
                                             },
                                             onOpenMedia = {
+                                                val isPartner = item.addedBy.equals("PARTNER", ignoreCase = true)
                                                 if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
+                                                    playingVideoIsPartner = isPartner
                                                     playingVideoPath = item.localImagePath
                                                 } else {
+                                                    zoomImageIsPartner = isPartner
                                                     zoomImagePath = item.localImagePath
                                                 }
                                             },
@@ -1022,9 +1035,12 @@ fun MemoriesAndNotesScreen(
                                                 selectedMemIds = selectedMemIds + item.id
                                             },
                                             onOpenMedia = {
+                                                val isPartner = item.addedBy.equals("PARTNER", ignoreCase = true)
                                                 if (item.localImagePath.endsWith(".mp4", ignoreCase = true)) {
+                                                    playingVideoIsPartner = isPartner
                                                     playingVideoPath = item.localImagePath
                                                 } else {
+                                                    zoomImageIsPartner = isPartner
                                                     zoomImagePath = item.localImagePath
                                                 }
                                             },
@@ -2014,9 +2030,15 @@ fun MemoriesAndNotesScreen(
     zoomImagePath?.let { path ->
         val f = File(path)
         if (f.exists()) {
+            val resolvedOwner = if (zoomImageIsPartner) {
+                partnerDisplayName.ifBlank { if (isArabic) "شريكي" else "Partner" }
+            } else {
+                myDisplayName.ifBlank { if (isArabic) "أنا" else "Me" }
+            }
             ZoomableImageDialog(
                 imageModel = f,
                 contentDescription = strings.storyTab,
+                ownerName = resolvedOwner,
                 closeText = strings.closeBtn,
                 saveText = strings.savePhotoBtn,
                 confirmSaveTitle = strings.savePhotoConfirmTitle,
@@ -2033,8 +2055,14 @@ fun MemoriesAndNotesScreen(
     playingVideoPath?.let { path ->
         val f = File(path)
         if (f.exists()) {
+            val resolvedOwner = if (playingVideoIsPartner) {
+                partnerDisplayName.ifBlank { if (isArabic) "شريكي" else "Partner" }
+            } else {
+                myDisplayName.ifBlank { if (isArabic) "أنا" else "Me" }
+            }
             VideoPlayerDialog(
                 videoModel = f,
+                ownerName = resolvedOwner,
                 closeText = strings.closeBtn,
                 onDismiss = { playingVideoPath = null }
             )
