@@ -135,6 +135,7 @@ import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.components.EqualWidthDialogActionRow
+import com.example.ui.components.FullscreenOverlaySurface
 import com.example.ui.components.HomeCoverShowcaseDialog
 import com.example.ui.components.ImmersiveDialogWindowEffect
 import com.example.ui.components.PhotoEditorDialog
@@ -690,6 +691,7 @@ fun HomeScreen(
                     }
 
                     // 3. Bottom Overlay: Theme-Adapted Circular Dock (Decorate, Letters, Heart Pulse, Call Log, Notifications)
+                    if (!isShowcaseMode) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -749,6 +751,7 @@ fun HomeScreen(
                             },
                             modifier = Modifier.testTag("home_notifications_button")
                         )
+                    }
                     }
                 }
         }
@@ -1920,16 +1923,10 @@ internal fun HeartCurtainTransitionOverlay(
     }
 
     if (useFullscreenDialog) {
-        Dialog(
+        FullscreenOverlaySurface(
             onDismissRequest = {},
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false,
-                dismissOnBackPress = false,
-                dismissOnClickOutside = false
-            )
+            dismissOnBackPress = false
         ) {
-            ImmersiveDialogWindowEffect()
             drawCurtain()
         }
     } else {

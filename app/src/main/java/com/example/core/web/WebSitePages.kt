@@ -180,7 +180,7 @@ internal object WebSitePages {
                 "</div></section>" + cta()
 
         fun stickers(): String =
-            head(t("الملصقات", "Stickers"), t("١٢٠ ملصق أصلي لعمر وليلى.", "120 original stickers of Omar and Layla.")) +
+            head(t("الملصقات", "Stickers"), t("١٢٠ ملصق أصلي لبيبو ونونا.", "120 original stickers of Bebo and Nona.")) +
                 "<section class=\"sec\"><div class=\"wrap\">" +
                 "<div class=\"toolbar\">" +
                 "<button class=\"chip active\" data-f=\"all\" type=\"button\">" + t("الكل", "All") + "</button>" +

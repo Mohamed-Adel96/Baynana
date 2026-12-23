@@ -378,7 +378,7 @@ fun ChatScreen(
                 } else {
                     Toast.makeText(
                         context,
-                        if (isArabic) "الملف مش حزمة ملصقات صالحة (.zip / .wastickers)" else "Invalid sticker pack file (.zip / .wastickers)",
+                        if (isArabic) "الملف مش حزمة ملصقات صالحة" else "Invalid sticker pack file",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -1840,8 +1840,8 @@ fun ChatScreen(
                         Icon(Icons.Default.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (isArabic) "استيراد حزمة (.zip / .wastickers)"
-                            else "Import Pack (.zip / .wastickers)"
+                            if (isArabic) "استيراد حزمة ملصقات"
+                            else "Import Sticker Pack"
                         )
                     }
                     if (isImportingCustomPack) {

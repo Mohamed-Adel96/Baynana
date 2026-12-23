@@ -150,6 +150,8 @@ import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.BaynanaViewModel
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
+import com.example.ui.components.FullscreenOverlayHost
+import com.example.ui.components.LocalFullscreenOverlayHost
 import com.example.ui.components.LocalSetFullscreenOverlay
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.EgyptianArabicStrings
@@ -403,6 +405,7 @@ fun BaynanaRootApp(
     }
     var isHomeShowcaseMode by remember { mutableStateOf(false) }
     var fullscreenOverlayCount by remember { mutableIntStateOf(0) }
+    val fullscreenOverlayHost = remember { FullscreenOverlayHost() }
     var openEditProfileTrigger by remember { mutableIntStateOf(0) }
 
     val mustPairNow = showInitialPairingFlow ||
@@ -689,11 +692,13 @@ fun BaynanaRootApp(
     }
 
     val isAnyHeartCurtainActive = introHeartCurtainDirection != null || pairingHeartCurtainDirection != null
-    val isAnyFullscreenOverlay = showSplash || isHomeShowcaseMode || isAnyHeartCurtainActive || fullscreenOverlayCount > 0
+    val isAnyFullscreenOverlay = showSplash || isHomeShowcaseMode || isAnyHeartCurtainActive ||
+        fullscreenOverlayCount > 0 || fullscreenOverlayHost.entries.isNotEmpty()
 
     CompositionLocalProvider(
         LocalLayoutDirection provides layoutDirection,
         LocalSoundEffects provides vm::playSound,
+        LocalFullscreenOverlayHost provides fullscreenOverlayHost,
         LocalSetFullscreenOverlay provides { active ->
             fullscreenOverlayCount = (fullscreenOverlayCount + if (active) 1 else -1).coerceAtLeast(0)
         }
@@ -1867,6 +1872,13 @@ fun BaynanaRootApp(
                                 }
                             }
                         )
+                    }
+                }
+                fullscreenOverlayHost.entries.forEach { entry ->
+                    androidx.compose.runtime.key(entry.id) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            entry.content()
+                        }
                     }
                 }
             }

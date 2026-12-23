@@ -151,11 +151,16 @@ fun VoiceCallOverlay(
                 ?.asImageBitmap()
         }
     }
-    val showAudioTimer = callStatus == VoiceCallStatus.ACTIVE &&
-        !isVideoCall && !isLocalVideoEnabled && !isRemoteVideoEnabled && !isScreenSharing
+    val isVideoActive = isLocalVideoEnabled || isRemoteVideoEnabled || isScreenSharing
+    val showAudioTimer = callStatus == VoiceCallStatus.ACTIVE && !isVideoActive
     val activeRemoteBitmap = if (callStatus == VoiceCallStatus.ACTIVE && isRemoteVideoEnabled) remoteBitmap else null
     val isRemoteVideoShowing = activeRemoteBitmap != null
-    var showVideoHud by remember(callStatus, isRemoteVideoShowing) { mutableStateOf(true) }
+    var showVideoHud by remember(callStatus, isVideoActive, isRemoteVideoShowing) { mutableStateOf(true) }
+    LaunchedEffect(isVideoActive, callStatus) {
+        if (!isVideoActive || callStatus != VoiceCallStatus.ACTIVE) {
+            showVideoHud = true
+        }
+    }
     var showScreenShareConfirmDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -258,7 +263,7 @@ fun VoiceCallOverlay(
         }, ContextCompat.getMainExecutor(context))
     }
 
-    val isVideoMode = isVideoCall || isLocalVideoEnabled || isRemoteVideoEnabled || isScreenSharing
+    val isVideoMode = if (callStatus == VoiceCallStatus.ACTIVE) isVideoActive else isVideoCall
     val statusText = when (callStatus) {
         VoiceCallStatus.OUTGOING_RINGING -> strings.callRingingLabel
         VoiceCallStatus.INCOMING_RINGING -> if (isVideoCall) strings.callRingingVideoIn else strings.callRingingIn
@@ -274,7 +279,7 @@ fun VoiceCallOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (isVideoMode && callStatus == VoiceCallStatus.ACTIVE) {
+                    if (isVideoActive && callStatus == VoiceCallStatus.ACTIVE) {
                         Modifier.clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -469,7 +474,7 @@ fun VoiceCallOverlay(
 
                 // Complete Call Control Bar
                 AnimatedVisibility(
-                    visible = !isVideoMode || callStatus != VoiceCallStatus.ACTIVE || showVideoHud,
+                    visible = !isVideoActive || callStatus != VoiceCallStatus.ACTIVE || showVideoHud,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {

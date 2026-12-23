@@ -14,6 +14,7 @@ import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -94,9 +95,11 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,6 +148,81 @@ import java.util.Locale
 import kotlin.math.abs
 
 val LocalSetFullscreenOverlay = compositionLocalOf<(Boolean) -> Unit> { {} }
+
+class FullscreenOverlayEntry(
+    val id: String,
+    val content: @Composable () -> Unit
+)
+
+class FullscreenOverlayHost {
+    val entries = mutableStateListOf<FullscreenOverlayEntry>()
+
+    fun put(id: String, content: @Composable () -> Unit) {
+        val idx = entries.indexOfFirst { it.id == id }
+        val entry = FullscreenOverlayEntry(id, content)
+        if (idx >= 0) {
+            entries[idx] = entry
+        } else {
+            entries.add(entry)
+        }
+    }
+
+    fun remove(id: String) {
+        entries.removeAll { it.id == id }
+    }
+}
+
+val LocalFullscreenOverlayHost = compositionLocalOf<FullscreenOverlayHost?> { null }
+
+/**
+ * Renders a true edge-to-edge fullscreen overlay directly inside the hosting Activity's
+ * root Box when [LocalFullscreenOverlayHost] is provided, eliminating OEM/HyperOS Dialog
+ * window height clamping that leaves strips of the underlying screen visible at the bottom/top.
+ * Falls back to a fullscreen [Dialog] when no host is present.
+ */
+@Composable
+fun FullscreenOverlaySurface(
+    onDismissRequest: () -> Unit,
+    dismissOnBackPress: Boolean = true,
+    opaqueBlackBackground: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val host = LocalFullscreenOverlayHost.current
+    val setFullscreenOverlay = LocalSetFullscreenOverlay.current
+    if (host != null) {
+        val entryId = remember { java.util.UUID.randomUUID().toString() }
+        val latestContent by rememberUpdatedState(content)
+        val latestOnDismiss by rememberUpdatedState(onDismissRequest)
+        val latestDismissOnBack by rememberUpdatedState(dismissOnBackPress)
+
+        DisposableEffect(host, entryId) {
+            setFullscreenOverlay(true)
+            host.put(entryId) {
+                BackHandler(enabled = latestDismissOnBack) {
+                    latestOnDismiss()
+                }
+                latestContent()
+            }
+            onDispose {
+                host.remove(entryId)
+                setFullscreenOverlay(false)
+            }
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismissRequest,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = dismissOnBackPress,
+                dismissOnClickOutside = false
+            )
+        ) {
+            ImmersiveDialogWindowEffect(opaqueBlackBackground = opaqueBlackBackground)
+            content()
+        }
+    }
+}
 
 private fun clampZoomOffset(offset: Offset, scale: Float, containerSize: IntSize): Offset {
     if (scale <= 1.01f || containerSize.width <= 0 || containerSize.height <= 0) return Offset.Zero
@@ -214,15 +292,10 @@ fun ZoomableImageDialog(
         }
     }
 
-    Dialog(
+    FullscreenOverlaySurface(
         onDismissRequest = triggerCloseCurtain,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        opaqueBlackBackground = isContentRevealed
     ) {
-        ImmersiveDialogWindowEffect(opaqueBlackBackground = isContentRevealed)
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -478,15 +551,10 @@ fun HomeCoverShowcaseDialog(
         }
     }
 
-    Dialog(
+    FullscreenOverlaySurface(
         onDismissRequest = triggerCloseCurtain,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        opaqueBlackBackground = isContentRevealed
     ) {
-        ImmersiveDialogWindowEffect(opaqueBlackBackground = isContentRevealed)
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -804,15 +872,10 @@ fun VideoPlayerDialog(
         return String.format(Locale.US, "%d:%02d", mins, secs)
     }
 
-    Dialog(
+    FullscreenOverlaySurface(
         onDismissRequest = triggerCloseCurtain,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        opaqueBlackBackground = isContentRevealed
     ) {
-        ImmersiveDialogWindowEffect(opaqueBlackBackground = isContentRevealed)
-
         Box(
             modifier = Modifier
                 .fillMaxSize()

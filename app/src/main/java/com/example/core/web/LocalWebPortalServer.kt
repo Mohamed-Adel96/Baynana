@@ -3912,7 +3912,7 @@ class LocalWebPortalServer(
     <input id="webPackImagesInput" type="file" accept="image/webp,image/png,image/jpeg,image/gif" multiple class="hidden">
     <input id="webPackZipInput" type="file" accept=".zip,.wastickers,application/zip" class="hidden">
     <button id="webPackPickImagesBtn" type="button" class="btn">اختيار صور / GIF / WebP</button>
-    <button id="webPackPickZipBtn" type="button" class="btn-outline">استيراد حزمة (.zip / .wastickers)</button>
+    <button id="webPackPickZipBtn" type="button" class="btn-outline">استيراد حزمة ملصقات</button>
     <div class="row-wrap" style="justify-content:center; margin-top:4px;">
       <button id="webAddPackCancelBtn" type="button" class="btn-cancel-pill btn-sm">إلغاء</button>
     </div>
@@ -4228,7 +4228,7 @@ class LocalWebPortalServer(
     const pkImgBtn = document.getElementById('webPackPickImagesBtn');
     if (pkImgBtn) pkImgBtn.textContent = ar ? 'اختيار صور / GIF / WebP' : 'Pick Images / GIF / WebP';
     const pkZipBtn = document.getElementById('webPackPickZipBtn');
-    if (pkZipBtn) pkZipBtn.textContent = ar ? 'استيراد حزمة (.zip / .wastickers)' : 'Import Pack (.zip / .wastickers)';
+    if (pkZipBtn) pkZipBtn.textContent = ar ? 'استيراد حزمة ملصقات' : 'Import Sticker Pack';
     const pkCancelBtn = document.getElementById('webAddPackCancelBtn');
     if (pkCancelBtn) pkCancelBtn.textContent = ar ? 'إلغاء' : 'Cancel';
     const attachBtn = document.getElementById('chatAttachBtn');
