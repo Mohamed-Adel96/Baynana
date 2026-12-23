@@ -260,7 +260,7 @@ class BaynanaNotificationHelper(private val context: Context) {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = if (isArabic) "🌐 طلب فتح التطبيق من المتصفح" else "🌐 Browser Access Request"
+        val title = if (isArabic) "🌐 طلب دخول بيننا ويب" else "🌐 Baynana Web Request"
         val body = if (isArabic) {
             "$browserLabel ($clientIp) عايز يفتح بيننا — افتح التطبيق للموافقة أو امسح QR"
         } else {

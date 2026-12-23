@@ -988,17 +988,6 @@ fun ProfileAndSettingsScreen(
                             playTapSound = false,
                             modifier = Modifier.testTag("settings_sound_effects_switch")
                         )
-                        if (settings.soundEffectsEnabled) {
-                            SettingsActionPillButton(
-                                icon = Icons.Default.Notifications,
-                                label = strings.testSoundBtn,
-                                onClick = {
-                                    playSound(AppSoundEffect.HEART_PULSE)
-                                },
-                                playTapSound = false,
-                                modifier = Modifier.testTag("settings_test_sound_btn")
-                            )
-                        }
                         SettingsSwitchPillRow(
                             title = strings.appMusicLabel,
                             subtitle = if (settings.appMusicEnabled) {
@@ -1013,16 +1002,6 @@ fun ProfileAndSettingsScreen(
                             },
                             modifier = Modifier.testTag("settings_app_music_switch")
                         )
-                        if (settings.appMusicEnabled) {
-                            SettingsActionPillButton(
-                                icon = Icons.Default.MusicNote,
-                                label = "${strings.appMusicDialogTitle}: ${AppMusicTrack.fromId(settings.appMusicTrack).label(isArabic)}",
-                                onClick = {
-                                    showAppMusicDialog = true
-                                },
-                                modifier = Modifier.testTag("settings_app_music_track_btn")
-                            )
-                        }
                     }
                 }
 

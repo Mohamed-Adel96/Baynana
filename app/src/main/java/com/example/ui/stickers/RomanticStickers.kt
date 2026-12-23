@@ -211,7 +211,7 @@ object RomanticStickerCatalog {
     }
 
     private val legacyStickers: List<RomanticSticker> = listOf(
-        // Hearts pack
+        // ======================== Hearts pack (قلوب رومانسية) ========================
         RomanticSticker(
             id = "stk_love_you",
             packId = "hearts",
@@ -256,7 +256,95 @@ object RomanticStickerCatalog {
             animStyle = StickerAnimStyle.ORBIT_SPARKLE,
             keywords = listOf("شكرا", "شكراً", "تسلم", "تسلمي", "thanks", "thank", "مرسي", "🙏", "💐")
         ),
-        // Bears pack
+        RomanticSticker(
+            id = "stk_heart_forever",
+            packId = "hearts",
+            emoji = "♾️💞",
+            labelAr = "لآخر العمر سوا",
+            labelEn = "Forever With You",
+            primaryHex = 0xFFD65A7C,
+            secondaryHex = 0xFFFFE3EC,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("العمر", "forever", "معاك", "دايما", "دائما", "سوا", "💞")
+        ),
+        RomanticSticker(
+            id = "stk_heart_eyes_love",
+            packId = "hearts",
+            emoji = "😍💘",
+            labelAr = "خطف قلبي",
+            labelEn = "Stole My Heart",
+            primaryHex = 0xFFE65178,
+            secondaryHex = 0xFFFFDDE6,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("قلبي", "خطف", "عسل", "crush", "adore", "😍", "💘")
+        ),
+        RomanticSticker(
+            id = "stk_heart_letter",
+            packId = "hearts",
+            emoji = "💌🌹",
+            labelAr = "جواب حب ليك",
+            labelEn = "Love Letter",
+            primaryHex = 0xFFD6607E,
+            secondaryHex = 0xFFFFE6EE,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("جواب", "رسالة", "حب", "letter", "rose", "ورد", "💌", "🌹")
+        ),
+        RomanticSticker(
+            id = "stk_heart_fire",
+            packId = "hearts",
+            emoji = "❤️‍🔥✨",
+            labelAr = "قلبي بيولع حب",
+            labelEn = "Heart on Fire",
+            primaryHex = 0xFFE14B5A,
+            secondaryHex = 0xFFFFE0DF,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("نار", "حب", "fire", "passion", "بعشقك", "❤️‍🔥")
+        ),
+        RomanticSticker(
+            id = "stk_heart_couple",
+            packId = "hearts",
+            emoji = "🫶💖",
+            labelAr = "أنا وإنت بس",
+            labelEn = "Just You & Me",
+            primaryHex = 0xFFCF5C84,
+            secondaryHex = 0xFFFFE8F1,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("احنا", "إحنا", "couple", "together", "مع بعض", "🫶")
+        ),
+        RomanticSticker(
+            id = "stk_heart_bouquet",
+            packId = "hearts",
+            emoji = "🌹❤️",
+            labelAr = "وردة لأجمل قمر",
+            labelEn = "Rose for You",
+            primaryHex = 0xFFCC4B66,
+            secondaryHex = 0xFFFFDFE6,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("وردة", "ورد", "flower", "bouquet", "قمر", "🌹")
+        ),
+        RomanticSticker(
+            id = "stk_heart_ring",
+            packId = "hearts",
+            emoji = "💍💗",
+            labelAr = "نصيبي الحلو",
+            labelEn = "My Better Half",
+            primaryHex = 0xFFC7738E,
+            secondaryHex = 0xFFFFF0F5,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("نصيبي", "خطوبة", "جواز", "ring", "engaged", "زوجي", "مراتي", "💍")
+        ),
+        RomanticSticker(
+            id = "stk_heart_ribbon",
+            packId = "hearts",
+            emoji = "💝🎀",
+            labelAr = "أحلى هدية في حياتي",
+            labelEn = "Best Gift Ever",
+            primaryHex = 0xFFE06C94,
+            secondaryHex = 0xFFFFEAF2,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("هدية", "gift", "مفاجأة", "حياتي", "🎀", "💝")
+        ),
+        // ======================== Bears pack (دبدوب العسل) ========================
         RomanticSticker(
             id = "stk_warm_hug",
             packId = "bears",
@@ -290,7 +378,117 @@ object RomanticStickerCatalog {
             animStyle = StickerAnimStyle.FLOAT_BOUNCE,
             keywords = listOf("حاضر", "تمام", "ماشي", "اوك", "ok", "okay", "sure", "👍", "👌")
         ),
-        // Bunnies pack
+        RomanticSticker(
+            id = "stk_bear_honey",
+            packId = "bears",
+            emoji = "🧸🍯",
+            labelAr = "يا عسل دبدوبك",
+            labelEn = "My Honey Bear",
+            primaryHex = 0xFFC98B4B,
+            secondaryHex = 0xFFFFF2DC,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("عسل", "honey", "دبدوب", "bear", "حلو", "🍯", "🧸")
+        ),
+        RomanticSticker(
+            id = "stk_bear_sleepy",
+            packId = "bears",
+            emoji = "🐻😴",
+            labelAr = "نام وارتاح يا عمري",
+            labelEn = "Sleep Tight",
+            primaryHex = 0xFF8C7584,
+            secondaryHex = 0xFFF1E8F2,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("نام", "نوم", "نعسان", "sleep", "rest", "ارتاح", "😴")
+        ),
+        RomanticSticker(
+            id = "stk_bear_shy",
+            packId = "bears",
+            emoji = "🧸🙈",
+            labelAr = "بتكسف من كلامك",
+            labelEn = "Shy Bear",
+            primaryHex = 0xFFC97D7E,
+            secondaryHex = 0xFFFFECEA,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("مكسوف", "بتكسف", "shy", "🙈", "خجلان")
+        ),
+        RomanticSticker(
+            id = "stk_bear_coffee",
+            packId = "bears",
+            emoji = "🐻☕",
+            labelAr = "أحلى كوباية قهوة",
+            labelEn = "Warm Coffee",
+            primaryHex = 0xFFA36E56,
+            secondaryHex = 0xFFF7EAE2,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("قهوة", "شاي", "نسكافيه", "coffee", "tea", "☕")
+        ),
+        RomanticSticker(
+            id = "stk_bear_love_heart",
+            packId = "bears",
+            emoji = "🧸💗",
+            labelAr = "دبدوبك بيحبك",
+            labelEn = "Bear Loves You",
+            primaryHex = 0xFFD47683,
+            secondaryHex = 0xFFFFE6EA,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("دبدوب", "بحبك", "love", "bear", "💗")
+        ),
+        RomanticSticker(
+            id = "stk_bear_kiss",
+            packId = "bears",
+            emoji = "🐻😘",
+            labelAr = "بوسة دبدوبية",
+            labelEn = "Bear Kiss",
+            primaryHex = 0xFFC9786E,
+            secondaryHex = 0xFFFFE9E5,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("بوسة", "kiss", "مواه", "😘")
+        ),
+        RomanticSticker(
+            id = "stk_bear_pout",
+            packId = "bears",
+            emoji = "🧸🥺",
+            labelAr = "متتأخرش عليا",
+            labelEn = "Don't Be Late",
+            primaryHex = 0xFFB88777,
+            secondaryHex = 0xFFF9ECE6,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("متتأخرش", "فينك", "وحشتني", "waiting", "late", "🥺")
+        ),
+        RomanticSticker(
+            id = "stk_bear_gift",
+            packId = "bears",
+            emoji = "🐻🎁",
+            labelAr = "جبتلك مفاجأة",
+            labelEn = "Surprise for You",
+            primaryHex = 0xFFC77F64,
+            secondaryHex = 0xFFFFF0E4,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("مفاجأة", "هدية", "surprise", "gift", "🎁")
+        ),
+        RomanticSticker(
+            id = "stk_bear_cheer",
+            packId = "bears",
+            emoji = "🧸🎉",
+            labelAr = "شاطر يا قلبي",
+            labelEn = "Proud of You",
+            primaryHex = 0xFFCE9251,
+            secondaryHex = 0xFFFFF4E0,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("شاطر", "برافو", "proud", "مبروك", "🎉")
+        ),
+        RomanticSticker(
+            id = "stk_bear_blanket",
+            packId = "bears",
+            emoji = "🐻🧣",
+            labelAr = "اتدفا كويس",
+            labelEn = "Stay Cozy",
+            primaryHex = 0xFF9C7B70,
+            secondaryHex = 0xFFF5EBE7,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("برد", "سقعة", "اتدفا", "cozy", "warm", "شتاء", "🧣")
+        ),
+        // ======================== Bunnies pack (أرنوب الدلع) ========================
         RomanticSticker(
             id = "stk_morning_rose",
             packId = "bunnies",
@@ -324,7 +522,117 @@ object RomanticStickerCatalog {
             animStyle = StickerAnimStyle.WIGGLE,
             keywords = listOf("هههه", "ضحك", "مضحك", "haha", "lol", "عسل", "دمك", "😂", "🤣")
         ),
-        // Cats pack
+        RomanticSticker(
+            id = "stk_bunny_pamper",
+            packId = "bunnies",
+            emoji = "🐰🎀",
+            labelAr = "دلعني شوية",
+            labelEn = "Spoil Me",
+            primaryHex = 0xFFE37EA2,
+            secondaryHex = 0xFFFFEAF2,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("دلع", "دلعني", "مدلع", "أرنوب", "bunny", "cute", "🎀")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_kiss",
+            packId = "bunnies",
+            emoji = "🐰💋",
+            labelAr = "مواه يا قمر",
+            labelEn = "Bunny Kiss",
+            primaryHex = 0xFFDF6F91,
+            secondaryHex = 0xFFFFE5EE,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("بوسة", "مواه", "قمر", "kiss", "💋")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_carrot",
+            packId = "bunnies",
+            emoji = "🐇🥕",
+            labelAr = "كلت ولا لسه؟",
+            labelEn = "Did You Eat?",
+            primaryHex = 0xFFE08C55,
+            secondaryHex = 0xFFFFF1E5,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("اكل", "أكل", "جعان", "eat", "food", "hungry", "🥕")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_wait",
+            packId = "bunnies",
+            emoji = "🐰⏰",
+            labelAr = "مستنيك يا بيبي",
+            labelEn = "Waiting for You",
+            primaryHex = 0xFFCC7E99,
+            secondaryHex = 0xFFFFEEF4,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("مستنيك", "فينك", "waiting", "baby", "⏰")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_dance",
+            packId = "bunnies",
+            emoji = "🐰💃",
+            labelAr = "فرحان بيك قوي",
+            labelEn = "So Happy!",
+            primaryHex = 0xFFD972A3,
+            secondaryHex = 0xFFFFE8F3,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("فرحان", "مبسوط", "رقص", "happy", "dance", "yay", "💃")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_hug",
+            packId = "bunnies",
+            emoji = "🐇💕",
+            labelAr = "عايز حضنك",
+            labelEn = "Need a Hug",
+            primaryHex = 0xFFD97C8F,
+            secondaryHex = 0xFFFFEAF0,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("حضن", "hug", "عايز", "وحشتني", "💕")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_sparkle",
+            packId = "bunnies",
+            emoji = "🐰✨",
+            labelAr = "منور الدنيا",
+            labelEn = "You Glow!",
+            primaryHex = 0xFFDA936C,
+            secondaryHex = 0xFFFFF3EB,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("منور", "شياكة", "قمر", "glow", "pretty", "✨")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_pout",
+            packId = "bunnies",
+            emoji = "🐰😤",
+            labelAr = "مخصمك نص ساعة",
+            labelEn = "Playful Pout",
+            primaryHex = 0xFFC7727E,
+            secondaryHex = 0xFFFFE8EC,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("مخصمك", "زعلان", "pout", "دلع", "😤")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_sleep",
+            packId = "bunnies",
+            emoji = "🐇💤",
+            labelAr = "أحلام سعيدة يا روحي",
+            labelEn = "Sweet Dreams",
+            primaryHex = 0xFF8B7DA8,
+            secondaryHex = 0xFFEFEAF8,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("تصبح", "أحلام", "نوم", "dreams", "night", "💤")
+        ),
+        RomanticSticker(
+            id = "stk_bunny_flowers",
+            packId = "bunnies",
+            emoji = "🐰💐",
+            labelAr = "ألف وردة لعيونك",
+            labelEn = "Flowers for You",
+            primaryHex = 0xFFE27C96,
+            secondaryHex = 0xFFFFEDF2,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("ورد", "عيونك", "flowers", "💐")
+        ),
+        // ======================== Cats pack (قطط كيوت) ========================
         RomanticSticker(
             id = "stk_sweet_night",
             packId = "cats",
@@ -358,7 +666,106 @@ object RomanticStickerCatalog {
             animStyle = StickerAnimStyle.PULSE,
             keywords = listOf("سلامتك", "سلامة", "مريض", "صداع", "بردان", "sick", "well", "🍵")
         ),
-        // Egyptian Vibes animated emojis
+        RomanticSticker(
+            id = "stk_cat_heart_eyes",
+            packId = "cats",
+            emoji = "😻💖",
+            labelAr = "قطتك دايبة فيك",
+            labelEn = "Smitten Cat",
+            primaryHex = 0xFFE06485,
+            secondaryHex = 0xFFFFE5EC,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("قطة", "دايبة", "بحبك", "cat", "meow", "😻")
+        ),
+        RomanticSticker(
+            id = "stk_cat_kiss",
+            packId = "cats",
+            emoji = "😽💕",
+            labelAr = "بوسة ناعمة",
+            labelEn = "Kitty Kiss",
+            primaryHex = 0xFFD96F90,
+            secondaryHex = 0xFFFFE8F0,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("بوسة", "قطة", "kiss", "😽")
+        ),
+        RomanticSticker(
+            id = "stk_cat_smile",
+            packId = "cats",
+            emoji = "😸✨",
+            labelAr = "ضحكتك بتفرحني",
+            labelEn = "Your Smile",
+            primaryHex = 0xFFD69452,
+            secondaryHex = 0xFFFFF3E2,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("ضحكتك", "فرحان", "smile", "happy", "😸")
+        ),
+        RomanticSticker(
+            id = "stk_cat_crying_miss",
+            packId = "cats",
+            emoji = "😿💔",
+            labelAr = "محتاجلك جنبي",
+            labelEn = "Need You Close",
+            primaryHex = 0xFF7B85B5,
+            secondaryHex = 0xFFEBEEFA,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("وحشتني", "محتاجلك", "زعلان", "miss", "😿")
+        ),
+        RomanticSticker(
+            id = "stk_cat_peek",
+            packId = "cats",
+            emoji = "🐱👀",
+            labelAr = "بتعمل إيه دلوقتي؟",
+            labelEn = "Whatcha Doing?",
+            primaryHex = 0xFF9C7B63,
+            secondaryHex = 0xFFF7EFE7,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("بتعمل", "فينك", "wyd", "peek", "👀")
+        ),
+        RomanticSticker(
+            id = "stk_cat_laugh",
+            packId = "cats",
+            emoji = "😹🤣",
+            labelAr = "موتني ضحك",
+            labelEn = "Hilarious!",
+            primaryHex = 0xFFD8885C,
+            secondaryHex = 0xFFFFF0E6,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("هههه", "ضحك", "موتني", "lol", "funny", "😹")
+        ),
+        RomanticSticker(
+            id = "stk_cat_gift",
+            packId = "cats",
+            emoji = "🐱🎀",
+            labelAr = "كيوت قوي النهارده",
+            labelEn = "Too Cute Today",
+            primaryHex = 0xFFD97897,
+            secondaryHex = 0xFFFFEAF2,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("كيوت", "حلو", "cute", "sweet", "🎀")
+        ),
+        RomanticSticker(
+            id = "stk_cat_sun",
+            packId = "cats",
+            emoji = "😺☀️",
+            labelAr = "صباح الفل يا نجم",
+            labelEn = "Good Morning!",
+            primaryHex = 0xFFE09E43,
+            secondaryHex = 0xFFFFF5DF,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("صباح", "فل", "morning", "sun", "☀️")
+        ),
+        RomanticSticker(
+            id = "stk_cat_food",
+            packId = "cats",
+            emoji = "🐱🍕",
+            labelAr = "يلا نطلب أكل",
+            labelEn = "Order Food?",
+            primaryHex = 0xFFCC704B,
+            secondaryHex = 0xFFFFECE3,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("أكل", "بيتزا", "جعان", "food", "pizza", "🍕")
+        ),
+        // ======================== Egyptian Vibes (إيموجي مصري) ========================
         RomanticSticker(
             id = "emo_beating_heart",
             packId = "egyptian",
@@ -417,6 +824,162 @@ object RomanticStickerCatalog {
             secondaryHex = 0xFFEBF1FF,
             animStyle = StickerAnimStyle.FLOAT_BOUNCE,
             keywords = listOf("🥹", "😢", "😭", "دموع", "زعل", "cry"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_ya_amar",
+            packId = "egyptian",
+            emoji = "🌙",
+            labelAr = "يا قمر",
+            labelEn = "My Moon",
+            primaryHex = 0xFFC79B4D,
+            secondaryHex = 0xFFFFF5DF,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("قمر", "moon", "جمال", "مساء", "🌙"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_habibi",
+            packId = "egyptian",
+            emoji = "😘",
+            labelAr = "يا حبيبي",
+            labelEn = "Habibi",
+            primaryHex = 0xFFE15D7D,
+            secondaryHex = 0xFFFFE4EB,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("حبيبي", "حبيبتي", "habibi", "بوسة", "😘"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_teslam",
+            packId = "egyptian",
+            emoji = "🫶",
+            labelAr = "تسلملي عيونك",
+            labelEn = "Bless Your Eyes",
+            primaryHex = 0xFFD96F94,
+            secondaryHex = 0xFFFFEAF2,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("تسلم", "عيونك", "شكرا", "🫶"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_kheir",
+            packId = "egyptian",
+            emoji = "🤲",
+            labelAr = "ربنا يخليك ليا",
+            labelEn = "May God Keep You",
+            primaryHex = 0xFF6B9E86,
+            secondaryHex = 0xFFE8F7EF,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("ربنا", "يخليك", "دعاء", "امين", "🤲"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_laugh",
+            packId = "egyptian",
+            emoji = "🤣",
+            labelAr = "يا لهوي ضحك",
+            labelEn = "Too Funny!",
+            primaryHex = 0xFFD88D48,
+            secondaryHex = 0xFFFFF2E2,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("هههه", "ضحك", "لهوي", "🤣", "😂"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_tea",
+            packId = "egyptian",
+            emoji = "☕",
+            labelAr = "كوباية شاي",
+            labelEn = "Tea Time",
+            primaryHex = 0xFFAA7352,
+            secondaryHex = 0xFFF7ECE4,
+            animStyle = StickerAnimStyle.FLOAT_BOUNCE,
+            keywords = listOf("شاي", "قهوة", "مزاج", "☕"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_fire",
+            packId = "egyptian",
+            emoji = "🔥",
+            labelAr = "إيه الشياكة دي",
+            labelEn = "On Fire!",
+            primaryHex = 0xFFE0643E,
+            secondaryHex = 0xFFFFEAE3,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("نار", "شياكة", "قمر", "fire", "🔥"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_clap",
+            packId = "egyptian",
+            emoji = "👏",
+            labelAr = "عاش يا بطل",
+            labelEn = "Way to Go!",
+            primaryHex = 0xFFCFA04E,
+            secondaryHex = 0xFFFFF6E3,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("عاش", "بطل", "برافو", "bravo", "👏"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_eyes",
+            packId = "egyptian",
+            emoji = "👀",
+            labelAr = "صاحي ولا نايم",
+            labelEn = "You Awake?",
+            primaryHex = 0xFF7B85B2,
+            secondaryHex = 0xFFECEFFA,
+            animStyle = StickerAnimStyle.WIGGLE,
+            keywords = listOf("صاحي", "نايم", "فينك", "👀"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_salute",
+            packId = "egyptian",
+            emoji = "🫡",
+            labelAr = "من عينيا",
+            labelEn = "On It!",
+            primaryHex = 0xFF6B947E,
+            secondaryHex = 0xFFE8F6EE,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("عينيا", "حاضر", "تمام", "🫡"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_kiss_mark",
+            packId = "egyptian",
+            emoji = "💋",
+            labelAr = "ألف بوسة",
+            labelEn = "Lots of Kisses",
+            primaryHex = 0xFFDF5273,
+            secondaryHex = 0xFFFFE3EA,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("بوسة", "مواه", "kiss", "💋"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_sparkle",
+            packId = "egyptian",
+            emoji = "✨",
+            labelAr = "زي العسل",
+            labelEn = "So Sweet",
+            primaryHex = 0xFFD9A64C,
+            secondaryHex = 0xFFFFF8E2,
+            animStyle = StickerAnimStyle.ORBIT_SPARKLE,
+            keywords = listOf("عسل", "حلو", "جميل", "✨"),
+            isAnimatedEmojiOnly = true
+        ),
+        RomanticSticker(
+            id = "emo_egy_hug",
+            packId = "egyptian",
+            emoji = "🫂",
+            labelAr = "هات حضن",
+            labelEn = "Give Me a Hug",
+            primaryHex = 0xFF8C7DB5,
+            secondaryHex = 0xFFF1ECFA,
+            animStyle = StickerAnimStyle.PULSE,
+            keywords = listOf("حضن", "هات", "hug", "🫂"),
             isAnimatedEmojiOnly = true
         )
     )

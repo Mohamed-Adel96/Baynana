@@ -17,6 +17,7 @@ import com.example.ui.components.SafeEmojiCatalog
 import com.example.ui.components.resolveZodiacDrawableRes
 import com.example.ui.i18n.EgyptianArabicStrings
 import com.example.ui.i18n.EnglishStrings
+import com.example.ui.stickers.CustomStickerPackStore
 import com.example.ui.stickers.RomanticStickerCatalog
 import com.example.ui.theme.AppThemeVariant
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -592,6 +594,16 @@ class LocalWebPortalServer(
                 }
                 handleGetMusicTrack(req, out)
             }
+            req.method == "GET" && req.path == "/api/stickers/custom-file" -> {
+                val sessionKey = authenticateRequest(req) ?: req.query["t"]?.let {
+                    authenticateToken(it, req.remoteIp, req.headers["user-agent"].orEmpty())
+                }
+                if (sessionKey == null) {
+                    writeJsonResponse(out, 401, JSONObject().put("error", "Unauthorized"))
+                    return
+                }
+                handleGetCustomStickerFile(req, out)
+            }
             req.path.startsWith("/api/") -> {
                 val sessionKey = authenticateRequest(req)
                 if (sessionKey == null) {
@@ -601,6 +613,9 @@ class LocalWebPortalServer(
                 when {
                     req.method == "GET" && req.path == "/api/state" -> handleGetState(out)
                     req.method == "GET" && req.path == "/api/stickers" -> handleGetStickers(out)
+                    req.method == "POST" && req.path == "/api/stickers/custom-pack/create" -> handlePostCreateCustomStickerPack(req, out)
+                    req.method == "POST" && req.path == "/api/stickers/custom-pack/delete" -> handlePostDeleteCustomStickerPack(req, out)
+                    req.method == "POST" && req.path == "/api/stickers/custom-pack/send" -> handlePostSendCustomSticker(req, out)
                     req.method == "GET" && req.path == "/api/call-logs" -> handleGetCallLogs(out)
                     req.method == "POST" && req.path == "/api/call-logs/delete" -> handlePostCallLogsDelete(req, out)
                     req.method == "GET" && req.path == "/api/media" -> handleGetMedia(req, out)
@@ -981,6 +996,7 @@ class LocalWebPortalServer(
 
     private fun handleGetStickers(out: OutputStream) {
         RomanticStickerCatalog.ensureLoaded(context)
+        val customPacks = CustomStickerPackStore.ensureLoaded(context)
         val arr = JSONArray()
         for (stk in RomanticStickerCatalog.allStickers) {
             val urlAr = stk.assetPathAr?.takeIf { it.isNotBlank() }?.let { "/sticker/" + it.removePrefix("stickers/") } ?: ""
@@ -990,7 +1006,7 @@ class LocalWebPortalServer(
                     .put("id", stk.id)
                     .put("packId", stk.packId)
                     .put("isAsset", urlAr.isNotEmpty() || urlEn.isNotEmpty())
-                    .put("isAnimated", stk.isAnimatedWebp)
+                    .put("isAnimated", stk.isAnimatedCategory)
                     .put("labelAr", stk.labelAr)
                     .put("labelEn", stk.labelEn)
                     .put("emoji", stk.emoji)
@@ -998,7 +1014,155 @@ class LocalWebPortalServer(
                     .put("urlEn", urlEn)
             )
         }
-        writeJsonResponse(out, 200, JSONObject().put("stickers", arr))
+        val packsArr = JSONArray()
+        for (p in RomanticStickerCatalog.stickerPacks) {
+            packsArr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("titleAr", p.titleAr)
+                    .put("titleEn", p.titleEn)
+                    .put("badgeEmoji", p.badgeEmoji)
+                    .put("isCustom", false)
+            )
+        }
+        val customPacksArr = JSONArray()
+        for (cp in customPacks) {
+            val itemsArr = JSONArray()
+            for (item in cp.stickers) {
+                itemsArr.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("packId", cp.id)
+                        .put("label", item.label)
+                        .put("isAnimated", item.isAnimated)
+                        .put("url", "/api/stickers/custom-file?packId=${cp.id}&id=${item.id}")
+                )
+            }
+            customPacksArr.put(
+                JSONObject()
+                    .put("id", cp.id)
+                    .put("name", cp.name)
+                    .put("badgeEmoji", cp.badgeEmoji)
+                    .put("count", cp.stickers.size)
+                    .put("isCustom", true)
+                    .put("stickers", itemsArr)
+            )
+        }
+        writeJsonResponse(
+            out,
+            200,
+            JSONObject()
+                .put("stickers", arr)
+                .put("packs", packsArr)
+                .put("customPacks", customPacksArr)
+        )
+    }
+
+    private fun handleGetCustomStickerFile(req: ParsedHttpRequest, out: OutputStream) {
+        val packId = req.query["packId"].orEmpty()
+        val stickerId = req.query["id"].orEmpty()
+        val file = CustomStickerPackStore.resolveStickerFile(context, packId, stickerId)
+        if (file == null) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        val ext = file.extension.lowercase(Locale.ROOT)
+        val mime = when (ext) {
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            else -> "application/octet-stream"
+        }
+        val bytes = runCatching { file.readBytes() }.getOrNull()
+        if (bytes == null) {
+            writeJsonResponse(out, 500, JSONObject().put("error", "Read failed"))
+            return
+        }
+        writeBytesResponse(out, 200, mime, bytes)
+    }
+
+    private fun handlePostCreateCustomStickerPack(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull() ?: run {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Invalid JSON"))
+            return
+        }
+        val name = json.optString("name", "").trim()
+        val emoji = json.optString("badgeEmoji", "💖").trim().ifBlank { "💖" }
+        val zipDataUrl = json.optString("zipDataUrl", "")
+        val created = if (zipDataUrl.isNotBlank()) {
+            val b64 = zipDataUrl.substringAfter("base64,", zipDataUrl)
+            val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+            if (bytes == null || bytes.isEmpty() || bytes.size > 20 * 1024 * 1024) {
+                writeJsonResponse(out, 400, JSONObject().put("error", "Invalid archive"))
+                return
+            }
+            CustomStickerPackStore.importPackFromZipStream(
+                context,
+                ByteArrayInputStream(bytes),
+                name.takeIf { it.isNotBlank() },
+                emoji
+            )
+        } else {
+            val arr = json.optJSONArray("files") ?: JSONArray()
+            val files = mutableListOf<Pair<String, ByteArray>>()
+            for (i in 0 until minOf(arr.length(), 30)) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val fileName = obj.optString("name", "sticker_$i.png")
+                val dataUrl = obj.optString("dataUrl", "")
+                val b64 = dataUrl.substringAfter("base64,", dataUrl)
+                val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                if (bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
+                    files.add(fileName to bytes)
+                }
+            }
+            CustomStickerPackStore.createPackFromBytes(
+                context,
+                name.ifBlank { "حزمتي" },
+                emoji,
+                files
+            )
+        }
+        if (created == null) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "No valid stickers found"))
+            return
+        }
+        writeJsonResponse(
+            out,
+            200,
+            JSONObject().put("ok", true).put("packId", created.id).put("count", created.stickers.size)
+        )
+    }
+
+    private fun handlePostDeleteCustomStickerPack(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val packId = json?.optString("packId", "").orEmpty()
+        val ok = CustomStickerPackStore.deletePack(context, packId)
+        writeJsonResponse(out, if (ok) 200 else 404, JSONObject().put("ok", ok))
+    }
+
+    private fun handlePostSendCustomSticker(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val packId = json?.optString("packId", "").orEmpty()
+        val stickerId = json?.optString("id", "").orEmpty()
+        val file = CustomStickerPackStore.resolveStickerFile(context, packId, stickerId)
+        if (file == null) {
+            writeJsonResponse(out, 404, JSONObject().put("error", "Sticker not found"))
+            return
+        }
+        val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
+        val safeExt = file.extension.lowercase(Locale.ROOT).ifBlank { "png" }
+        val destFile = File(mediaDir, "web_stk_${System.currentTimeMillis()}_${stickerId}.$safeExt")
+        if (!destFile.canonicalPath.startsWith(mediaDir.canonicalPath + File.separator)) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Invalid path"))
+            return
+        }
+        runCatching { file.copyTo(destFile, overwrite = true) }.onFailure {
+            writeJsonResponse(out, 500, JSONObject().put("error", "Copy failed"))
+            return
+        }
+        onSendChatMediaFile("IMAGE", destFile.absolutePath, destFile.name)
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
     private fun buildZodiacJson(birthdayEpochDay: Long?): Any {
@@ -2795,15 +2959,9 @@ class LocalWebPortalServer(
   .mem-meta-preview { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0; }
   .mem-meta-thumb { width: 72px; height: 72px; border-radius: 12px; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; background: #140B0E; }
 
-  /* ===== Theme-colored Hearts Browser Frame ===== */
-  body { padding: 20px; position: relative; }
-  #heartsFrameLayer { position: fixed; inset: 0; pointer-events: none; z-index: 60; }
-  .hf-strip { position: fixed; pointer-events: none; background-color: var(--primary); opacity: 0.72; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23000' d='M12 20.5l-1.2-1.1C5.6 14.8 2.5 12 2.5 8.5 2.5 5.8 4.6 3.7 7.3 3.7c1.5 0 3 .7 3.9 1.9L12 6.5l.8-.9c.9-1.2 2.4-1.9 3.9-1.9 2.7 0 4.8 2.1 4.8 4.8 0 3.5-3.1 6.3-8.3 10.9L12 20.5z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23000' d='M12 20.5l-1.2-1.1C5.6 14.8 2.5 12 2.5 8.5 2.5 5.8 4.6 3.7 7.3 3.7c1.5 0 3 .7 3.9 1.9L12 6.5l.8-.9c.9-1.2 2.4-1.9 3.9-1.9 2.7 0 4.8 2.1 4.8 4.8 0 3.5-3.1 6.3-8.3 10.9L12 20.5z'/%3E%3C/svg%3E"); -webkit-mask-size: 18px 18px; mask-size: 18px 18px; }
-  .hf-top { top: 2px; left: 2px; right: 2px; height: 18px; -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x; }
-  .hf-bottom { bottom: 2px; left: 2px; right: 2px; height: 18px; -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x; }
-  .hf-left { top: 20px; bottom: 20px; left: 2px; width: 18px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
-  .hf-right { top: 20px; bottom: 20px; right: 2px; width: 18px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
-  .shell { border: 2px solid color-mix(in srgb, var(--primary) 55%, var(--border)); border-radius: 26px; background: color-mix(in srgb, var(--bg) 96%, var(--surface)); }
+  /* ===== Clean Frameless Shell ===== */
+  body { padding: 10px; position: relative; }
+  .shell { border: 1.5px solid color-mix(in srgb, var(--primary) 38%, var(--border)); border-radius: 24px; background: color-mix(in srgb, var(--bg) 98%, var(--surface)); }
 
   /* ===== Enforce visible borders on EVERY button across the browser portal ===== */
   button, .btn, .btn-outline, .btn-cancel-pill, .btn-danger-pill, .tab-btn, .wa-icon, .wa-icon.btn,
@@ -2857,19 +3015,11 @@ class LocalWebPortalServer(
   .ep-modal-footer { padding: 12px 22px 18px; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: var(--surface); }
   .ep-modal-footer button { min-height: 48px; border-radius: 999px; font-size: 15px; font-weight: 800; }
   @media (max-width: 520px) {
-    body { padding: 14px; }
-    .hf-top, .hf-bottom { height: 14px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
-    .hf-left, .hf-right { width: 14px; top: 16px; bottom: 16px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+    body { padding: 6px; }
   }
 </style>
 </head>
 <body>
-<div id="heartsFrameLayer" aria-hidden="true">
-  <div class="hf-strip hf-top"></div>
-  <div class="hf-strip hf-bottom"></div>
-  <div class="hf-strip hf-left"></div>
-  <div class="hf-strip hf-right"></div>
-</div>
 <div id="authScreen" class="center-wrap">
   <header class="auth-head">
     <a class="auth-brand" href="/"><img src="/logo.svg" alt="" width="36" height="36"><b>$initialTitle</b></a>
@@ -2877,7 +3027,7 @@ class LocalWebPortalServer(
   </header>
   <div class="card auth-card">
     <img class="site-logo-lg" src="/logo.svg" alt="">
-    <h1 id="authTitle">بيننا — المتصفح</h1>
+    <h1 id="authTitle">بيننا ويب</h1>
     <div id="authIntroPills" class="intro-pills">
       <span class="intro-chip" id="introChip1">💬 شات مشفر</span>
       <span class="intro-chip" id="introChip2">📸 ذكريات مشتركة</span>
@@ -3035,8 +3185,14 @@ class LocalWebPortalServer(
           <button class="btn-outline btn-sm sticker-btn" data-sticker="stk_coffee" data-txt="يلا نشرب قهوة ☕" type="button">☕ قهوة سوا</button>
         </div>
         <div id="webStickerDrawer" class="emoji-drawer hidden">
+          <div id="webStickerTabsRow" class="row-wrap" style="margin-bottom:8px;">
+            <button id="webStickerTabStickers" class="btn btn-sm" type="button" style="flex:1;">الملصقات والايموجى</button>
+            <button id="webStickerTabPacks" class="btn-outline btn-sm" type="button" style="flex:1;">الحزم</button>
+          </div>
+          <div id="webStickerSubFilters" class="emoji-cats" style="margin-bottom:6px;"></div>
           <div id="webStickerFilterRow" class="emoji-cats"></div>
           <div id="webStickerGrid" class="web-sticker-grid"></div>
+          <div id="webStickerPacksView" class="stack hidden" style="max-height:240px;overflow-y:auto;"></div>
         </div>
         <form id="chatForm" class="chat-form wa-composer">
           <button id="webStickerToggleBtn" class="wa-icon" data-ico="😊" title="😊" type="button"></button>
@@ -3284,9 +3440,7 @@ class LocalWebPortalServer(
             <h3 id="subSoundsHeading" style="margin:0;">🎵 أصوات التطبيق والموسيقى</h3>
           </div>
           <label class="settings-switch-pill"><span id="setSoundEffectsLbl">المؤثرات الصوتية</span><input id="setSoundEffects" type="checkbox" checked></label>
-          <button type="button" class="settings-pill-btn" id="testWebSoundBtn"><span id="testWebSoundLbl">🔔 تجربة الصوت</span><span>♪</span></button>
           <label class="settings-switch-pill"><span id="setAppMusicLbl">موسيقى التطبيق</span><input id="setAppMusic" type="checkbox"></label>
-          <button type="button" class="settings-pill-btn hidden" id="pickAppMusicTrackBtn"><span id="pickAppMusicTrackLbl">اختار موسيقى التطبيق</span><span id="pickAppMusicTrackVal" class="pill">افتراضى</span></button>
           <button type="button" class="settings-pill-btn primary" id="saveSoundsSettingsBtn">حفظ الأصوات والموسيقى</button>
         </div>
 
@@ -3727,8 +3881,8 @@ class LocalWebPortalServer(
   </div>
 </div>
 
-<div id="appMusicModal" class="modal-backdrop hidden">
-  <div class="modal-card stack" style="max-width:420px; width:92%;">
+<div id="appMusicModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card stack" style="max-width:420px; width:92%; text-align:center;">
     <h3 id="appMusicModalTitle" style="margin:0;">اختار موسيقى التطبيق</h3>
     <div id="appMusicOptionsList" class="stack" style="gap:10px;">
       <button type="button" class="settings-radio-pill web-music-opt" data-track="DEFAULT"><span>افتراضى</span><span></span></button>
@@ -3736,8 +3890,31 @@ class LocalWebPortalServer(
       <button type="button" class="settings-radio-pill web-music-opt" data-track="EGYPTIAN_1"><span>مصرى 1</span><span></span></button>
       <button type="button" class="settings-radio-pill web-music-opt" data-track="EGYPTIAN_2"><span>مصرى 2</span><span></span></button>
     </div>
-    <div class="row-wrap" style="justify-content:flex-end; gap:8px;">
-      <button type="button" id="appMusicModalCloseBtn" class="btn btn-sm">تم</button>
+    <div class="row-wrap" style="justify-content:center; gap:8px; margin-top:4px;">
+      <button type="button" id="appMusicModalCloseBtn" class="btn btn-sm" style="min-width:120px;">تم</button>
+    </div>
+  </div>
+</div>
+
+<div id="webAddPackModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card stack" style="max-width:440px; width:92%;">
+    <h3 id="webAddPackTitle" style="margin:0; text-align:center;">إضافة حزمة ملصقات</h3>
+    <input id="webNewPackName" class="input-field" maxlength="40" placeholder="اسم الحزمة">
+    <div id="webNewPackEmojiRow" class="row-wrap" style="justify-content:center;">
+      <button type="button" class="btn-outline btn-sm web-pack-emoji-opt active" data-em="💖">💖</button>
+      <button type="button" class="btn-outline btn-sm web-pack-emoji-opt" data-em="🧸">🧸</button>
+      <button type="button" class="btn-outline btn-sm web-pack-emoji-opt" data-em="🐰">🐰</button>
+      <button type="button" class="btn-outline btn-sm web-pack-emoji-opt" data-em="🐱">🐱</button>
+      <button type="button" class="btn-outline btn-sm web-pack-emoji-opt" data-em="😂">😂</button>
+      <button type="button" class="btn-outline btn-sm web-pack-emoji-opt" data-em="✨">✨</button>
+      <button type="button" class="btn-outline btn-sm web-pack-emoji-opt" data-em="📦">📦</button>
+    </div>
+    <input id="webPackImagesInput" type="file" accept="image/webp,image/png,image/jpeg,image/gif" multiple class="hidden">
+    <input id="webPackZipInput" type="file" accept=".zip,.wastickers,application/zip" class="hidden">
+    <button id="webPackPickImagesBtn" type="button" class="btn">اختيار صور / GIF / WebP</button>
+    <button id="webPackPickZipBtn" type="button" class="btn-outline">استيراد حزمة (.zip / .wastickers)</button>
+    <div class="row-wrap" style="justify-content:center; margin-top:4px;">
+      <button id="webAddPackCancelBtn" type="button" class="btn-cancel-pill btn-sm">إلغاء</button>
     </div>
   </div>
 </div>
@@ -3803,6 +3980,12 @@ class LocalWebPortalServer(
   let isArabic = ${if (arabicDefault) "true" else "false"};
   let activeThemeVariant = 'light';
   let webStickersCache = [];
+  let webStickerPacksCache = [];
+  let webCustomPacksCache = [];
+  let activeStickerDrawerTab = 'stickers';
+  let activeStickerMotion = 'static';
+  let activeStickerPackFilter = 'all';
+  let selectedNewPackEmoji = '💖';
   let activeStickerFilter = 'static';
   let activeEditorStickerFilter = 'static';
   let editorSelectedTextColor = '#FFFFFF';
@@ -3971,7 +4154,7 @@ class LocalWebPortalServer(
     document.title = ar ? 'بيننا' : 'Baynana';
     document.documentElement.lang = ar ? 'ar' : 'en';
     document.documentElement.dir = ar ? 'rtl' : 'ltr';
-    document.getElementById('authTitle').textContent = ar ? 'بيننا — المتصفح' : 'Baynana — Web';
+    document.getElementById('authTitle').textContent = ar ? 'بيننا ويب' : 'Baynana Web';
     document.getElementById('introChip1').textContent = ar ? '💬 شات مشفر' : '💬 Encrypted Chat';
     document.getElementById('introChip2').textContent = ar ? '📸 ذكريات مشتركة' : '📸 Shared Memories';
     document.getElementById('introChip3').textContent = ar ? '📅 تقويم وجوابات' : '📅 Calendar & Letters';
@@ -4032,8 +4215,22 @@ class LocalWebPortalServer(
     document.getElementById('chatInput').placeholder = ar ? 'اكتب رسالة للشريك...' : 'Write a message to your partner...';
     document.getElementById('sendChatBtn').textContent = ar ? 'إرسال' : 'Send';
     const stickerTglBtn = document.getElementById('webStickerToggleBtn');
-    stickerTglBtn.setAttribute('title', ar ? 'الملصقات (120+)' : 'Stickers (120+)');
-    stickerTglBtn.setAttribute('aria-label', ar ? 'الملصقات' : 'Stickers');
+    stickerTglBtn.setAttribute('title', ar ? 'الملصقات والايموجى' : 'Stickers & Emojis');
+    stickerTglBtn.setAttribute('aria-label', ar ? 'الملصقات والايموجى' : 'Stickers & Emojis');
+    const stTabBtn = document.getElementById('webStickerTabStickers');
+    if (stTabBtn) stTabBtn.textContent = ar ? 'الملصقات والايموجى' : 'Stickers & Emojis';
+    const pkTabBtn = document.getElementById('webStickerTabPacks');
+    if (pkTabBtn) pkTabBtn.textContent = ar ? 'الحزم' : 'Packs';
+    const addPkTitle = document.getElementById('webAddPackTitle');
+    if (addPkTitle) addPkTitle.textContent = ar ? 'إضافة حزمة ملصقات' : 'Add Sticker Pack';
+    const pkNameIn = document.getElementById('webNewPackName');
+    if (pkNameIn) pkNameIn.placeholder = ar ? 'اسم الحزمة' : 'Pack Name';
+    const pkImgBtn = document.getElementById('webPackPickImagesBtn');
+    if (pkImgBtn) pkImgBtn.textContent = ar ? 'اختيار صور / GIF / WebP' : 'Pick Images / GIF / WebP';
+    const pkZipBtn = document.getElementById('webPackPickZipBtn');
+    if (pkZipBtn) pkZipBtn.textContent = ar ? 'استيراد حزمة (.zip / .wastickers)' : 'Import Pack (.zip / .wastickers)';
+    const pkCancelBtn = document.getElementById('webAddPackCancelBtn');
+    if (pkCancelBtn) pkCancelBtn.textContent = ar ? 'إلغاء' : 'Cancel';
     const attachBtn = document.getElementById('chatAttachBtn');
     attachBtn.setAttribute('title', ar ? 'إرسال صور / فيديو / ملفات' : 'Send Photos / Videos / Files');
     attachBtn.setAttribute('aria-label', ar ? 'إرسال مرفقات' : 'Attach Media');
@@ -4150,9 +4347,7 @@ class LocalWebPortalServer(
     document.getElementById('subDisplayHeading').textContent = ar ? '⚙️ تفضيلات العرض' : '⚙️ Display Preferences';
     document.getElementById('subSoundsHeading').textContent = ar ? '🎵 أصوات التطبيق والموسيقى' : '🎵 App Sounds & Music';
     document.getElementById('setSoundEffectsLbl').textContent = ar ? 'المؤثرات الصوتية' : 'Sound Effects';
-    document.getElementById('testWebSoundLbl').textContent = ar ? '🔔 تجربة الصوت' : '🔔 Test Sound';
     document.getElementById('setAppMusicLbl').textContent = ar ? 'موسيقى التطبيق' : 'App background music';
-    document.getElementById('pickAppMusicTrackLbl').textContent = ar ? 'اختار موسيقى التطبيق' : 'Choose App Music';
     document.getElementById('appMusicModalTitle').textContent = ar ? 'اختار موسيقى التطبيق' : 'Choose App Music';
     document.getElementById('appMusicModalCloseBtn').textContent = ar ? 'تم' : 'Done';
     document.querySelectorAll('.web-music-opt').forEach(btn => {
@@ -5180,15 +5375,9 @@ class LocalWebPortalServer(
       document.getElementById('setPreviewDayNotif').checked = !!d.alertSettings.previewDayCountInNotif;
       const soundEffectsOn = d.alertSettings.soundEffectsEnabled !== false;
       document.getElementById('setSoundEffects').checked = soundEffectsOn;
-      const testWebSoundBtn = document.getElementById('testWebSoundBtn');
-      if (testWebSoundBtn) testWebSoundBtn.classList.toggle('hidden', !soundEffectsOn);
       const musicEnabled = !!(d.alertSettings.appMusicEnabled);
       const musicTrack = d.alertSettings.appMusicTrack || 'DEFAULT';
       document.getElementById('setAppMusic').checked = musicEnabled;
-      const pickBtn = document.getElementById('pickAppMusicTrackBtn');
-      const pickVal = document.getElementById('pickAppMusicTrackVal');
-      if (pickBtn) pickBtn.classList.toggle('hidden', !musicEnabled);
-      if (pickVal) pickVal.textContent = getWebMusicTrackLabel(musicTrack, isArabic);
       updateWebMusicModalSelection(musicTrack, musicEnabled);
       document.getElementById('setFloatingHeartsSub').checked = !!d.floatingHomeHeartsEnabled;
       document.getElementById('setStickerSuggestions').checked = d.alertSettings.stickerSuggestionsEnabled !== false;
@@ -7233,45 +7422,173 @@ class LocalWebPortalServer(
       const res = await apiFetch('/api/stickers');
       const data = await res.json();
       webStickersCache = data.stickers || [];
+      webStickerPacksCache = data.packs || [];
+      webCustomPacksCache = data.customPacks || [];
       renderWebStickerDrawer();
     } catch (_) {}
   }
 
   function filterStickersByTab(list, tab) {
     return (list || []).filter(s => {
-      if (tab === 'static') return !!s.isAsset && !s.isAnimated;
-      if (tab === 'animated') return !!s.isAsset && !!s.isAnimated;
+      if (tab === 'static') return !s.isAnimated;
+      if (tab === 'animated') return !!s.isAnimated;
       if (tab === 'legacy') return !s.isAsset;
       return true;
     });
   }
 
   function renderWebStickerDrawer() {
+    const tabStickers = document.getElementById('webStickerTabStickers');
+    const tabPacks = document.getElementById('webStickerTabPacks');
+    const subFilters = document.getElementById('webStickerSubFilters');
     const filterRow = document.getElementById('webStickerFilterRow');
     const grid = document.getElementById('webStickerGrid');
-    if (!filterRow || !grid) return;
-    const filters = [
-      { id: 'static', ar: '🐾 ثابتة', en: '🐾 Static' },
-      { id: 'animated', ar: '✨ متحركة', en: '✨ Animated' },
-      { id: 'legacy', ar: '💖 كلاسيك', en: '💖 Classic' },
-      { id: 'all', ar: 'الكل', en: 'All' }
-    ];
+    const packsView = document.getElementById('webStickerPacksView');
+    if (!filterRow || !grid || !packsView) return;
+
+    if (tabStickers) tabStickers.className = (activeStickerDrawerTab === 'stickers' ? 'btn btn-sm' : 'btn-outline btn-sm');
+    if (tabPacks) tabPacks.className = (activeStickerDrawerTab === 'packs' ? 'btn btn-sm' : 'btn-outline btn-sm');
+
+    const showPacks = activeStickerDrawerTab === 'packs';
+    if (subFilters) subFilters.classList.toggle('hidden', showPacks);
+    filterRow.classList.toggle('hidden', showPacks);
+    grid.classList.toggle('hidden', showPacks);
+    packsView.classList.toggle('hidden', !showPacks);
+
+    if (showPacks) {
+      packsView.textContent = '';
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'btn btn-sm';
+      addBtn.textContent = isArabic ? '+ إضافة حزمة ملصقات' : '+ Add Sticker Pack';
+      addBtn.onclick = () => {
+        playWebSound('tap');
+        document.getElementById('webAddPackModal').classList.remove('hidden');
+      };
+      packsView.appendChild(addBtn);
+
+      for (const cp of webCustomPacksCache) {
+        const row = document.createElement('div');
+        row.className = 'settings-pill-btn';
+        row.style.cursor = 'default';
+        const info = document.createElement('span');
+        info.textContent = (cp.badgeEmoji || '📦') + ' ' + cp.name + ' (' + (cp.count || 0) + ')';
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn-danger-pill btn-sm';
+        del.textContent = isArabic ? 'حذف' : 'Delete';
+        del.onclick = async () => {
+          playWebSound('tap');
+          await apiFetch('/api/stickers/custom-pack/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ packId: cp.id })
+          });
+          if (activeStickerPackFilter === cp.id) activeStickerPackFilter = 'all';
+          await loadWebStickers();
+        };
+        row.appendChild(info);
+        row.appendChild(del);
+        packsView.appendChild(row);
+      }
+
+      for (const p of webStickerPacksCache) {
+        const row = document.createElement('div');
+        row.className = 'settings-pill-btn';
+        row.style.cursor = 'default';
+        const info = document.createElement('span');
+        info.textContent = (p.badgeEmoji || '💖') + ' ' + (isArabic ? p.titleAr : p.titleEn);
+        row.appendChild(info);
+        packsView.appendChild(row);
+      }
+      return;
+    }
+
+    const customFlat = [];
+    for (const cp of webCustomPacksCache) {
+      for (const cs of (cp.stickers || [])) {
+        customFlat.push({
+          id: cs.id,
+          packId: cp.id,
+          label: cs.label || cp.name,
+          isAnimated: !!cs.isAnimated,
+          url: cs.url + '&t=' + encodeURIComponent(sessionToken || ''),
+          isCustom: true
+        });
+      }
+    }
+
+    if (subFilters) {
+      const staticCnt = webStickersCache.filter(s => !s.isAnimated).length + customFlat.filter(s => !s.isAnimated).length;
+      const animCnt = webStickersCache.filter(s => !!s.isAnimated).length + customFlat.filter(s => !!s.isAnimated).length;
+      const motions = [
+        { id: 'static', lbl: (isArabic ? 'ثابتة' : 'Static') + ' (' + staticCnt + ')' },
+        { id: 'animated', lbl: (isArabic ? 'متحركة' : 'Animated') + ' (' + animCnt + ')' }
+      ];
+      subFilters.textContent = '';
+      for (const m of motions) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = (activeStickerMotion === m.id ? 'btn btn-sm' : 'btn-outline btn-sm');
+        b.style.flex = '1';
+        b.textContent = m.lbl;
+        b.onclick = () => {
+          playWebSound('tap');
+          activeStickerMotion = m.id;
+          activeStickerPackFilter = 'all';
+          renderWebStickerDrawer();
+        };
+        subFilters.appendChild(b);
+      }
+    }
+
+    const isAnimTab = activeStickerMotion === 'animated';
+    const builtInFiltered = webStickersCache.filter(s => !!s.isAnimated === isAnimTab);
+    const customFiltered = customFlat.filter(s => !!s.isAnimated === isAnimTab);
+
     filterRow.textContent = '';
-    for (const f of filters) {
+    const allChip = document.createElement('button');
+    allChip.type = 'button';
+    allChip.className = (activeStickerPackFilter === 'all' ? 'btn btn-sm' : 'btn-outline btn-sm');
+    allChip.textContent = (isArabic ? 'الكل' : 'All') + ' (' + (builtInFiltered.length + customFiltered.length) + ')';
+    allChip.onclick = () => {
+      playWebSound('tap');
+      activeStickerPackFilter = 'all';
+      renderWebStickerDrawer();
+    };
+    filterRow.appendChild(allChip);
+
+    for (const p of webStickerPacksCache) {
+      if (!builtInFiltered.some(s => s.packId === p.id)) continue;
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = (activeStickerFilter === f.id ? 'btn btn-sm' : 'btn-outline btn-sm');
-      b.textContent = isArabic ? f.ar : f.en;
+      b.className = (activeStickerPackFilter === p.id ? 'btn btn-sm' : 'btn-outline btn-sm');
+      b.textContent = (p.badgeEmoji || '') + ' ' + (isArabic ? p.titleAr : p.titleEn);
       b.onclick = () => {
         playWebSound('tap');
-        activeStickerFilter = f.id;
+        activeStickerPackFilter = p.id;
         renderWebStickerDrawer();
       };
       filterRow.appendChild(b);
     }
-    const list = filterStickersByTab(webStickersCache, activeStickerFilter);
+
+    for (const cp of webCustomPacksCache) {
+      if (!customFiltered.some(s => s.packId === cp.id)) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = (activeStickerPackFilter === cp.id ? 'btn btn-sm' : 'btn-outline btn-sm');
+      b.textContent = (cp.badgeEmoji || '📦') + ' ' + cp.name;
+      b.onclick = () => {
+        playWebSound('tap');
+        activeStickerPackFilter = cp.id;
+        renderWebStickerDrawer();
+      };
+      filterRow.appendChild(b);
+    }
+
     grid.textContent = '';
-    for (const s of list) {
+    const showBuiltIn = builtInFiltered.filter(s => activeStickerPackFilter === 'all' || s.packId === activeStickerPackFilter);
+    for (const s of showBuiltIn) {
       const tile = document.createElement('button');
       tile.type = 'button';
       tile.className = 'web-sticker-tile';
@@ -7306,6 +7623,126 @@ class LocalWebPortalServer(
       };
       grid.appendChild(tile);
     }
+
+    const showCustom = customFiltered.filter(s => activeStickerPackFilter === 'all' || s.packId === activeStickerPackFilter);
+    for (const cs of showCustom) {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'web-sticker-tile';
+      const img = document.createElement('img');
+      img.src = cs.url;
+      img.alt = cs.label;
+      img.loading = 'lazy';
+      tile.appendChild(img);
+      const lbl = document.createElement('span');
+      lbl.textContent = cs.label;
+      tile.appendChild(lbl);
+      tile.onclick = async () => {
+        playWebSound('send');
+        await apiFetch('/api/stickers/custom-pack/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ packId: cs.packId, id: cs.id })
+        });
+        document.getElementById('webStickerDrawer').classList.add('hidden');
+        await refreshState();
+      };
+      grid.appendChild(tile);
+    }
+  }
+
+  document.getElementById('webStickerTabStickers').addEventListener('click', () => {
+    playWebSound('tap');
+    activeStickerDrawerTab = 'stickers';
+    renderWebStickerDrawer();
+  });
+  document.getElementById('webStickerTabPacks').addEventListener('click', () => {
+    playWebSound('tap');
+    activeStickerDrawerTab = 'packs';
+    renderWebStickerDrawer();
+  });
+  document.querySelectorAll('.web-pack-emoji-opt').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedNewPackEmoji = btn.dataset.em || '💖';
+      document.querySelectorAll('.web-pack-emoji-opt').forEach(x => x.classList.toggle('btn', x === btn));
+    });
+  });
+  document.getElementById('webPackPickImagesBtn').addEventListener('click', () => {
+    document.getElementById('webPackImagesInput').click();
+  });
+  document.getElementById('webPackPickZipBtn').addEventListener('click', () => {
+    document.getElementById('webPackZipInput').click();
+  });
+  document.getElementById('webAddPackCancelBtn').addEventListener('click', () => {
+    document.getElementById('webAddPackModal').classList.add('hidden');
+  });
+  document.getElementById('webAddPackModal').addEventListener('click', (e) => {
+    if (e.target.id === 'webAddPackModal') document.getElementById('webAddPackModal').classList.add('hidden');
+  });
+  document.getElementById('webPackImagesInput').addEventListener('change', async (e) => {
+    const fileList = Array.from(e.target.files || []).slice(0, 30);
+    if (!fileList.length) return;
+    const name = (document.getElementById('webNewPackName').value || '').trim() || (isArabic ? 'حزمتي' : 'My Pack');
+    const files = [];
+    for (const f of fileList) {
+      try {
+        const dataUrl = await readFileAsBase64(f);
+        files.push({ name: f.name, dataUrl });
+      } catch (_) {}
+    }
+    if (files.length) {
+      const res = await apiFetch('/api/stickers/custom-pack/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, badgeEmoji: selectedNewPackEmoji, files })
+      });
+      if (res.ok) {
+        document.getElementById('webNewPackName').value = '';
+        document.getElementById('webAddPackModal').classList.add('hidden');
+        showToast(isArabic ? '✓ اتضافت الحزمة بنجاح' : '✓ Pack added');
+        await loadWebStickers();
+      } else {
+        showToast(isArabic ? 'تعذر إضافة الحزمة' : 'Failed to add pack');
+      }
+    }
+    e.target.value = '';
+  });
+  document.getElementById('webPackZipInput').addEventListener('change', async (e) => {
+    const f = (e.target.files || [])[0];
+    if (!f) return;
+    const name = (document.getElementById('webNewPackName').value || '').trim();
+    try {
+      const zipDataUrl = await readFileAsBase64(f);
+      const res = await apiFetch('/api/stickers/custom-pack/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, badgeEmoji: selectedNewPackEmoji, zipDataUrl })
+      });
+      if (res.ok) {
+        document.getElementById('webNewPackName').value = '';
+        document.getElementById('webAddPackModal').classList.add('hidden');
+        showToast(isArabic ? '✓ تم استيراد الحزمة بنجاح' : '✓ Pack imported');
+        await loadWebStickers();
+      } else {
+        showToast(isArabic ? 'الملف مش حزمة صالحة' : 'Invalid sticker archive');
+      }
+    } catch (_) {}
+    e.target.value = '';
+  });
+
+  // Auto-hide sticker drawer when focusing/clicking message input or empty chat area
+  const _chatInForSticker = document.getElementById('chatInput');
+  const _chatBoxForSticker = document.getElementById('chatMessages');
+  if (_chatInForSticker) {
+    _chatInForSticker.addEventListener('focus', () => document.getElementById('webStickerDrawer').classList.add('hidden'));
+    _chatInForSticker.addEventListener('click', () => document.getElementById('webStickerDrawer').classList.add('hidden'));
+  }
+  if (_chatBoxForSticker) {
+    _chatBoxForSticker.addEventListener('click', (e) => {
+      if (e.target === _chatBoxForSticker) {
+        document.getElementById('webStickerDrawer').classList.add('hidden');
+      }
+    });
   }
 
   document.getElementById('webStickerToggleBtn').addEventListener('click', async () => {
@@ -9553,20 +9990,8 @@ class LocalWebPortalServer(
       }
       syncWebAppMusic(lastSnapshot);
     }
-    const pickBtn = document.getElementById('pickAppMusicTrackBtn');
-    const pickVal = document.getElementById('pickAppMusicTrackVal');
-    if (pickBtn) pickBtn.classList.toggle('hidden', !enabled);
-    if (pickVal && enabled) pickVal.textContent = getWebMusicTrackLabel('DEFAULT', isArabic);
     updateWebMusicModalSelection('DEFAULT', enabled);
     if (enabled && appMusicModal) appMusicModal.classList.remove('hidden');
-  });
-
-  document.getElementById('pickAppMusicTrackBtn').addEventListener('click', () => {
-    playWebSound('tap');
-    const curTrack = (lastSnapshot && lastSnapshot.appMusicTrack) || 'DEFAULT';
-    const curEn = !!(lastSnapshot && lastSnapshot.appMusicEnabled);
-    updateWebMusicModalSelection(curTrack, curEn);
-    if (appMusicModal) appMusicModal.classList.remove('hidden');
   });
 
   document.querySelectorAll('.web-music-opt').forEach(btn => {
@@ -9588,11 +10013,7 @@ class LocalWebPortalServer(
         syncWebAppMusic(lastSnapshot);
       }
       const setCb = document.getElementById('setAppMusic');
-      const pickBtn = document.getElementById('pickAppMusicTrackBtn');
-      const pickVal = document.getElementById('pickAppMusicTrackVal');
       if (setCb) setCb.checked = true;
-      if (pickBtn) pickBtn.classList.remove('hidden');
-      if (pickVal) pickVal.textContent = getWebMusicTrackLabel(trackId, isArabic);
       updateWebMusicModalSelection(trackId, true);
     });
   });
@@ -9613,18 +10034,12 @@ class LocalWebPortalServer(
       lastSnapshot.soundEffectsEnabled = soundOn;
       if (lastSnapshot.alertSettings) lastSnapshot.alertSettings.soundEffectsEnabled = soundOn;
     }
-    const testBtn = document.getElementById('testWebSoundBtn');
-    if (testBtn) testBtn.classList.toggle('hidden', !soundOn);
     if (soundOn) playWebSound('save');
     await apiFetch('/api/settings/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ soundEffectsEnabled: soundOn })
     });
-  });
-
-  document.getElementById('testWebSoundBtn').addEventListener('click', () => {
-    playWebSound('heart');
   });
 
   document.getElementById('saveDisplaySettingsBtn').addEventListener('click', async () => {

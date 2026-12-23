@@ -8,11 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.Gravity
 import android.view.Surface as AndroidSurface
 import android.view.TextureView
+import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -218,7 +221,7 @@ fun ZoomableImageDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        ImmersiveDialogWindowEffect()
+        ImmersiveDialogWindowEffect(opaqueBlackBackground = isContentRevealed)
 
         Box(
             modifier = Modifier
@@ -482,7 +485,7 @@ fun HomeCoverShowcaseDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        ImmersiveDialogWindowEffect()
+        ImmersiveDialogWindowEffect(opaqueBlackBackground = isContentRevealed)
 
         Box(
             modifier = Modifier
@@ -808,7 +811,7 @@ fun VideoPlayerDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        ImmersiveDialogWindowEffect()
+        ImmersiveDialogWindowEffect(opaqueBlackBackground = isContentRevealed)
 
         Box(
             modifier = Modifier
@@ -1567,18 +1570,48 @@ private fun saveImageModelToGallery(context: Context, imageModel: Any): Boolean 
 }
 
 @Composable
-fun ImmersiveDialogWindowEffect() {
+fun ImmersiveDialogWindowEffect(opaqueBlackBackground: Boolean = false) {
     val view = LocalView.current
     val dialogWindow = (view.parent as? DialogWindowProvider)?.window
     val setFullscreenOverlay = LocalSetFullscreenOverlay.current
 
+    fun clearHierarchyPadding(startView: View, decor: View) {
+        var cur: View? = startView
+        while (cur != null) {
+            cur.setPadding(0, 0, 0, 0)
+            cur.fitsSystemWindows = false
+            if (cur === decor) break
+            cur = cur.parent as? View
+        }
+        decor.findViewById<View>(android.R.id.content)?.let { content ->
+            content.setPadding(0, 0, 0, 0)
+            content.fitsSystemWindows = false
+            val lp = content.layoutParams
+            if (lp != null &&
+                (lp.width != WindowManager.LayoutParams.MATCH_PARENT ||
+                    lp.height != WindowManager.LayoutParams.MATCH_PARENT)
+            ) {
+                lp.width = WindowManager.LayoutParams.MATCH_PARENT
+                lp.height = WindowManager.LayoutParams.MATCH_PARENT
+                content.layoutParams = lp
+            }
+        }
+    }
+
     fun applyTrueFullscreen(win: android.view.Window) {
+        val bgColor = if (opaqueBlackBackground) {
+            android.graphics.Color.BLACK
+        } else {
+            android.graphics.Color.TRANSPARENT
+        }
         win.setDimAmount(0f)
         win.clearFlags(
             WindowManager.LayoutParams.FLAG_DIM_BEHIND or
-                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or
+                WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN
         )
-        win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(bgColor))
+        win.setGravity(Gravity.FILL)
         win.setLayout(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT
@@ -1590,22 +1623,33 @@ fun ImmersiveDialogWindowEffect() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
         )
-        win.decorView.setPadding(0, 0, 0, 0)
+        val decor = win.decorView
+        clearHierarchyPadding(view, decor)
         WindowCompat.setDecorFitsSystemWindows(win, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            win.attributes = win.attributes.apply {
-                width = WindowManager.LayoutParams.MATCH_PARENT
-                height = WindowManager.LayoutParams.MATCH_PARENT
+        ViewCompat.setOnApplyWindowInsetsListener(decor) { v, _ ->
+            v.setPadding(0, 0, 0, 0)
+            clearHierarchyPadding(view, decor)
+            WindowInsetsCompat.CONSUMED
+        }
+        win.attributes = win.attributes.apply {
+            gravity = Gravity.FILL
+            x = 0
+            y = 0
+            horizontalMargin = 0f
+            verticalMargin = 0f
+            width = WindowManager.LayoutParams.MATCH_PARENT
+            height = WindowManager.LayoutParams.MATCH_PARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    fitInsetsTypes = 0
-                    fitInsetsSides = 0
-                    isFitInsetsIgnoringVisibility = true
-                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+                fitInsetsSides = 0
+                isFitInsetsIgnoringVisibility = true
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1614,13 +1658,14 @@ fun ImmersiveDialogWindowEffect() {
         }
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 35) {
-            win.statusBarColor = android.graphics.Color.TRANSPARENT
-            win.navigationBarColor = android.graphics.Color.TRANSPARENT
+            win.statusBarColor = bgColor
+            win.navigationBarColor = bgColor
         }
-        val ctrl = WindowCompat.getInsetsController(win, view)
+        val ctrl = WindowCompat.getInsetsController(win, decor)
         ctrl.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         ctrl.hide(WindowInsetsCompat.Type.systemBars())
+        ViewCompat.requestApplyInsets(decor)
     }
 
     SideEffect {
@@ -1635,7 +1680,7 @@ fun ImmersiveDialogWindowEffect() {
         }
     }
 
-    DisposableEffect(dialogWindow, view) {
+    DisposableEffect(dialogWindow, view, opaqueBlackBackground) {
         val win = dialogWindow
         if (win != null) {
             view.post { applyTrueFullscreen(win) }
@@ -1648,6 +1693,9 @@ fun ImmersiveDialogWindowEffect() {
         view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         onDispose {
             view.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+            if (win != null) {
+                ViewCompat.setOnApplyWindowInsetsListener(win.decorView, null)
+            }
         }
     }
 }

@@ -13,6 +13,7 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import com.example.core.time.EpochDayUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -32,6 +33,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,11 +139,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
@@ -185,6 +190,9 @@ import com.example.ui.components.rememberSafeMultiMediaPicker
 import com.example.ui.i18n.AppStrings
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.stickers.AnimatedRomanticStickerView
+import com.example.ui.stickers.CustomStickerItem
+import com.example.ui.stickers.CustomStickerPack
+import com.example.ui.stickers.CustomStickerPackStore
 import com.example.ui.stickers.RomanticSticker
 import com.example.ui.stickers.RomanticStickerCatalog
 import com.example.ui.theme.HeartGlow
@@ -262,6 +270,22 @@ fun ChatScreen(
     var showStickerTray by remember { mutableStateOf(false) }
     var trayTab by remember { mutableIntStateOf(0) }
     var selectedPackFilter by remember { mutableStateOf<String?>(null) }
+    var showAddStickerPackDialog by remember { mutableStateOf(false) }
+    var newPackName by remember { mutableStateOf("") }
+    var newPackEmoji by remember { mutableStateOf("💖") }
+    var pendingDeleteCustomPack by remember { mutableStateOf<CustomStickerPack?>(null) }
+    var isImportingCustomPack by remember { mutableStateOf(false) }
+    val customStickerPacks by CustomStickerPackStore.packsState.collectAsStateWithLifecycle()
+    val focusManager = LocalFocusManager.current
+    val chatInputInteraction = remember { MutableInteractionSource() }
+    LaunchedEffect(chatInputInteraction) {
+        chatInputInteraction.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release || interaction is PressInteraction.Press) {
+                showStickerTray = false
+                showPlusActions = false
+            }
+        }
+    }
     var showGifSelfieModal by remember { mutableStateOf(false) }
     var replyingTo by remember { mutableStateOf<ChatMessageEntity?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessageEntity?>(null) }
@@ -291,6 +315,76 @@ fun ChatScreen(
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+
+    val customPackImagesPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(30)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val packName = newPackName.trim().ifBlank { if (isArabic) "حزمتي" else "My Pack" }
+            val packEmoji = newPackEmoji
+            isImportingCustomPack = true
+            coroutineScope.launch {
+                val created = withContext(Dispatchers.IO) {
+                    CustomStickerPackStore.createPackFromUris(context, packName, packEmoji, uris)
+                }
+                isImportingCustomPack = false
+                if (created != null) {
+                    if (created.id !in settings.enabledStickerPacks) {
+                        onToggleStickerPack(created.id)
+                    }
+                    newPackName = ""
+                    showAddStickerPackDialog = false
+                    Toast.makeText(
+                        context,
+                        if (isArabic) "اتضافت حزمة \"${created.name}\" (${created.stickers.size} ملصق) ✓"
+                        else "Added pack \"${created.name}\" (${created.stickers.size} stickers) ✓",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        if (isArabic) "ملقيناش صور صالحة لإضافة الحزمة" else "No valid sticker images selected",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val customPackZipPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val packNameOpt = newPackName.trim().takeIf { it.isNotBlank() }
+            val packEmoji = newPackEmoji
+            isImportingCustomPack = true
+            coroutineScope.launch {
+                val created = withContext(Dispatchers.IO) {
+                    CustomStickerPackStore.importPackFromZipUri(context, uri, packNameOpt, packEmoji)
+                }
+                isImportingCustomPack = false
+                if (created != null) {
+                    if (created.id !in settings.enabledStickerPacks) {
+                        onToggleStickerPack(created.id)
+                    }
+                    newPackName = ""
+                    showAddStickerPackDialog = false
+                    Toast.makeText(
+                        context,
+                        if (isArabic) "تم استيراد حزمة \"${created.name}\" (${created.stickers.size} ملصق) ✓"
+                        else "Imported pack \"${created.name}\" (${created.stickers.size} stickers) ✓",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        if (isArabic) "الملف مش حزمة ملصقات صالحة (.zip / .wastickers)" else "Invalid sticker pack file (.zip / .wastickers)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     val copyToClipboard: (String) -> Unit = { txt ->
         if (txt.isNotBlank()) {
@@ -720,6 +814,15 @@ fun ChatScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            if (showStickerTray || showPlusActions) {
+                                showStickerTray = false
+                                showPlusActions = false
+                            }
+                            focusManager.clearFocus()
+                        }
+                    }
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -745,7 +848,16 @@ fun ChatScreen(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            if (showStickerTray || showPlusActions) {
+                                showStickerTray = false
+                                showPlusActions = false
+                            }
+                            focusManager.clearFocus()
+                        }
+                    },
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1213,8 +1325,15 @@ fun ChatScreen(
                     singleLine = false,
                     maxLines = 3,
                     shape = RoundedCornerShape(24.dp),
+                    interactionSource = chatInputInteraction,
                     modifier = Modifier
                         .weight(1f)
+                        .onFocusChanged { focusState ->
+                            if (focusState.isFocused) {
+                                showStickerTray = false
+                                showPlusActions = false
+                            }
+                        }
                         .testTag("chat_message_input")
                 )
 
@@ -1315,10 +1434,11 @@ fun ChatScreen(
             }
         }
 
-        // Expandable Stickers, Free Sticker Packs Browser & Favorites Drawer
+        // Expandable Stickers, Packs Browser & Favorites Drawer
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
                 RomanticStickerCatalog.ensureLoaded(context)
+                CustomStickerPackStore.ensureLoaded(context)
             }
         }
         AnimatedVisibility(visible = showStickerTray) {
@@ -1333,7 +1453,7 @@ fun ChatScreen(
                     titles = listOf(
                         strings.stickersAndEmojis,
                         strings.favoritesTab,
-                        if (isArabic) "الحزم المجانية" else "Free Packs"
+                        if (isArabic) "الحزم" else "Packs"
                     ),
                     icons = listOf(null, null, Icons.Default.Storefront),
                     onSelectTab = { trayTab = it },
@@ -1350,11 +1470,25 @@ fun ChatScreen(
                         ) {
                             RomanticStickerCatalog.stickersForEnabledPacks(settings.enabledStickerPacks)
                         }
-                        val staticStickersCount = remember(enabledAllStickers) {
-                            enabledAllStickers.count { !it.isAnimatedCategory }
+                        val enabledCustomPacks = remember(customStickerPacks, settings.enabledStickerPacks) {
+                            customStickerPacks.filter { pack -> pack.id in settings.enabledStickerPacks }
                         }
-                        val animatedStickersCount = remember(enabledAllStickers) {
-                            enabledAllStickers.count { it.isAnimatedCategory }
+                        val enabledCustomFlat = remember(enabledCustomPacks) {
+                            enabledCustomPacks.flatMap { pack ->
+                                pack.stickers.map { item -> pack.id to item }
+                            }
+                        }
+                        val staticCustomCount = remember(enabledCustomFlat) {
+                            enabledCustomFlat.count { !it.second.isAnimated }
+                        }
+                        val animatedCustomCount = remember(enabledCustomFlat) {
+                            enabledCustomFlat.count { it.second.isAnimated }
+                        }
+                        val staticStickersCount = remember(enabledAllStickers, staticCustomCount) {
+                            enabledAllStickers.count { !it.isAnimatedCategory } + staticCustomCount
+                        }
+                        val animatedStickersCount = remember(enabledAllStickers, animatedCustomCount) {
+                            enabledAllStickers.count { it.isAnimatedCategory } + animatedCustomCount
                         }
                         val enabledStickers = remember(
                             enabledAllStickers,
@@ -1365,6 +1499,16 @@ fun ChatScreen(
                                 .filter { it.isAnimatedCategory == (stickerMotionTab == 1) }
                                 .filter { selectedPackFilter == null || it.packId == selectedPackFilter }
                         }
+                        val filteredCustomStickers = remember(
+                            enabledCustomFlat,
+                            stickerMotionTab,
+                            selectedPackFilter
+                        ) {
+                            enabledCustomFlat
+                                .filter { it.second.isAnimated == (stickerMotionTab == 1) }
+                                .filter { selectedPackFilter == null || it.first == selectedPackFilter }
+                        }
+                        val totalVisibleCount = enabledStickers.size + filteredCustomStickers.size
                         Column(modifier = Modifier.fillMaxSize()) {
                             Row(
                                 modifier = Modifier
@@ -1407,19 +1551,37 @@ fun ChatScreen(
                                     FilterChip(
                                         selected = selectedPackFilter == null,
                                         onClick = { selectedPackFilter = null },
-                                        label = { Text(if (isArabic) "الكل (${enabledStickers.size})" else "All (${enabledStickers.size})") }
+                                        label = {
+                                            Text(
+                                                if (isArabic) "الكل ($totalVisibleCount)"
+                                                else "All ($totalVisibleCount)"
+                                            )
+                                        }
                                     )
                                 }
                                 items(
                                     RomanticStickerCatalog.stickerPacks.filter { pack ->
                                         pack.id in settings.enabledStickerPacks &&
                                             enabledAllStickers.any { it.packId == pack.id && it.isAnimatedCategory == (stickerMotionTab == 1) }
-                                    }
+                                    },
+                                    key = { "builtin_${it.id}" }
                                 ) { pack ->
                                     FilterChip(
                                         selected = selectedPackFilter == pack.id,
                                         onClick = { selectedPackFilter = pack.id },
                                         label = { Text("${pack.badgeEmoji} ${if (isArabic) pack.titleAr else pack.titleEn}") }
+                                    )
+                                }
+                                items(
+                                    enabledCustomPacks.filter { pack ->
+                                        pack.stickers.any { it.isAnimated == (stickerMotionTab == 1) }
+                                    },
+                                    key = { "custom_${it.id}" }
+                                ) { pack ->
+                                    FilterChip(
+                                        selected = selectedPackFilter == pack.id,
+                                        onClick = { selectedPackFilter = pack.id },
+                                        label = { Text("${pack.badgeEmoji} ${pack.name}") }
                                     )
                                 }
                             }
@@ -1449,6 +1611,32 @@ fun ChatScreen(
                                             sticker = sticker,
                                             isArabic = isArabic,
                                             size = 78.dp
+                                        )
+                                    }
+                                }
+                                items(filteredCustomStickers, key = { "cs_${it.first}_${it.second.id}" }) { (_, item: CustomStickerItem) ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                                            .clickable {
+                                                val f = File(item.filePath)
+                                                if (f.exists()) {
+                                                    onSendPhoto(Uri.fromFile(f))
+                                                }
+                                                showStickerTray = false
+                                            }
+                                            .padding(4.dp)
+                                            .testTag("custom_sticker_item_${item.id}")
+                                    ) {
+                                        AsyncImage(
+                                            model = File(item.filePath),
+                                            contentDescription = item.label,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .size(78.dp)
+                                                .clip(RoundedCornerShape(12.dp))
                                         )
                                     }
                                 }
@@ -1505,7 +1693,24 @@ fun ChatScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(RomanticStickerCatalog.stickerPacks, key = { it.id }) { pack ->
+                            item(key = "add_custom_sticker_pack_card") {
+                                Button(
+                                    onClick = {
+                                        playSound(AppSoundEffect.TAP)
+                                        showAddStickerPackDialog = true
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chat_add_custom_sticker_pack_btn")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (isArabic) "إضافة حزمة ملصقات" else "Add Sticker Pack")
+                                }
+                            }
+                            items(customStickerPacks, key = { "custom_pack_${it.id}" }) { pack ->
                                 val enabled = pack.id in settings.enabledStickerPacks
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -1519,13 +1724,49 @@ fun ChatScreen(
                                         Text(pack.badgeEmoji, style = MaterialTheme.typography.headlineSmall)
                                         Spacer(Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(if (isArabic) pack.titleAr else pack.titleEn, style = MaterialTheme.typography.titleSmall)
+                                            Text(pack.name, style = MaterialTheme.typography.titleSmall)
                                             Text(
-                                                if (isArabic) "مجاني بالكامل" else "100% Free Pack",
+                                                if (isArabic) "${pack.stickers.size} ملصق مخصص"
+                                                else "${pack.stickers.size} custom stickers",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                        IconButton(
+                                            onClick = { pendingDeleteCustomPack = pack },
+                                            modifier = Modifier.testTag("delete_custom_pack_${pack.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = strings.deleteBtn,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                        Switch(
+                                            checked = enabled,
+                                            onCheckedChange = { onToggleStickerPack(pack.id) }
+                                        )
+                                    }
+                                }
+                            }
+                            items(RomanticStickerCatalog.stickerPacks, key = { it.id }) { pack ->
+                                val enabled = pack.id in settings.enabledStickerPacks
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(pack.badgeEmoji, style = MaterialTheme.typography.headlineSmall)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = if (isArabic) pack.titleAr else pack.titleEn,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
                                         Switch(
                                             checked = enabled,
                                             onCheckedChange = { onToggleStickerPack(pack.id) }
@@ -1538,6 +1779,122 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    if (showAddStickerPackDialog) {
+        val badgeOptions = listOf("💖", "🧸", "🐰", "🐱", "😂", "✨", "🔥", "📦")
+        AlertDialog(
+            onDismissRequest = { if (!isImportingCustomPack) showAddStickerPackDialog = false },
+            title = { Text(if (isArabic) "إضافة حزمة ملصقات" else "Add Sticker Pack") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = newPackName,
+                        onValueChange = { newPackName = it.take(40) },
+                        label = { Text(if (isArabic) "اسم الحزمة" else "Pack Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_pack_name_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(badgeOptions) { em ->
+                            FilterChip(
+                                selected = newPackEmoji == em,
+                                onClick = { newPackEmoji = em },
+                                label = { Text(em) }
+                            )
+                        }
+                    }
+                    Button(
+                        enabled = !isImportingCustomPack,
+                        onClick = {
+                            customPackImagesPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_pack_pick_images_btn")
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isArabic) "اختيار صور / GIF / WebP"
+                            else "Pick Images / GIF / WebP"
+                        )
+                    }
+                    TextButton(
+                        enabled = !isImportingCustomPack,
+                        onClick = {
+                            customPackZipPicker.launch(
+                                arrayOf("application/zip", "application/octet-stream", "*/*")
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_pack_import_zip_btn")
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isArabic) "استيراد حزمة (.zip / .wastickers)"
+                            else "Import Pack (.zip / .wastickers)"
+                        )
+                    }
+                    if (isImportingCustomPack) {
+                        Text(
+                            if (isArabic) "جاري تجهيز الحزمة..." else "Preparing sticker pack...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { if (!isImportingCustomPack) showAddStickerPackDialog = false }
+                )
+            }
+        )
+    }
+
+    pendingDeleteCustomPack?.let { packToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCustomPack = null },
+            title = { Text(if (isArabic) "حذف الحزمة؟" else "Delete Pack?") },
+            text = {
+                Text(
+                    if (isArabic) "عايز تحذف حزمة \"${packToDelete.name}\" بالكامل؟"
+                    else "Delete custom pack \"${packToDelete.name}\"?"
+                )
+            },
+            confirmButton = {
+                CircularConfirmButton(
+                    text = strings.deleteBtn,
+                    onClick = {
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                CustomStickerPackStore.deletePack(context, packToDelete.id)
+                            }
+                            if (selectedPackFilter == packToDelete.id) {
+                                selectedPackFilter = null
+                            }
+                            pendingDeleteCustomPack = null
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                CircularCancelButton(
+                    text = strings.cancelBtn,
+                    onClick = { pendingDeleteCustomPack = null }
+                )
+            }
+        )
     }
 
 
