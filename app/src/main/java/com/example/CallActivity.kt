@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -23,7 +24,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -37,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.audio.LocalSoundEffects
 import com.example.core.p2p.VoiceCallStatus
 import com.example.core.service.BaynanaBackgroundService
+import com.example.core.time.EpochDayUtils
 import com.example.data.prefs.LanguageMode
 import com.example.data.prefs.formatNameWithNickname
 import com.example.ui.i18n.AppStrings
@@ -88,6 +92,14 @@ class CallActivity : FragmentActivity() {
             }
             val strings: AppStrings = if (isArabic) EgyptianArabicStrings else EnglishStrings
             val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+            val baseConfig = LocalConfiguration.current
+            val latinLocale = remember(isArabic) { EpochDayUtils.latinDigitsLocale(isArabic) }
+            LaunchedEffect(latinLocale) {
+                Locale.setDefault(Locale.Category.FORMAT, latinLocale)
+            }
+            val latinConfig = remember(baseConfig, latinLocale) {
+                Configuration(baseConfig).apply { setLocale(latinLocale) }
+            }
 
             val answerCallMultiPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions()
@@ -189,6 +201,7 @@ class CallActivity : FragmentActivity() {
             }
 
             CompositionLocalProvider(
+                LocalConfiguration provides latinConfig,
                 LocalLayoutDirection provides layoutDirection,
                 LocalSoundEffects provides container::playSound
             ) {

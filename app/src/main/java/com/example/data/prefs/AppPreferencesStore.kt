@@ -516,6 +516,9 @@ class AppPreferencesStore(private val context: Context) {
                 prefs[KEY_LOGIN_ALERT] = true
                 prefs[KEY_PIN_LOCK] = false
                 prefs[KEY_BIOMETRIC_LOCK] = false
+                prefs[KEY_SOUND_EFFECTS_ENABLED] = false
+                prefs[KEY_APP_MUSIC_ENABLED] = false
+                prefs[KEY_APP_MUSIC_TRACK] = "DEFAULT"
                 prefs.remove(KEY_CUSTOM_RINGTONE_PATH)
                 prefs.remove(KEY_PENDING_HEART_PULSE_HOME)
             }

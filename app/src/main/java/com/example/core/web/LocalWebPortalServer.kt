@@ -156,6 +156,7 @@ class LocalWebPortalServer(
     },
     private val onDeleteCalendarItem: (id: String) -> Unit = {},
     private val onSendLoveLetter: (title: String, body: String, stationeryId: String, delayHours: Int) -> Unit = { _, _, _, _ -> },
+    private val onSendLoveLetterWithMusic: ((title: String, body: String, stationeryId: String, musicTrackId: String, delayHours: Int) -> Unit)? = null,
     private val onMarkLetterOpened: (id: String) -> Unit = {},
     private val onUpdateQuickProfile: (
         displayName: String?,
@@ -1457,8 +1458,10 @@ class LocalWebPortalServer(
                         .put("title", l.title)
                         .put("body", if (isLockedScheduled) "" else l.body)
                         .put("stationeryId", l.stationeryId)
+                        .put("musicTrackId", l.musicTrackId)
                         .put("isOpened", l.isOpened)
                         .put("locked", isLockedScheduled)
+                        .put("timeText", EpochDayUtils.formatDateTime12h(l.createdAt, isAr))
                         .put("unlockText", EpochDayUtils.formatDateTime12h(l.deliverAt, isAr))
                 )
             }
@@ -1522,9 +1525,10 @@ class LocalWebPortalServer(
                 )
             }
 
-            val holidaysList = HolidayCatalog.holidaysForYear(curYear - 1, s.holidayCountries) +
-                HolidayCatalog.holidaysForYear(curYear, s.holidayCountries) +
-                HolidayCatalog.holidaysForYear(curYear + 1, s.holidayCountries)
+            val alwaysHolidayCountries = setOf("EG")
+            val holidaysList = HolidayCatalog.holidaysForYear(curYear - 1, alwaysHolidayCountries) +
+                HolidayCatalog.holidaysForYear(curYear, alwaysHolidayCountries) +
+                HolidayCatalog.holidaysForYear(curYear + 1, alwaysHolidayCountries)
             val holidaysJson = JSONArray()
             for (h in holidaysList) {
                 val iso = EpochDayUtils.formatEpochDayUtc(h.epochDay, "yyyy-MM-dd", Locale.US)
@@ -2332,13 +2336,19 @@ class LocalWebPortalServer(
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val title = json?.optString("title", "")?.trim().orEmpty()
         val body = json?.optString("body", "")?.trim().orEmpty()
-        val stationeryId = json?.optString("stationeryId", "rose")?.ifBlank { "rose" } ?: "rose"
+        val stationeryId = json?.optString("stationeryId", "rose_parchment")?.ifBlank { "rose_parchment" } ?: "rose_parchment"
+        val musicTrackId = json?.optString("musicTrackId", "moonlight")?.ifBlank { "moonlight" } ?: "moonlight"
         val delayHours = json?.optInt("delayHours", 0)?.coerceAtLeast(0) ?: 0
         if (title.isBlank() || body.isBlank()) {
             writeJsonResponse(out, 400, JSONObject().put("error", "Title and body required"))
             return
         }
-        onSendLoveLetter(title.take(120), body.take(6000), stationeryId, delayHours)
+        val withMusic = onSendLoveLetterWithMusic
+        if (withMusic != null) {
+            withMusic(title.take(120), body.take(6000), stationeryId, musicTrackId, delayHours)
+        } else {
+            onSendLoveLetter(title.take(120), body.take(6000), stationeryId, delayHours)
+        }
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
     }
 
@@ -2431,12 +2441,11 @@ class LocalWebPortalServer(
 
     private fun handleGetHolidaysForYear(req: ParsedHttpRequest, out: OutputStream) {
         val curYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-        val year = req.query["year"]?.toIntOrNull()?.coerceIn(1970, 2099) ?: curYear
-        val s = runBlocking(Dispatchers.IO) { prefs.settingsFlow.first() }
+        val year = req.query["year"]?.toIntOrNull()?.coerceIn(1950, 2100) ?: curYear
         val isAr = isArabicProvider()
         val todayEpoch = EpochDayUtils.localTodayEpochDay()
         val arr = JSONArray()
-        for (h in HolidayCatalog.holidaysForYear(year, s.holidayCountries)) {
+        for (h in HolidayCatalog.holidaysForYear(year, setOf("EG"))) {
             val iso = EpochDayUtils.formatEpochDayUtc(h.epochDay, "yyyy-MM-dd", Locale.US)
             arr.put(
                 JSONObject()
@@ -2936,27 +2945,37 @@ class LocalWebPortalServer(
   .web-sticker-tile span { font-size: 11px; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
-  .web-cal-card { background: var(--surface-var); border: 1px solid var(--border); border-radius: 20px; padding: 14px; }
+  .web-cal-card { background: var(--surface-var); border: 1px solid var(--border); border-radius: 22px; padding: 14px; max-width: 420px; width: 100%; margin-inline: auto; box-sizing: border-box; }
   .web-cal-top { display: flex; justify-content: flex-start; margin-bottom: 8px; }
-  .web-cal-holidays-btn { border-radius: 999px !important; border: 1.5px solid var(--primary) !important; background: transparent; color: var(--primary); padding: 8px 18px; font-weight: 700; font-size: 13px; cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+  .web-cal-holidays-btn { border-radius: 999px !important; border: 1.5px solid var(--primary) !important; background: transparent; color: var(--primary); padding: 7px 16px; font-weight: 700; font-size: 13px; cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
   .web-cal-holidays-btn:hover { background: rgba(232,160,172,0.14); }
-  .web-cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-  .web-cal-month-title { font-size: 16px; font-weight: 800; color: var(--primary); }
-  .web-cal-weekdays, .web-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
-  .web-cal-weekdays span { font-size: 12px; color: var(--muted); font-weight: 700; padding-bottom: 4px; }
-  .web-cal-cell { aspect-ratio: 1 / 1; border-radius: 999px; border: none; background: transparent; color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 40px; padding: 2px; transition: background .12s; }
+  .web-cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .web-cal-month-title { font-size: 15.5px; font-weight: 800; color: var(--primary); background: transparent; border: none; border-radius: 999px; padding: 8px 14px; min-height: 44px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background .12s; }
+  .web-cal-month-title:hover { background: rgba(232,160,172,0.14); }
+  .web-cal-weekdays, .web-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; align-items: center; justify-items: center; }
+  .web-cal-weekdays span { font-size: 11.5px; color: var(--muted); font-weight: 700; padding-bottom: 4px; width: 100%; }
+  .web-cal-cell { width: 40px; height: 40px; max-width: 100%; border-radius: 999px; border: none; background: transparent; color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0; margin: 1px auto; transition: background .12s, border-color .12s; }
   .web-cal-cell:hover { background: rgba(255,255,255,0.08); }
   .web-cal-cell.empty { cursor: default; pointer-events: none; }
-  .web-cal-cell.today { border: 1.5px solid var(--primary); font-weight: 800; background: rgba(232,160,172,0.18); }
-  .web-cal-cell.has-holiday { background: rgba(229,107,130,0.18); color: #E56B82; font-weight: 800; }
-  .web-cal-cell.has-event:not(.has-holiday):not(.selected) { background: rgba(232,160,172,0.14); font-weight: 700; }
-  .web-cal-cell.selected { background: var(--primary) !important; color: #fff !important; font-weight: 800; border-color: var(--primary); }
-  .web-cal-dots { display: flex; gap: 3px; height: 5px; align-items: center; justify-content: center; }
-  .web-cal-dot { width: 5px; height: 5px; border-radius: 999px; display: inline-block; }
+  .web-cal-cell.today:not(.selected) { border: 1.5px solid var(--primary); font-weight: 800; background: rgba(232,160,172,0.16); }
+  .web-cal-cell.has-holiday:not(.selected) { color: #E56B82; font-weight: 800; }
+  .letter-paper-rose { background: linear-gradient(135deg, rgba(224,140,157,0.22), rgba(255,229,234,0.20)) !important; border: 1px solid rgba(224,140,157,0.45) !important; }
+  .letter-paper-cream { background: linear-gradient(135deg, rgba(231,200,166,0.25), rgba(247,239,231,0.22)) !important; border: 1px solid rgba(231,200,166,0.50) !important; }
+  .letter-paper-starry { background: linear-gradient(135deg, rgba(132,103,140,0.26), rgba(214,194,222,0.20)) !important; border: 1px solid rgba(132,103,140,0.48) !important; }
+  .web-dmy-hint { font-size: 11.5px; color: var(--primary); font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--surface-var); display: inline-flex; align-items: center; gap: 4px; width: fit-content; }
+  .web-dmy-hint.hidden { display: none !important; }
+  .web-cal-cell.has-event:not(.selected) { font-weight: 700; }
+  .web-cal-cell.selected { background: var(--primary) !important; color: #fff !important; font-weight: 800; border: 1.5px solid var(--primary) !important; }
+  .web-cal-dots { display: flex; gap: 2px; height: 4px; align-items: center; justify-content: center; }
+  .web-cal-dot { width: 4px; height: 4px; border-radius: 999px; display: inline-block; }
   .web-cal-dot.holiday { background: #E56B82; }
   .web-cal-dot.event { background: var(--primary); }
   .web-cal-cell.selected .web-cal-dot { background: #fff; }
-  .web-cal-day-box { background: var(--surface-var); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .web-cal-picker-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-height: 52vh; overflow-y: auto; padding: 2px; }
+  .web-cal-picker-btn { border: none; border-radius: 14px; background: var(--bg); color: var(--text); font-size: 13.5px; font-weight: 600; min-height: 46px; padding: 8px 6px; cursor: pointer; transition: background .12s; }
+  .web-cal-picker-btn:hover { background: rgba(232,160,172,0.18); }
+  .web-cal-picker-btn.active { background: var(--primary); color: #fff; font-weight: 800; }
+  .web-cal-day-box { background: var(--surface-var); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; max-width: 420px; width: 100%; margin-inline: auto; box-sizing: border-box; }
   .web-hol-item { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .web-hol-item.is-today { border-color: var(--primary); background: rgba(232,160,172,0.16); }
   .lightbox { position: fixed; inset: 0; width: 100vw; height: 100dvh; background: #000; display: flex; align-items: center; justify-content: center; padding: 0; margin: 0; z-index: 1000; overflow: hidden; }
@@ -3405,6 +3424,130 @@ class LocalWebPortalServer(
   .web-call-answer { background: #22c55e; }
   .web-call-end { background: #e11d48; }
   .call-action-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  /* Discord-style non-blocking voice call floating dock (user can browse app freely during voice call) */
+  .discord-call-dock {
+    position: fixed;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2450;
+    width: min(95vw, 560px);
+    background: rgba(28, 29, 34, 0.94);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 22px;
+    padding: 10px 14px;
+    box-shadow: 0 18px 42px rgba(0,0,0,0.48);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: #f2f3f5;
+    box-sizing: border-box;
+  }
+  .discord-call-dock.hidden { display: none !important; }
+  .discord-call-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .discord-call-avatars {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .discord-call-av {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: #313338;
+    border: 2.5px solid #23a55a;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    color: #f2f3f5;
+    font-size: 16px;
+  }
+  .discord-call-av.offline { border-color: #f472b6; }
+  .discord-call-av img { width: 100%; height: 100%; object-fit: cover; }
+  .discord-call-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+  }
+  .discord-call-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13.5px;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .discord-call-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #23a55a;
+    flex-shrink: 0;
+  }
+  .discord-call-dot.ringing { background: #f0b232; animation: discordPulse 1.1s infinite ease-in-out; }
+  @keyframes discordPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+  .discord-call-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #b5bac1;
+    white-space: nowrap;
+  }
+  .discord-call-timer {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    color: #23a55a;
+  }
+  .discord-call-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .discord-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 50%;
+    border: none;
+    background: #2b2d31;
+    color: #f2f3f5;
+    font-size: 17px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background .12s, transform .1s;
+  }
+  .discord-btn:hover { background: #3f4147; }
+  .discord-btn.active { background: #f2f3f5; color: #1e1f22; }
+  .discord-btn.danger { background: #da373c; color: #fff; }
+  .discord-btn.danger:hover { background: #c02d32; }
+  .discord-btn.hidden { display: none !important; }
+  body.discord-dock-active .shell { padding-bottom: 108px; }
+  @media (max-width: 480px) {
+    .discord-call-dock { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
+    .discord-call-actions { width: 100%; justify-content: space-between; }
+    .discord-btn { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+    body.discord-dock-active .shell { padding-bottom: 140px; }
+  }
 </style>
 </head>
 <body>
@@ -3689,7 +3832,7 @@ class LocalWebPortalServer(
             </select>
             <input id="calTitle" class="input-field" placeholder="عنوان الموعد أو اليوم المميز">
             <div class="row-wrap">
-              <input id="calDate" class="input-field" type="date">
+              <input id="calDate" class="input-field" type="date" lang="en-GB">
               <input id="calTime" class="input-field" type="time" value="18:00">
             </div>
             <input id="calNotes" class="input-field" placeholder="تفاصيل إضافية...">
@@ -3705,9 +3848,9 @@ class LocalWebPortalServer(
                 <button id="webCalHolidaysBtn" type="button" class="web-cal-holidays-btn">🎉 الأعياد الرسمية</button>
               </div>
               <div class="web-cal-nav">
-                <button id="webCalPrevBtn" type="button" class="btn-outline btn-sm" style="border-radius:999px;min-width:44px;min-height:44px;">‹</button>
-                <span id="webCalMonthTitle" class="web-cal-month-title"></span>
-                <button id="webCalNextBtn" type="button" class="btn-outline btn-sm" style="border-radius:999px;min-width:44px;min-height:44px;">›</button>
+                <button id="webCalPrevBtn" type="button" class="btn-outline btn-sm" style="border-radius:999px;min-width:40px;min-height:40px;padding:0;">‹</button>
+                <button id="webCalMonthTitle" type="button" class="web-cal-month-title"></button>
+                <button id="webCalNextBtn" type="button" class="btn-outline btn-sm" style="border-radius:999px;min-width:40px;min-height:40px;padding:0;">›</button>
               </div>
               <div id="webCalWeekdays" class="web-cal-weekdays"></div>
               <div id="webCalGrid" class="web-cal-grid"></div>
@@ -3735,10 +3878,14 @@ class LocalWebPortalServer(
             <textarea id="letterBodyInput" class="input-field" rows="3" placeholder="اكتب كلامك من قلبك..."></textarea>
             <div class="row-wrap">
               <select id="letterStationerySelect" class="input-field">
-                <option value="rose">ورق وردي دافئ</option>
-                <option value="cream">ورق كريمي كلاسيك</option>
-                <option value="starlight">ليلة نجوم</option>
-                <option value="mint">نعناع هادي</option>
+                <option value="rose_parchment">ورق وردي دافئ</option>
+                <option value="cream_linen">ورق كريمي كلاسيك</option>
+                <option value="starry_plum">ليلة نجوم</option>
+              </select>
+              <select id="letterMusicSelect" class="input-field">
+                <option value="moonlight">ضوء القمر</option>
+                <option value="rose_waltz">فالس الورد</option>
+                <option value="none">بدون موسيقى</option>
               </select>
               <select id="letterDelaySelect" class="input-field">
                 <option value="0">يتفتح دلوقتي</option>
@@ -3830,6 +3977,14 @@ class LocalWebPortalServer(
             <h3 id="subDisplayHeading" style="margin:0;">⚙️ تفضيلات العرض</h3>
           </div>
           <label class="settings-switch-pill"><span id="setFloatingHeartsSubLbl">قلوب الشاشة الرئيسية المتحركة</span><input id="setFloatingHeartsSub" type="checkbox"></label>
+          <div class="settings-switch-pill" style="cursor:default;">
+            <label for="setTempUnitSelect" id="setTempUnitLbl" style="font-weight:700;">وحدة الحرارة:</label>
+            <select id="setTempUnitSelect" class="input-field" style="max-width:170px;border-radius:999px;">
+              <option value="C">°C مئوية</option>
+              <option value="F">°F فهرنهايت</option>
+            </select>
+          </div>
+          <label class="settings-switch-pill"><span id="setPreviewDayNotifLbl">إظهار عداد الأيام في إشعار الخلفية</span><input id="setPreviewDayNotif" type="checkbox"></label>
           <label class="settings-switch-pill"><span id="setStickerSuggLbl">اقتراح الملصقات الذكي</span><input id="setStickerSuggestions" type="checkbox" checked></label>
           <button type="button" class="settings-pill-btn primary" id="saveDisplaySettingsBtn">حفظ تفضيلات العرض</button>
         </div>
@@ -3841,6 +3996,10 @@ class LocalWebPortalServer(
           </div>
           <label class="settings-switch-pill"><span id="setSoundEffectsLbl">المؤثرات الصوتية</span><input id="setSoundEffects" type="checkbox"></label>
           <label class="settings-switch-pill"><span id="setAppMusicLbl">موسيقى التطبيق</span><input id="setAppMusic" type="checkbox"></label>
+          <button type="button" class="settings-pill-btn" id="openAppMusicTrackBtn">
+            <span id="openAppMusicTrackLbl">اختار موسيقى التطبيق</span>
+            <span id="openAppMusicTrackName" class="pill">افتراضى</span>
+          </button>
           <button type="button" class="settings-pill-btn primary" id="saveSoundsSettingsBtn">حفظ الأصوات والموسيقى</button>
         </div>
 
@@ -3860,18 +4019,10 @@ class LocalWebPortalServer(
             <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
             <h3 id="alertSettingsHeading" style="margin:0;">🔔 إعدادات التنبيهات والطقس</h3>
           </div>
-          <div class="settings-switch-pill" style="cursor:default;">
-            <label for="setTempUnitSelect" id="setTempUnitLbl" style="font-weight:700;">وحدة الحرارة:</label>
-            <select id="setTempUnitSelect" class="input-field" style="max-width:170px;border-radius:999px;">
-              <option value="C">°C مئوية</option>
-              <option value="F">°F فهرنهايت</option>
-            </select>
-          </div>
           <label class="settings-switch-pill"><span id="setNotifyChatLbl">تنبيهات رسائل الشات</span><input id="setNotifyChat" type="checkbox"></label>
           <label class="settings-switch-pill"><span id="setNotifyCallsLbl">تنبيهات المكالمات</span><input id="setNotifyCalls" type="checkbox"></label>
           <label class="settings-switch-pill"><span id="setNotifyCalLbl">تذكيرات التقويم والمناسبات</span><input id="setNotifyCal" type="checkbox"></label>
           <label class="settings-switch-pill"><span id="setNotifyHeartLbl">تنبيهات نبضة القلب (بحبك موت)</span><input id="setNotifyHeart" type="checkbox"></label>
-          <label class="settings-switch-pill"><span id="setPreviewDayNotifLbl">إظهار عداد الأيام في إشعار الخلفية</span><input id="setPreviewDayNotif" type="checkbox"></label>
           <button type="button" class="settings-pill-btn primary" id="saveAlertSettingsBtn">حفظ إعدادات التنبيهات</button>
         </div>
 
@@ -4027,6 +4178,31 @@ class LocalWebPortalServer(
   </div>
 </div>
 
+<div id="webDiscordCallDock" class="discord-call-dock hidden" role="region" aria-label="Voice Call">
+  <div class="discord-call-left">
+    <div class="discord-call-avatars">
+      <div id="discordCallAvatar" class="discord-call-av">♡</div>
+    </div>
+    <div class="discord-call-meta">
+      <div class="discord-call-title-row">
+        <span id="discordCallDot" class="discord-call-dot"></span>
+        <span id="discordCallName"></span>
+      </div>
+      <div class="discord-call-sub">
+        <span id="discordCallStatus"></span>
+        <span id="discordCallTimer" class="discord-call-timer hidden">00:00</span>
+      </div>
+    </div>
+  </div>
+  <div class="discord-call-actions">
+    <button id="discordMuteBtn" class="discord-btn" type="button" aria-label="Mute">🎤</button>
+    <button id="discordSpeakerBtn" class="discord-btn" type="button" aria-label="Speaker">🔊</button>
+    <button id="discordVideoBtn" class="discord-btn hidden" type="button" aria-label="Video">📹</button>
+    <button id="discordScreenBtn" class="discord-btn hidden" type="button" aria-label="Screen Share">🖥️</button>
+    <button id="discordEndBtn" class="discord-btn danger" type="button" aria-label="End">✕</button>
+  </div>
+</div>
+
 <div id="webScreenShareConfirmModal" class="web-modal-backdrop top-modal hidden">
   <div class="web-modal-card" style="max-width:400px;">
     <h3 id="webScreenConfirmTitle" style="margin-top:0;">مشاركة الشاشة</h3>
@@ -4155,7 +4331,7 @@ class LocalWebPortalServer(
     <div id="memMetaPreview" class="pending-mem-grid"></div>
     <div class="stack" style="margin-top:10px;">
       <label id="memMetaDateLbl" for="memMetaDateInput" style="font-size:13px;font-weight:700;">تاريخ الإضافة:</label>
-      <input id="memMetaDateInput" class="input-field" type="date">
+      <input id="memMetaDateInput" class="input-field" type="date" lang="en-GB">
       <input id="memMetaCaptionInput" class="input-field" placeholder="تعليق على الصورة أو الصور/الفيديوهات...">
     </div>
     <div class="modal-footer-spaced">
@@ -4171,7 +4347,7 @@ class LocalWebPortalServer(
     <img id="memEditPreviewImg" class="mem-edit-preview hidden" alt="">
     <div class="stack" style="margin-top:8px;">
       <label id="memEditDateLbl" for="memEditDateInput" style="font-size:13px;font-weight:700;">تاريخ الذكرى:</label>
-      <input id="memEditDateInput" class="input-field" type="date">
+      <input id="memEditDateInput" class="input-field" type="date" lang="en-GB">
       <input id="memEditCaptionInput" class="input-field" placeholder="تعليق على الذكرى...">
     </div>
     <div class="modal-footer-spaced">
@@ -4295,7 +4471,7 @@ class LocalWebPortalServer(
       </div>
       <div class="ep-field">
         <label id="epBirthdayLabel" for="epBirthdayInput">🎂 تاريخ ميلادك</label>
-        <input id="epBirthdayInput" class="ep-input" type="date">
+        <input id="epBirthdayInput" class="ep-input" type="date" lang="en-GB">
       </div>
       <div class="ep-field">
         <label id="epAgeLabel" for="epAgeOutput">عمرك</label>
@@ -4375,12 +4551,35 @@ class LocalWebPortalServer(
 </div>
 
 <div id="webHolidaysModal" class="web-modal-backdrop top-modal hidden">
-  <div class="web-modal-card stack" style="max-width:460px; width:92%; max-height:82vh;">
+  <div class="web-modal-card stack" style="max-width:440px; width:92%; max-height:82vh;">
     <h3 id="webHolidaysModalTitle" style="margin:0; text-align:center;">🎉 الأعياد الرسمية</h3>
-    <div id="webHolidaysModalChips" class="chip-row" style="justify-content:center;"></div>
-    <div id="webHolidaysModalList" class="stack" style="overflow-y:auto; max-height:54vh; padding-inline-end:2px;"></div>
+    <div id="webHolidaysModalList" class="stack" style="overflow-y:auto; max-height:58vh; padding-inline-end:2px;"></div>
     <div class="row-wrap" style="justify-content:center; margin-top:4px;">
       <button id="webHolidaysModalCloseBtn" type="button" class="btn-cancel-pill btn-sm">إغلاق</button>
+    </div>
+  </div>
+</div>
+
+<div id="webCalPickerModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card stack" style="max-width:380px; width:92%;">
+    <div class="row-wrap" style="justify-content:space-between;align-items:center;">
+      <h3 id="webCalPickerTitle" style="margin:0;">اختر الشهر</h3>
+      <button id="webCalPickerYearBtn" type="button" class="web-cal-holidays-btn" style="min-height:40px;padding:4px 14px;"></button>
+    </div>
+    <div id="webCalPickerGrid" class="web-cal-picker-grid"></div>
+    <div class="row-wrap" style="justify-content:center; margin-top:4px;">
+      <button id="webCalPickerCloseBtn" type="button" class="btn-cancel-pill btn-sm">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="webLetterReaderModal" class="web-modal-backdrop top-modal hidden">
+  <div id="webLetterReaderCard" class="web-modal-card stack" style="max-width:480px; width:92%;">
+    <h3 id="webLetterReaderTitle" style="margin:0;"></h3>
+    <div id="webLetterReaderBody" style="white-space:pre-wrap;line-height:1.8;font-size:15px;"></div>
+    <div id="webLetterReaderMeta" style="font-size:12.5px;color:var(--muted);"></div>
+    <div class="row-wrap" style="justify-content:center; margin-top:8px;">
+      <button id="webLetterReaderCloseBtn" type="button" class="btn btn-sm" style="border-radius:999px;min-width:120px;">إغلاق</button>
     </div>
   </div>
 </div>
@@ -4428,8 +4627,12 @@ class LocalWebPortalServer(
   let webCalYear = _webNow.getFullYear();
   let webCalMonth = _webNow.getMonth();
   let webCalSelectedIso = null;
+  let webCalPickerShowingYears = false;
+  let webCalPickerTempYear = _webNow.getFullYear();
   const webCalYearHolidaysCache = {};
   let lastCalState = null;
+  let webLetterMusicTimer = null;
+  let webLetterMusicCtx = null;
   const selectedNoteIds = new Set();
   let lettersSelectMode = false;
   const selectedLetterIds = new Set();
@@ -4912,11 +5115,16 @@ class LocalWebPortalServer(
     document.getElementById('letterTitleInput').placeholder = ar ? 'عنوان الجواب...' : 'Letter title...';
     document.getElementById('letterBodyInput').placeholder = ar ? 'اكتب كلامك من قلبك...' : 'Write from the heart...';
     const letStatSel = document.getElementById('letterStationerySelect');
-    if (letStatSel && letStatSel.options.length >= 4) {
+    if (letStatSel && letStatSel.options.length >= 3) {
       letStatSel.options[0].textContent = ar ? 'ورق وردي دافئ' : 'Warm Rose Paper';
       letStatSel.options[1].textContent = ar ? 'ورق كريمي كلاسيك' : 'Classic Cream Paper';
       letStatSel.options[2].textContent = ar ? 'ليلة نجوم' : 'Starlight Night';
-      letStatSel.options[3].textContent = ar ? 'نعناع هادي' : 'Calm Mint';
+    }
+    const letMusSel = document.getElementById('letterMusicSelect');
+    if (letMusSel && letMusSel.options.length >= 3) {
+      letMusSel.options[0].textContent = ar ? 'ضوء القمر' : 'Moonlight';
+      letMusSel.options[1].textContent = ar ? 'فالس الورد' : 'Rose Waltz';
+      letMusSel.options[2].textContent = ar ? 'بدون موسيقى' : 'No Music';
     }
     const letDelSel = document.getElementById('letterDelaySelect');
     if (letDelSel && letDelSel.options.length >= 5) {
@@ -4961,6 +5169,8 @@ class LocalWebPortalServer(
     document.getElementById('subSoundsHeading').textContent = ar ? '🎵 أصوات التطبيق والموسيقى' : '🎵 App Sounds & Music';
     document.getElementById('setSoundEffectsLbl').textContent = ar ? 'المؤثرات الصوتية' : 'Sound Effects';
     document.getElementById('setAppMusicLbl').textContent = ar ? 'موسيقى التطبيق' : 'App background music';
+    document.getElementById('openAppMusicTrackLbl').textContent = ar ? 'نغمة موسيقى التطبيق' : 'App Music Track';
+    document.getElementById('openAppMusicTrackName').textContent = getWebMusicTrackLabel((lastSnapshot && lastSnapshot.appMusicTrack) || 'DEFAULT', ar);
     document.getElementById('appMusicModalTitle').textContent = ar ? 'اختار موسيقى التطبيق' : 'Choose App Music';
     document.getElementById('appMusicModalCloseBtn').textContent = ar ? 'تم' : 'Done';
     document.querySelectorAll('.web-music-opt').forEach(btn => {
@@ -5996,6 +6206,8 @@ class LocalWebPortalServer(
       const musicEnabled = !!(d.alertSettings.appMusicEnabled);
       const musicTrack = d.alertSettings.appMusicTrack || 'DEFAULT';
       document.getElementById('setAppMusic').checked = musicEnabled;
+      const trkNameEl = document.getElementById('openAppMusicTrackName');
+      if (trkNameEl) trkNameEl.textContent = getWebMusicTrackLabel(musicTrack, isArabic);
       updateWebMusicModalSelection(musicTrack, musicEnabled);
       document.getElementById('setFloatingHeartsSub').checked = !!d.floatingHomeHeartsEnabled;
       document.getElementById('setStickerSuggestions').checked = d.alertSettings.stickerSuggestionsEnabled !== false;
@@ -7481,6 +7693,21 @@ class LocalWebPortalServer(
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
+  function toLatinDigits(str) {
+    return String(str == null ? '' : str)
+      .replace(/[\u0660-\u0669]/g, ch => String(ch.charCodeAt(0) - 0x0660))
+      .replace(/[\u06F0-\u06F9]/g, ch => String(ch.charCodeAt(0) - 0x06F0));
+  }
+
+  function formatIsoToDmy(iso) {
+    const s = String(iso || '');
+    const parts = s.split('-');
+    if (parts.length === 3 && parts[0].length === 4 && parts[1].length === 2 && parts[2].length === 2) {
+      return toLatinDigits(parts[2] + '/' + parts[1] + '/' + parts[0]);
+    }
+    return toLatinDigits(s);
+  }
+
   function toIsoDate(y, mZero, d) {
     return y + '-' + pad2(mZero + 1) + '-' + pad2(d);
   }
@@ -7516,44 +7743,11 @@ class LocalWebPortalServer(
     if (titleEl) {
       titleEl.textContent = (isArabic ? '🎉 الأعياد الرسمية — ' : '🎉 Official Holidays — ') + webCalYear;
     }
-    const chipsBox = document.getElementById('webHolidaysModalChips');
-    if (chipsBox) {
-      chipsBox.textContent = '';
-      const activeCodes = new Set((d && d.holidayCountries) || []);
-      for (const opt of ((d && d.availableHolidayCountries) || [])) {
-        const active = activeCodes.has(opt.code);
-        const cBtn = document.createElement('button');
-        cBtn.type = 'button';
-        cBtn.className = active ? 'btn btn-sm' : 'btn-outline btn-sm';
-        cBtn.style.borderRadius = '999px';
-        cBtn.textContent = (active ? '✓ ' : '') + (isArabic ? opt.nameAr : opt.nameEn);
-        cBtn.onclick = async () => {
-          await apiFetch('/api/calendar/holidays', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ countryCode: opt.code })
-          });
-          Object.keys(webCalYearHolidaysCache).forEach(k => delete webCalYearHolidaysCache[k]);
-          await refreshState();
-          await ensureWebYearHolidays(webCalYear);
-          renderWebHolidaysModal(lastCalState);
-        };
-        chipsBox.appendChild(cBtn);
-      }
-    }
     const listBox = document.getElementById('webHolidaysModalList');
     if (!listBox) return;
     listBox.textContent = '';
     const list = getHolidaysForYearWeb(d, webCalYear);
-    if (!list.length) {
-      const empty = document.createElement('div');
-      empty.style.textAlign = 'center';
-      empty.style.color = 'var(--muted)';
-      empty.style.fontSize = '13px';
-      empty.textContent = isArabic ? 'فعّل مصر لعرض كل الأعياد الرسمية.' : 'Enable Egypt to view all official holidays.';
-      listBox.appendChild(empty);
-      return;
-    }
+    if (!list.length) return;
     const todayIso = getTodayIso();
     for (const h of list) {
       const row = document.createElement('div');
@@ -7567,7 +7761,7 @@ class LocalWebPortalServer(
       const dt = document.createElement('span');
       dt.style.fontSize = '12px';
       dt.style.color = 'var(--muted)';
-      dt.textContent = h.dateText || h.isoDate || '';
+      dt.textContent = toLatinDigits(h.dateText || formatIsoToDmy(h.isoDate) || '');
       info.appendChild(ttl);
       info.appendChild(dt);
       row.appendChild(info);
@@ -7583,8 +7777,33 @@ class LocalWebPortalServer(
     }
   }
 
+  function syncAllWebDateDmyHints() {
+    document.querySelectorAll('input[type="date"]').forEach(inp => {
+      if (!inp.id) return;
+      let hint = inp.parentElement ? inp.parentElement.querySelector('[data-dmy-for="' + inp.id + '"]') : null;
+      if (!hint && inp.parentElement) {
+        hint = document.createElement('span');
+        hint.className = 'web-dmy-hint';
+        hint.dataset.dmyFor = inp.id;
+        inp.insertAdjacentElement('afterend', hint);
+      }
+      if (!inp.dataset.dmyBound) {
+        inp.dataset.dmyBound = '1';
+        const upd = () => syncAllWebDateDmyHints();
+        inp.addEventListener('change', upd);
+        inp.addEventListener('input', upd);
+      }
+      if (hint) {
+        const val = (inp.value || '').trim();
+        hint.textContent = val ? ('📅 ' + formatIsoToDmy(val)) : '';
+        hint.classList.toggle('hidden', !val);
+      }
+    });
+  }
+
   function renderCalendar(d) {
     lastCalState = d;
+    syncAllWebDateDmyHints();
     if (d && Array.isArray(d.holidays)) {
       const grouped = {};
       for (const h of d.holidays) {
@@ -7599,14 +7818,14 @@ class LocalWebPortalServer(
 
     const monthTitleEl = document.getElementById('webCalMonthTitle');
     if (monthTitleEl) {
+      let label = pad2(webCalMonth + 1) + '/' + webCalYear;
       try {
-        monthTitleEl.textContent = new Date(Date.UTC(webCalYear, webCalMonth, 1)).toLocaleDateString(
-          isArabic ? 'ar-EG' : 'en-US',
+        label = toLatinDigits(new Date(Date.UTC(webCalYear, webCalMonth, 1)).toLocaleDateString(
+          isArabic ? 'ar-EG-u-nu-latn' : 'en-US',
           { month: 'long', year: 'numeric', timeZone: 'UTC' }
-        );
-      } catch (_) {
-        monthTitleEl.textContent = webCalYear + '-' + pad2(webCalMonth + 1);
-      }
+        ));
+      } catch (_) {}
+      monthTitleEl.textContent = label + ' ▾';
     }
 
     const weekEl = document.getElementById('webCalWeekdays');
@@ -7693,16 +7912,14 @@ class LocalWebPortalServer(
     const selBox = document.getElementById('webCalSelectedDayBox');
     if (selBox) {
       const selHols = webCalSelectedIso ? (holidaysByIso[webCalSelectedIso] || []) : [];
-      const selSpecials = webCalSelectedIso
-        ? (eventsByIso[webCalSelectedIso] || []).filter(c => c.kind === 'SPECIAL_DAY')
-        : [];
-      if (webCalSelectedIso && (selHols.length || selSpecials.length)) {
+      const selEvtsAll = webCalSelectedIso ? (eventsByIso[webCalSelectedIso] || []) : [];
+      if (webCalSelectedIso && (selHols.length || selEvtsAll.length)) {
         selBox.classList.remove('hidden');
         selBox.textContent = '';
         const head = document.createElement('strong');
         head.style.color = 'var(--primary)';
         head.style.fontSize = '13.5px';
-        head.textContent = '📅 ' + webCalSelectedIso;
+        head.textContent = '📅 ' + formatIsoToDmy(webCalSelectedIso);
         selBox.appendChild(head);
         for (const h of selHols) {
           const line = document.createElement('div');
@@ -7712,12 +7929,12 @@ class LocalWebPortalServer(
           line.textContent = '🎉 ' + h.title;
           selBox.appendChild(line);
         }
-        for (const sp of selSpecials) {
+        for (const ev of selEvtsAll) {
           const line = document.createElement('div');
           line.style.color = 'var(--primary)';
           line.style.fontSize = '13.5px';
           line.style.fontWeight = '600';
-          line.textContent = '💞 ' + sp.title;
+          line.textContent = (ev.kind === 'SPECIAL_DAY' ? '💞 ' : '📅 ') + ev.title;
           selBox.appendChild(line);
         }
       } else {
@@ -7731,6 +7948,17 @@ class LocalWebPortalServer(
     const filteredCal = webCalSelectedIso
       ? calItems.filter(c => (c.isoDate || '') === webCalSelectedIso)
       : calItems;
+    if (!filteredCal.length) {
+      const emptyCard = document.createElement('div');
+      emptyCard.className = 'card';
+      emptyCard.style.textAlign = 'center';
+      emptyCard.style.color = 'var(--muted)';
+      emptyCard.style.padding = '16px';
+      emptyCard.textContent = webCalSelectedIso
+        ? (isArabic ? '📅 مفيش مواعيد مسجلة في اليوم ده' : '📅 No events on this day')
+        : (isArabic ? '📅 لا توجد مواعيد مسجلة بعد — أضف موعداً أو يوماً مميزاً' : '📅 No events yet — add an event or special day');
+      list.appendChild(emptyCard);
+    }
     for (const c of filteredCal) {
       const acts = document.createElement('div');
       acts.className = 'row-wrap';
@@ -7785,6 +8013,12 @@ class LocalWebPortalServer(
     }
   }
 
+  function getStationeryCssClass(id) {
+    if (id === 'cream_linen') return 'letter-paper-cream';
+    if (id === 'starry_plum') return 'letter-paper-starry';
+    return 'letter-paper-rose';
+  }
+
   function renderLetters(d) {
     const bar = document.getElementById('lettersSelectionBar');
     bar.classList.toggle('hidden', !lettersSelectMode);
@@ -7793,26 +8027,41 @@ class LocalWebPortalServer(
       : (selectedLetterIds.size + ' selected');
     const list = document.getElementById('lettersList');
     list.textContent = '';
-    for (const l of (d.letters || [])) {
+    const letters = d.letters || [];
+    if (!letters.length) {
+      const emptyCard = document.createElement('div');
+      emptyCard.className = 'card';
+      emptyCard.style.textAlign = 'center';
+      emptyCard.style.color = 'var(--muted)';
+      emptyCard.style.padding = '16px';
+      emptyCard.textContent = isArabic ? '💌 لا توجد جوابات حب بعد' : '💌 No love letters yet';
+      list.appendChild(emptyCard);
+      return;
+    }
+    for (const l of letters) {
       const bodyLine = l.locked
         ? ((isArabic ? '🔒 جواب متأجل — هيتفتح يوم: ' : '🔒 Scheduled — unlocks: ') + l.unlockText)
         : l.body;
+      const metaLine = l.locked ? l.senderName : (l.senderName + (l.timeText ? (' • ' + l.timeText) : ''));
       const extras = [];
       if (!lettersSelectMode) {
         const acts = document.createElement('div');
         acts.className = 'row-wrap';
-        if (!l.locked && !l.isOpened && l.senderId === 'PARTNER') {
+        if (!l.locked) {
           const openBtn = document.createElement('button');
           openBtn.type = 'button';
           openBtn.className = 'btn btn-sm';
-          openBtn.textContent = isArabic ? 'فتح الجواب 💌' : 'Open Letter 💌';
+          openBtn.textContent = isArabic ? 'قراءة الجواب 💌' : 'Read Letter 💌';
           openBtn.onclick = async () => {
-            await apiFetch('/api/letter/open', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ id: l.id })
-            });
-            await refreshState();
+            openWebLetterReader(l);
+            if (!l.isOpened && l.senderId === 'PARTNER') {
+              await apiFetch('/api/letter/open', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: l.id })
+              });
+              await refreshState();
+            }
           };
           acts.appendChild(openBtn);
         }
@@ -7837,8 +8086,8 @@ class LocalWebPortalServer(
         acts.appendChild(delBtn);
         extras.push(acts);
       }
-      const card = makeInfoCard('💌 ' + l.title, [l.senderName, bodyLine], extras);
-      card.classList.add('sel-card');
+      const card = makeInfoCard('💌 ' + l.title, [metaLine, bodyLine], extras);
+      card.classList.add('sel-card', getStationeryCssClass(l.stationeryId));
       const isSel = lettersSelectMode && selectedLetterIds.has(l.id);
       if (isSel) card.classList.add('selected');
       if (lettersSelectMode) {
@@ -9722,6 +9971,7 @@ class LocalWebPortalServer(
       document.getElementById('memMetaCaptionInput').value = document.getElementById('memCaptionInput').value.trim();
     }
     renderMemMetaPreview();
+    syncAllWebDateDmyHints();
     memUploadMetaModal.classList.remove('hidden');
   }
 
@@ -9761,6 +10011,7 @@ class LocalWebPortalServer(
     }
     document.getElementById('memEditDateInput').value = epochDayOrTextToYmd(mem.storyDateEpochDay, mem.dateText);
     document.getElementById('memEditCaptionInput').value = mem.caption || '';
+    syncAllWebDateDmyHints();
     memEditModal.classList.remove('hidden');
   }
 
@@ -10228,10 +10479,206 @@ class LocalWebPortalServer(
     await refreshState();
   });
 
+  function stopWebLetterMusic() {
+    if (webLetterMusicTimer) {
+      clearInterval(webLetterMusicTimer);
+      webLetterMusicTimer = null;
+    }
+    if (webLetterMusicCtx) {
+      try { webLetterMusicCtx.close(); } catch (_) {}
+      webLetterMusicCtx = null;
+    }
+  }
+
+  function startWebLetterMusic(trackId) {
+    stopWebLetterMusic();
+    if (!trackId || trackId === 'none') return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      webLetterMusicCtx = ctx;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1850;
+      const delay = ctx.createDelay(0.6);
+      delay.delayTime.value = 0.27;
+      const fb = ctx.createGain();
+      fb.gain.value = 0.38;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.34;
+      const master = ctx.createGain();
+      master.gain.value = 0.24;
+
+      lp.connect(master);
+      lp.connect(delay);
+      delay.connect(fb);
+      fb.connect(delay);
+      delay.connect(wet);
+      wet.connect(master);
+      master.connect(ctx.destination);
+
+      const chords = trackId === 'rose_waltz'
+        ? [
+            [220.00, 277.18, 329.63, 415.30, 554.37, 659.25],
+            [185.00, 220.00, 277.18, 329.63, 415.30, 493.88],
+            [146.83, 220.00, 277.18, 369.99, 440.00, 554.37],
+            [164.81, 246.94, 329.63, 415.30, 493.88, 659.25]
+          ]
+        : [
+            [174.61, 220.00, 261.63, 329.63, 392.00, 523.25],
+            [146.83, 220.00, 261.63, 329.63, 349.23, 440.00],
+            [116.54, 174.61, 220.00, 293.66, 349.23, 523.25],
+            [130.81, 196.00, 261.63, 293.66, 349.23, 440.00]
+          ];
+      const pattern = trackId === 'rose_waltz' ? [0, 2, 4, 3, 5, 4] : [0, 1, 2, 4, 5, 3, 4, 2];
+      const stepMs = trackId === 'rose_waltz' ? 560 : 640;
+      let step = 0;
+
+      const playStep = () => {
+        if (!webLetterMusicCtx || webLetterMusicCtx !== ctx) return;
+        const now = ctx.currentTime;
+        const chordIdx = Math.floor(step / pattern.length) % chords.length;
+        const arpPos = step % pattern.length;
+        const chord = chords[chordIdx];
+        const freq = chord[pattern[arpPos]];
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(arpPos === 0 ? 0.34 : 0.25, now + 0.045);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + (stepMs / 1000) * 2.2);
+        g.connect(lp);
+        const o1 = ctx.createOscillator();
+        o1.type = 'sine';
+        o1.frequency.setValueAtTime(freq, now);
+        o1.connect(g);
+        o1.start(now);
+        o1.stop(now + (stepMs / 1000) * 2.3);
+
+        if (arpPos === 0) {
+          for (let k = 0; k < 3; k++) {
+            const pg = ctx.createGain();
+            const dur = (stepMs / 1000) * pattern.length * 1.05;
+            pg.gain.setValueAtTime(0.0001, now);
+            pg.gain.linearRampToValueAtTime(0.065, now + 0.7);
+            pg.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+            pg.connect(lp);
+            const po = ctx.createOscillator();
+            po.type = 'sine';
+            po.frequency.setValueAtTime(chord[k], now);
+            po.connect(pg);
+            po.start(now);
+            po.stop(now + dur + 0.05);
+          }
+        }
+        step++;
+      };
+      playStep();
+      webLetterMusicTimer = setInterval(playStep, stepMs);
+    } catch (_) {}
+  }
+
+  function openWebLetterReader(letter) {
+    const modal = document.getElementById('webLetterReaderModal');
+    const cardEl = document.getElementById('webLetterReaderCard');
+    const titleEl = document.getElementById('webLetterReaderTitle');
+    const bodyEl = document.getElementById('webLetterReaderBody');
+    const metaEl = document.getElementById('webLetterReaderMeta');
+    const closeBtn = document.getElementById('webLetterReaderCloseBtn');
+    if (!modal || !titleEl || !bodyEl || !metaEl) return;
+    if (cardEl) {
+      cardEl.classList.remove('letter-paper-rose', 'letter-paper-cream', 'letter-paper-starry');
+      cardEl.classList.add(getStationeryCssClass(letter.stationeryId));
+    }
+    titleEl.textContent = '💌 ' + (letter.title || '');
+    bodyEl.textContent = letter.body || '';
+    const displayTime = letter.timeText || letter.unlockText || '';
+    metaEl.textContent = (letter.senderName || '') + (displayTime ? (' • ' + displayTime) : '');
+    if (closeBtn) closeBtn.textContent = isArabic ? 'إغلاق' : 'Close';
+    modal.classList.remove('hidden');
+    startWebLetterMusic(letter.musicTrackId || 'moonlight');
+  }
+
+  const webLetterReaderModal = document.getElementById('webLetterReaderModal');
+  const webLetterReaderCloseBtn = document.getElementById('webLetterReaderCloseBtn');
+  if (webLetterReaderCloseBtn) webLetterReaderCloseBtn.addEventListener('click', () => {
+    stopWebLetterMusic();
+    webLetterReaderModal.classList.add('hidden');
+  });
+  if (webLetterReaderModal) webLetterReaderModal.addEventListener('click', (e) => {
+    if (e.target === webLetterReaderModal) {
+      stopWebLetterMusic();
+      webLetterReaderModal.classList.add('hidden');
+    }
+  });
+
+  function renderWebCalPicker() {
+    const modal = document.getElementById('webCalPickerModal');
+    const titleEl = document.getElementById('webCalPickerTitle');
+    const yearBtn = document.getElementById('webCalPickerYearBtn');
+    const gridEl = document.getElementById('webCalPickerGrid');
+    const closeBtn = document.getElementById('webCalPickerCloseBtn');
+    if (!modal || !titleEl || !yearBtn || !gridEl) return;
+    titleEl.textContent = webCalPickerShowingYears
+      ? (isArabic ? 'اختر السنة' : 'Select Year')
+      : (isArabic ? 'اختر الشهر' : 'Select Month');
+    yearBtn.textContent = webCalPickerTempYear + ' ▾';
+    if (closeBtn) closeBtn.textContent = isArabic ? 'إلغاء' : 'Cancel';
+    gridEl.textContent = '';
+
+    if (webCalPickerShowingYears) {
+      let activeBtn = null;
+      for (let yr = 1950; yr <= 2100; yr++) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'web-cal-picker-btn' + (yr === webCalPickerTempYear ? ' active' : '');
+        b.textContent = String(yr);
+        b.onclick = () => {
+          webCalPickerTempYear = yr;
+          webCalPickerShowingYears = false;
+          renderWebCalPicker();
+        };
+        if (yr === webCalPickerTempYear) activeBtn = b;
+        gridEl.appendChild(b);
+      }
+      if (activeBtn) {
+        setTimeout(() => { try { activeBtn.scrollIntoView({ block: 'center' }); } catch (_) {} }, 20);
+      }
+    } else {
+      for (let mo = 0; mo < 12; mo++) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'web-cal-picker-btn' + (webCalPickerTempYear === webCalYear && mo === webCalMonth ? ' active' : '');
+        try {
+          b.textContent = toLatinDigits(new Date(Date.UTC(2026, mo, 1)).toLocaleDateString(
+            isArabic ? 'ar-EG-u-nu-latn' : 'en-US',
+            { month: 'long', timeZone: 'UTC' }
+          ));
+        } catch (_) {
+          b.textContent = String(mo + 1);
+        }
+        b.onclick = async () => {
+          playWebSound('tap');
+          webCalYear = webCalPickerTempYear;
+          webCalMonth = mo;
+          webCalSelectedIso = null;
+          modal.classList.add('hidden');
+          await ensureWebYearHolidays(webCalYear);
+          if (lastCalState) renderCalendar(lastCalState);
+        };
+        gridEl.appendChild(b);
+      }
+    }
+  }
+
   const webCalPrevEl = document.getElementById('webCalPrevBtn');
   if (webCalPrevEl) webCalPrevEl.addEventListener('click', async () => {
     playWebSound('tap');
-    if (webCalMonth === 0) { webCalMonth = 11; webCalYear -= 1; } else { webCalMonth -= 1; }
+    if (webCalMonth === 0) {
+      if (webCalYear > 1950) { webCalMonth = 11; webCalYear -= 1; }
+    } else { webCalMonth -= 1; }
     webCalSelectedIso = null;
     await ensureWebYearHolidays(webCalYear);
     if (lastCalState) renderCalendar(lastCalState);
@@ -10239,10 +10686,34 @@ class LocalWebPortalServer(
   const webCalNextEl = document.getElementById('webCalNextBtn');
   if (webCalNextEl) webCalNextEl.addEventListener('click', async () => {
     playWebSound('tap');
-    if (webCalMonth === 11) { webCalMonth = 0; webCalYear += 1; } else { webCalMonth += 1; }
+    if (webCalMonth === 11) {
+      if (webCalYear < 2100) { webCalMonth = 0; webCalYear += 1; }
+    } else { webCalMonth += 1; }
     webCalSelectedIso = null;
     await ensureWebYearHolidays(webCalYear);
     if (lastCalState) renderCalendar(lastCalState);
+  });
+  const webCalMonthTitleBtn = document.getElementById('webCalMonthTitle');
+  if (webCalMonthTitleBtn) webCalMonthTitleBtn.addEventListener('click', () => {
+    playWebSound('tap');
+    webCalPickerTempYear = webCalYear;
+    webCalPickerShowingYears = false;
+    renderWebCalPicker();
+    document.getElementById('webCalPickerModal').classList.remove('hidden');
+  });
+  const webCalPickerYearBtn = document.getElementById('webCalPickerYearBtn');
+  if (webCalPickerYearBtn) webCalPickerYearBtn.addEventListener('click', () => {
+    playWebSound('tap');
+    webCalPickerShowingYears = !webCalPickerShowingYears;
+    renderWebCalPicker();
+  });
+  const webCalPickerCloseBtn = document.getElementById('webCalPickerCloseBtn');
+  if (webCalPickerCloseBtn) webCalPickerCloseBtn.addEventListener('click', () => {
+    document.getElementById('webCalPickerModal').classList.add('hidden');
+  });
+  const webCalPickerModalEl = document.getElementById('webCalPickerModal');
+  if (webCalPickerModalEl) webCalPickerModalEl.addEventListener('click', (e) => {
+    if (e.target === webCalPickerModalEl) webCalPickerModalEl.classList.add('hidden');
   });
   const webCalHolBtnEl = document.getElementById('webCalHolidaysBtn');
   if (webCalHolBtnEl) webCalHolBtnEl.addEventListener('click', async () => {
@@ -10265,13 +10736,15 @@ class LocalWebPortalServer(
     const t = document.getElementById('letterTitleInput');
     const b = document.getElementById('letterBodyInput');
     const st = document.getElementById('letterStationerySelect').value;
+    const msEl = document.getElementById('letterMusicSelect');
+    const ms = msEl ? msEl.value : 'moonlight';
     const dl = parseInt(document.getElementById('letterDelaySelect').value || '0', 10);
     if (!t.value.trim() || !b.value.trim()) return;
     playWebSound('letter');
     await apiFetch('/api/letter/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: t.value.trim(), body: b.value.trim(), stationeryId: st, delayHours: dl })
+      body: JSON.stringify({ title: t.value.trim(), body: b.value.trim(), stationeryId: st, musicTrackId: ms, delayHours: dl })
     });
     t.value = '';
     b.value = '';
@@ -10647,6 +11120,7 @@ class LocalWebPortalServer(
     epRefreshGenderButtons();
     document.getElementById('epBirthdayInput').value = epEpochDayToYmd(me.birthdayEpochDay);
     epRefreshComputed();
+    syncAllWebDateDmyHints();
 
     const avImg = document.getElementById('epAvatarPreviewImg');
     const avPh = document.getElementById('epAvatarPreviewPh');
@@ -10829,6 +11303,8 @@ class LocalWebPortalServer(
 
   function updateWebMusicModalSelection(trackId, enabled) {
     const norm = (trackId || 'DEFAULT').toUpperCase();
+    const pill = document.getElementById('openAppMusicTrackName');
+    if (pill) pill.textContent = getWebMusicTrackLabel(norm, isArabic);
     document.querySelectorAll('.web-music-opt').forEach(btn => {
       const sel = !!enabled && (btn.dataset.track || '').toUpperCase() === norm;
       btn.classList.toggle('active', sel);
@@ -10917,6 +11393,17 @@ class LocalWebPortalServer(
     });
   });
 
+  const openAppMusicTrackBtn = document.getElementById('openAppMusicTrackBtn');
+  if (openAppMusicTrackBtn) {
+    openAppMusicTrackBtn.addEventListener('click', () => {
+      playWebSound('tap');
+      const curTrack = (lastSnapshot && lastSnapshot.appMusicTrack) || 'DEFAULT';
+      const curOn = !!(lastSnapshot && lastSnapshot.appMusicEnabled);
+      updateWebMusicModalSelection(curTrack, curOn || document.getElementById('setAppMusic').checked);
+      if (appMusicModal) appMusicModal.classList.remove('hidden');
+    });
+  }
+
   document.getElementById('appMusicModalCloseBtn').addEventListener('click', () => {
     playWebSound('tap');
     if (appMusicModal) appMusicModal.classList.add('hidden');
@@ -10948,6 +11435,8 @@ class LocalWebPortalServer(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        temperatureUnit: document.getElementById('setTempUnitSelect').value,
+        previewDayCountInNotif: document.getElementById('setPreviewDayNotif').checked,
         stickerSuggestionsEnabled: stickOn
       })
     });
@@ -11022,12 +11511,10 @@ class LocalWebPortalServer(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        temperatureUnit: document.getElementById('setTempUnitSelect').value,
         notifyChat: document.getElementById('setNotifyChat').checked,
         notifyCalls: document.getElementById('setNotifyCalls').checked,
         notifyCalendar: document.getElementById('setNotifyCal').checked,
-        notifyHeartPulse: document.getElementById('setNotifyHeart').checked,
-        previewDayCountInNotif: document.getElementById('setPreviewDayNotif').checked
+        notifyHeartPulse: document.getElementById('setNotifyHeart').checked
       })
     });
     playWebSound('save');
@@ -11064,11 +11551,25 @@ class LocalWebPortalServer(
   const webCallAnswerBtn = document.getElementById('webCallAnswerBtn');
   const webCallEndBtn = document.getElementById('webCallEndBtn');
   const webScreenConfirmModal = document.getElementById('webScreenShareConfirmModal');
+  const webDiscordCallDock = document.getElementById('webDiscordCallDock');
+  const discordCallAvatar = document.getElementById('discordCallAvatar');
+  const discordCallDot = document.getElementById('discordCallDot');
+  const discordCallName = document.getElementById('discordCallName');
+  const discordCallStatus = document.getElementById('discordCallStatus');
+  const discordCallTimer = document.getElementById('discordCallTimer');
+  const discordMuteBtn = document.getElementById('discordMuteBtn');
+  const discordSpeakerBtn = document.getElementById('discordSpeakerBtn');
+  const discordVideoBtn = document.getElementById('discordVideoBtn');
+  const discordScreenBtn = document.getElementById('discordScreenBtn');
+  const discordEndBtn = document.getElementById('discordEndBtn');
 
   let webCallState = { status: 'IDLE' };
   let webCallPollTimer = null;
   let webCallTimerInterval = null;
   let webCallHudVisible = true;
+  let webCallHudHideTimer = null;
+  let webCallAutoHidForVideo = false;
+  let webCallWasRemoteShowing = false;
   let webCallLastOfflineAt = 0;
   let webCallLastEndedAt = 0;
   let webCallAudioSeq = 0;
@@ -11433,35 +11934,66 @@ class LocalWebPortalServer(
       clearTimeout(webCallPollTimer);
       webCallPollTimer = null;
     }
+    if (webCallHudHideTimer) {
+      clearTimeout(webCallHudHideTimer);
+      webCallHudHideTimer = null;
+    }
     webCallRemoteVideo.classList.add('hidden');
     webCallRemoteVideo.removeAttribute('src');
     webCallRemoteScrim.classList.add('hidden');
     webCallLocalPip.classList.add('hidden');
+    if (webDiscordCallDock) webDiscordCallDock.classList.add('hidden');
     webCallNextPlayTime = 0;
     webCallPermWarned = false;
     webCallHudVisible = true;
+    webCallAutoHidForVideo = false;
+    webCallWasRemoteShowing = false;
     webCallAudioSeq = 0;
     webCallVideoSeq = 0;
+  }
+
+  function scheduleWebCallHudAutoHide(delayMs) {
+    if (webCallHudHideTimer) {
+      clearTimeout(webCallHudHideTimer);
+      webCallHudHideTimer = null;
+    }
+    if (!webCallState || webCallState.status !== 'ACTIVE') return;
+    const isVideoActive = !!(webCallState.isLocalVideoEnabled || webCallState.isRemoteVideoEnabled || webCallState.isScreenSharing);
+    const isRemoteShowing = isVideoActive && !!webCallState.isRemoteVideoEnabled && !webCallRemoteVideo.classList.contains('hidden') && !!webCallRemoteVideo.getAttribute('src');
+    if (!isVideoActive || !isRemoteShowing || !webCallHudVisible) return;
+    webCallHudHideTimer = setTimeout(() => {
+      webCallHudHideTimer = null;
+      webCallAutoHidForVideo = true;
+      webCallHudVisible = false;
+      renderWebCallUi(webCallState);
+    }, delayMs);
   }
 
   function updateWebCallTimerDisplay() {
     if (webCallState.status !== 'ACTIVE') {
       webCallTimer.textContent = '00:00';
+      if (discordCallTimer) discordCallTimer.textContent = '00:00';
       return;
     }
     const base = webCallState.callStartedAtMs > 0 ? webCallState.callStartedAtMs : Date.now();
     const diffSec = Math.max(0, Math.floor((Date.now() - base) / 1000));
-    webCallTimer.textContent = formatCallDuration(diffSec);
+    const txt = formatCallDuration(diffSec);
+    webCallTimer.textContent = txt;
+    if (discordCallTimer) discordCallTimer.textContent = txt;
   }
 
   function renderWebCallUi(c) {
     const isIdle = !c || c.status === 'IDLE';
-    webCallOverlay.classList.toggle('hidden', isIdle);
     if (isIdle) {
+      webCallOverlay.classList.add('hidden');
+      if (webDiscordCallDock) webDiscordCallDock.classList.add('hidden');
+      document.body.classList.remove('discord-dock-active');
       document.body.style.overflow = '';
+      if (webCallHudHideTimer) { clearTimeout(webCallHudHideTimer); webCallHudHideTimer = null; }
+      webCallWasRemoteShowing = false;
+      webCallAutoHidForVideo = false;
       return;
     }
-    document.body.style.overflow = 'hidden';
 
     const p = (lastSnapshot && lastSnapshot.partner) || {};
     const pName = p.name || (isArabic ? 'شريكي' : 'Partner');
@@ -11486,7 +12018,27 @@ class LocalWebPortalServer(
     const isVideoActive = !!(c.isLocalVideoEnabled || c.isRemoteVideoEnabled || c.isScreenSharing);
     const isRemoteShowing = c.status === 'ACTIVE' && !!c.isRemoteVideoEnabled && !webCallRemoteVideo.classList.contains('hidden') && !!webCallRemoteVideo.getAttribute('src');
     const isVideoMode = c.status === 'ACTIVE' ? isVideoActive : !!c.isVideoCall;
-    if (!isVideoActive || c.status !== 'ACTIVE') webCallHudVisible = true;
+
+    // Auto-hide controls 1 second after partner's remote video starts showing; keep visible when video is off
+    if (!isVideoActive || !isRemoteShowing || c.status !== 'ACTIVE') {
+      webCallHudVisible = true;
+      webCallWasRemoteShowing = false;
+      webCallAutoHidForVideo = false;
+      if (webCallHudHideTimer) { clearTimeout(webCallHudHideTimer); webCallHudHideTimer = null; }
+    } else if (!webCallWasRemoteShowing) {
+      webCallWasRemoteShowing = true;
+      webCallAutoHidForVideo = false;
+      scheduleWebCallHudAutoHide(1000);
+    }
+
+    // Discord-style non-blocking voice call dock: when user is in a voice call (not video & not incoming ring),
+    // hide the full-screen overlay so they can use the entire browser app seamlessly while talking!
+    const useDiscordDock = !isVideoActive && c.status !== 'INCOMING_RINGING' && !(c.status === 'OUTGOING_RINGING' && c.isVideoCall);
+
+    webCallOverlay.classList.toggle('hidden', useDiscordDock);
+    if (webDiscordCallDock) webDiscordCallDock.classList.toggle('hidden', !useDiscordDock);
+    document.body.classList.toggle('discord-dock-active', useDiscordDock);
+    document.body.style.overflow = useDiscordDock ? '' : 'hidden';
 
     let statusTxt = '';
     if (c.status === 'OUTGOING_RINGING') {
@@ -11509,6 +12061,41 @@ class LocalWebPortalServer(
     if (showTimer) {
       updateWebCallTimerDisplay();
       if (!webCallTimerInterval) webCallTimerInterval = setInterval(updateWebCallTimerDisplay, 1000);
+    }
+
+    // Sync Discord-style dock UI
+    if (webDiscordCallDock && useDiscordDock) {
+      discordCallName.textContent = pName;
+      discordCallAvatar.classList.toggle('offline', !c.partnerOnline);
+      if (p.avatarUrl) {
+        let dm = discordCallAvatar.querySelector('img');
+        if (!dm) {
+          discordCallAvatar.textContent = '';
+          dm = document.createElement('img');
+          discordCallAvatar.appendChild(dm);
+        }
+        if (dm.dataset.srcUrl !== p.avatarUrl) {
+          dm.dataset.srcUrl = p.avatarUrl;
+          loadAuthMedia(dm, p.avatarUrl, false);
+        }
+      } else {
+        discordCallAvatar.textContent = pName.trim().charAt(0).toUpperCase() || '♡';
+      }
+      discordCallDot.classList.toggle('ringing', c.status !== 'ACTIVE');
+      const hasWebMedia = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+      discordCallStatus.textContent = c.status === 'ACTIVE'
+        ? (hasWebMedia
+            ? (isArabic ? 'صوت مشفر •' : 'Voice •')
+            : (isArabic ? 'مايك الهاتف نشط •' : 'Phone mic active •'))
+        : statusTxt;
+      discordCallTimer.classList.toggle('hidden', c.status !== 'ACTIVE');
+      discordMuteBtn.classList.toggle('active', !!c.isMuted);
+      discordMuteBtn.textContent = c.isMuted ? '🔇' : '🎤';
+      discordSpeakerBtn.classList.toggle('active', !!c.isSpeakerOn);
+      discordVideoBtn.classList.toggle('hidden', c.status !== 'ACTIVE');
+      discordVideoBtn.classList.toggle('active', !!c.isLocalVideoEnabled);
+      discordScreenBtn.classList.toggle('hidden', c.status !== 'ACTIVE');
+      discordScreenBtn.classList.toggle('active', !!c.isScreenSharing);
     }
 
     webCallCenter.classList.toggle('hidden', isRemoteShowing);
@@ -11550,9 +12137,12 @@ class LocalWebPortalServer(
         if (data.audioFrames && data.audioFrames.length) playIncomingPcmFrames(data.audioFrames);
         if (typeof data.videoSeq === 'number' && data.videoSeq > webCallVideoSeq) {
           webCallVideoSeq = data.videoSeq;
-          if (data.videoFrame) {
+          if (data.isRemoteVideoEnabled && data.videoFrame) {
             webCallRemoteVideo.src = 'data:image/jpeg;base64,' + data.videoFrame;
             webCallRemoteVideo.classList.remove('hidden');
+          } else {
+            webCallRemoteVideo.classList.add('hidden');
+            webCallRemoteVideo.removeAttribute('src');
           }
         }
         if (!data.isRemoteVideoEnabled) {
@@ -11645,6 +12235,13 @@ class LocalWebPortalServer(
     if (webCallState.status === 'ACTIVE' && isVideoActive) {
       webCallHudVisible = !webCallHudVisible;
       renderWebCallUi(webCallState);
+      if (webCallHudVisible) {
+        webCallAutoHidForVideo = true;
+        scheduleWebCallHudAutoHide(5000);
+      } else if (webCallHudHideTimer) {
+        clearTimeout(webCallHudHideTimer);
+        webCallHudHideTimer = null;
+      }
     }
   });
 
@@ -11655,38 +12252,29 @@ class LocalWebPortalServer(
   document.getElementById('personPopupVoiceCallBtn').addEventListener('click', () => startWebCall(false));
   document.getElementById('personPopupVideoCallBtn').addEventListener('click', () => startWebCall(true));
 
-  webCallAnswerBtn.addEventListener('click', async () => {
-    ensureWebCallAudioCtx();
-    const res = await apiFetch('/api/call/answer', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ withVideo: !!webCallState.isVideoCall })
-    });
-    syncWebCallState(await res.json());
-  });
-  webCallEndBtn.addEventListener('click', async () => {
+  const triggerCallEnd = async () => {
     stopWebCallTones();
     await stopWebScreenShare(false);
     const res = await apiFetch('/api/call/end', { method: 'POST' });
     syncWebCallState(await res.json());
-  });
-  webCallMuteBtn.addEventListener('click', async () => {
+  };
+  const triggerCallMute = async () => {
     const res = await apiFetch('/api/call/toggle-mute', { method: 'POST' });
     syncWebCallState(await res.json());
-  });
-  webCallSpeakerBtn.addEventListener('click', async () => {
+    scheduleWebCallHudAutoHide(5000);
+  };
+  const triggerCallSpeaker = async () => {
     const res = await apiFetch('/api/call/toggle-speaker', { method: 'POST' });
     syncWebCallState(await res.json());
-  });
-  webCallVideoBtn.addEventListener('click', async () => {
+    scheduleWebCallHudAutoHide(5000);
+  };
+  const triggerCallVideo = async () => {
     const res = await apiFetch('/api/call/toggle-video', { method: 'POST' });
     syncWebCallState(await res.json());
-  });
-  webCallSwitchCamBtn.addEventListener('click', async () => {
-    const res = await apiFetch('/api/call/switch-camera', { method: 'POST' });
-    syncWebCallState(await res.json());
-  });
-  webCallScreenBtn.addEventListener('click', () => {
+    scheduleWebCallHudAutoHide(5000);
+  };
+  const triggerCallScreen = () => {
+    scheduleWebCallHudAutoHide(5000);
     if (webCallState.isScreenSharing) {
       stopWebScreenShare(true);
     } else {
@@ -11698,7 +12286,34 @@ class LocalWebPortalServer(
       document.getElementById('webScreenConfirmOkBtn').textContent = isArabic ? 'مشاركة الشاشة' : 'Screen Share';
       webScreenConfirmModal.classList.remove('hidden');
     }
+  };
+
+  webCallAnswerBtn.addEventListener('click', async () => {
+    ensureWebCallAudioCtx();
+    const res = await apiFetch('/api/call/answer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ withVideo: !!webCallState.isVideoCall })
+    });
+    syncWebCallState(await res.json());
   });
+  webCallEndBtn.addEventListener('click', triggerCallEnd);
+  webCallMuteBtn.addEventListener('click', triggerCallMute);
+  webCallSpeakerBtn.addEventListener('click', triggerCallSpeaker);
+  webCallVideoBtn.addEventListener('click', triggerCallVideo);
+  webCallSwitchCamBtn.addEventListener('click', async () => {
+    const res = await apiFetch('/api/call/switch-camera', { method: 'POST' });
+    syncWebCallState(await res.json());
+    scheduleWebCallHudAutoHide(5000);
+  });
+  webCallScreenBtn.addEventListener('click', triggerCallScreen);
+
+  if (discordEndBtn) discordEndBtn.addEventListener('click', triggerCallEnd);
+  if (discordMuteBtn) discordMuteBtn.addEventListener('click', triggerCallMute);
+  if (discordSpeakerBtn) discordSpeakerBtn.addEventListener('click', triggerCallSpeaker);
+  if (discordVideoBtn) discordVideoBtn.addEventListener('click', triggerCallVideo);
+  if (discordScreenBtn) discordScreenBtn.addEventListener('click', triggerCallScreen);
+
   document.getElementById('webScreenConfirmCancelBtn').addEventListener('click', () => {
     webScreenConfirmModal.classList.add('hidden');
   });

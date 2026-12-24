@@ -1331,7 +1331,6 @@ fun ProfileAndSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
-                                val fmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     settings.trustedWebDevices.forEach { dev ->
                                         Surface(
@@ -1362,7 +1361,7 @@ fun ProfileAndSettingsScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = "${dev.clientIp} • ${fmt.format(Date(dev.lastSeenAt))}",
+                                                        text = "${dev.clientIp} • ${EpochDayUtils.formatDateTime12h(dev.lastSeenAt, isArabic)}",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
@@ -2917,7 +2916,7 @@ fun EditProfileDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
-                            placeholder = { Text("YYYY-MM-DD", maxLines = 1) },
+                            placeholder = { Text("DD/MM/YYYY", maxLines = 1) },
                             leadingIcon = {
                                 Icon(
                                     Icons.Default.Cake,

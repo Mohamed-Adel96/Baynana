@@ -544,17 +544,42 @@ class AmbientMusicPlayer(private val scope: CoroutineScope) {
         stop()
         if (trackId == "none") return
 
-        val notesHz = when (trackId) {
-            "moonlight" -> doubleArrayOf(261.63, 329.63, 392.00, 493.88, 392.00, 329.63)
-            "rose_waltz" -> doubleArrayOf(293.66, 369.99, 440.00, 587.33, 440.00, 369.99)
-            else -> doubleArrayOf(220.00, 277.18, 329.63, 440.00, 329.63, 277.18)
+        // Romantic lush chord progressions (bass, harmony1, harmony2, harmony3, melody arpeggio)
+        val chords: Array<DoubleArray> = when (trackId) {
+            "rose_waltz" -> arrayOf(
+                // Amaj7 -> F#m9 -> Dmaj7 -> E9
+                doubleArrayOf(220.00, 277.18, 329.63, 415.30, 554.37, 659.25),
+                doubleArrayOf(185.00, 220.00, 277.18, 329.63, 415.30, 493.88),
+                doubleArrayOf(146.83, 220.00, 277.18, 369.99, 440.00, 554.37),
+                doubleArrayOf(164.81, 246.94, 329.63, 415.30, 493.88, 659.25)
+            )
+            else -> arrayOf(
+                // Moonlight: Fmaj9 -> Dm9 -> Bbmaj7 -> C9sus4
+                doubleArrayOf(174.61, 220.00, 261.63, 329.63, 392.00, 523.25),
+                doubleArrayOf(146.83, 220.00, 261.63, 329.63, 349.23, 440.00),
+                doubleArrayOf(116.54, 174.61, 220.00, 293.66, 349.23, 523.25),
+                doubleArrayOf(130.81, 196.00, 261.63, 293.66, 349.23, 440.00)
+            )
         }
+        val stepSeconds = if (trackId == "rose_waltz") 0.56 else 0.64
+        val arpPattern = if (trackId == "rose_waltz") intArrayOf(0, 2, 4, 3, 5, 4) else intArrayOf(0, 1, 2, 4, 5, 3, 4, 2)
 
         playJob = scope.launch(Dispatchers.IO) {
             runCatching {
                 val sr = 22_050
-                val noteSamples = (sr * 0.65).toInt()
-                val pcm = ShortArray(noteSamples)
+                val chunkSamples = (sr * stepSeconds).toInt()
+                val pcm = ShortArray(chunkSamples)
+                val delayLen = (sr * 0.28).toInt()
+                val delayBuf = DoubleArray(delayLen)
+                var delayIdx = 0
+                var lpState = 0.0
+                val lpAlpha = 0.28
+
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sr,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(chunkSamples * 2)
                 val audioTrack = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -569,7 +594,7 @@ class AmbientMusicPlayer(private val scope: CoroutineScope) {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
-                    .setBufferSizeInBytes(noteSamples * 2)
+                    .setBufferSizeInBytes(maxOf(minBuf, chunkSamples * 2))
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
                 if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
@@ -579,17 +604,53 @@ class AmbientMusicPlayer(private val scope: CoroutineScope) {
                 track = audioTrack
                 audioTrack.play()
 
-                var idx = 0
+                var globalStep = 0
                 while (isActive) {
-                    val freq = notesHz[idx % notesHz.size]
-                    for (i in 0 until noteSamples) {
-                        val t = i.toDouble() / sr
-                        val envelope = exp(-2.6 * t) * (1.0 - exp(-40.0 * t))
-                        val wave = sin(2.0 * PI * freq * t) + 0.3 * sin(4.0 * PI * freq * t)
-                        pcm[i] = (wave * envelope * 4200.0).toInt().coerceIn(-32767, 32767).toShort()
+                    val stepsPerChord = arpPattern.size
+                    val chordIdx = (globalStep / stepsPerChord) % chords.size
+                    val arpPos = globalStep % stepsPerChord
+                    val chord = chords[chordIdx]
+                    val melFreq = chord[arpPattern[arpPos]]
+                    val isAccent = arpPos == 0
+                    val chordTimeBase = arpPos * stepSeconds
+
+                    for (i in 0 until chunkSamples) {
+                        val tLocal = i.toDouble() / sr
+                        val tChord = chordTimeBase + tLocal
+                        val totalChordDur = stepsPerChord * stepSeconds
+
+                        // Gentle harp / music-box plucked note with soft vibrato & warm octave harmonic
+                        val vib = 1.0 + 0.0022 * sin(2.0 * PI * 4.8 * tLocal)
+                        val noteEnv = (1.0 - exp(-26.0 * tLocal)) * exp(-2.05 * tLocal)
+                        val shimmer = sin(2.0 * PI * (melFreq * 1.0025) * tLocal) * 0.14
+                        val harp = (sin(2.0 * PI * melFreq * vib * tLocal) +
+                            0.18 * sin(4.0 * PI * melFreq * tLocal) * exp(-3.5 * tLocal) +
+                            shimmer) * noteEnv * (if (isAccent) 0.56 else 0.44)
+
+                        // Warm sustained romantic pad bed underneath
+                        val padFadeIn = (1.0 - exp(-1.8 * tChord))
+                        val padFadeOut = ((totalChordDur - tChord) / 0.9).coerceIn(0.0, 1.0)
+                        val padEnv = padFadeIn * padFadeOut * 0.13
+                        val pad = (
+                            sin(2.0 * PI * chord[0] * tChord) * 0.50 +
+                                sin(2.0 * PI * chord[1] * tChord) * 0.28 +
+                                sin(2.0 * PI * chord[2] * tChord) * 0.22
+                            ) * padEnv
+
+                        val dry = harp + pad
+                        // Soft room echo / delay tail
+                        val delayed = delayBuf[delayIdx]
+                        val wet = dry + delayed * 0.36
+                        delayBuf[delayIdx] = dry + delayed * 0.42
+                        delayIdx = (delayIdx + 1) % delayLen
+
+                        // Single-pole low-pass warmth smoothing
+                        lpState += lpAlpha * (wet - lpState)
+                        val sample = (lpState * 8200.0).toInt().coerceIn(-32767, 32767)
+                        pcm[i] = sample.toShort()
                     }
                     audioTrack.write(pcm, 0, pcm.size)
-                    idx++
+                    globalStep++
                 }
             }
         }

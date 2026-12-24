@@ -49,15 +49,34 @@ object EpochDayUtils {
     fun epochDayToUtcMillis(epochDay: Long): Long =
         epochDay * MILLIS_PER_DAY
 
+    fun toWesternDigits(input: String): String {
+        if (input.isEmpty()) return input
+        var changed = false
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            val mapped = when (ch) {
+                in '\u0660'..'\u0669' -> ('0' + (ch - '\u0660'))
+                in '\u06F0'..'\u06F9' -> ('0' + (ch - '\u06F0'))
+                else -> ch
+            }
+            if (mapped != ch) changed = true
+            sb.append(mapped)
+        }
+        return if (changed) sb.toString() else input
+    }
+
+    fun latinDigitsLocale(isArabic: Boolean): Locale =
+        if (isArabic) Locale.forLanguageTag("ar-EG-u-nu-latn") else Locale.US
+
     fun formatEpochDayUtc(
         epochDay: Long,
-        pattern: String = "yyyy-MM-dd",
-        locale: Locale = Locale.getDefault()
+        pattern: String = "dd/MM/yyyy",
+        locale: Locale = Locale.US
     ): String {
         val sdf = SimpleDateFormat(pattern, locale).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
-        return sdf.format(Date(epochDayToUtcMillis(epochDay)))
+        return toWesternDigits(sdf.format(Date(epochDayToUtcMillis(epochDay))))
     }
 
     fun computeElapsedDays(
@@ -255,7 +274,7 @@ object EpochDayUtils {
     }
 
     fun formatDayHeaderWithWeekday(epochDay: Long, isArabic: Boolean): String {
-        val locale = if (isArabic) Locale.forLanguageTag("ar") else Locale.ENGLISH
+        val locale = latinDigitsLocale(isArabic)
         val utcMillis = epochDayToUtcMillis(epochDay)
         val weekday = SimpleDateFormat("EEEE", locale).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -266,7 +285,7 @@ object EpochDayUtils {
         val monthName = SimpleDateFormat("MMMM", locale).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }.format(Date(utcMillis))
-        return "$weekday $dayNum $monthName"
+        return toWesternDigits("$weekday $dayNum $monthName")
     }
 
     fun formatTimeMinutes(timeMinutes: Int, isArabic: Boolean = false): String {

@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -93,6 +94,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 @Composable
 fun VoiceCallOverlay(
@@ -156,10 +158,25 @@ fun VoiceCallOverlay(
     val showAudioTimer = callStatus == VoiceCallStatus.ACTIVE && !isVideoActive
     val activeRemoteBitmap = if (callStatus == VoiceCallStatus.ACTIVE && isRemoteVideoEnabled) remoteBitmap else null
     val isRemoteVideoShowing = activeRemoteBitmap != null
-    var showVideoHud by remember(callStatus, isVideoActive, isRemoteVideoShowing) { mutableStateOf(true) }
-    LaunchedEffect(isVideoActive, callStatus) {
-        if (!isVideoActive || callStatus != VoiceCallStatus.ACTIVE) {
+    var showVideoHud by remember(callStatus, isVideoActive) { mutableStateOf(true) }
+    var hudInteractionTick by remember { mutableLongStateOf(0L) }
+    var autoHideDoneForCurrentVideo by remember(callStatus, isRemoteVideoShowing) { mutableStateOf(false) }
+
+    LaunchedEffect(isVideoActive, isRemoteVideoShowing, callStatus) {
+        if (!isVideoActive || !isRemoteVideoShowing || callStatus != VoiceCallStatus.ACTIVE) {
             showVideoHud = true
+        } else if (!autoHideDoneForCurrentVideo) {
+            // Partner's video is now visible — hide controls after 1 second
+            delay(1000L)
+            autoHideDoneForCurrentVideo = true
+            showVideoHud = false
+        }
+    }
+    LaunchedEffect(showVideoHud, isRemoteVideoShowing, isVideoActive, callStatus, hudInteractionTick) {
+        if (callStatus == VoiceCallStatus.ACTIVE && isVideoActive && isRemoteVideoShowing && showVideoHud && autoHideDoneForCurrentVideo) {
+            // After user taps screen or any button, hide again after 5 seconds of inactivity
+            delay(5000L)
+            showVideoHud = false
         }
     }
     var showScreenShareConfirmDialog by remember { mutableStateOf(false) }
@@ -177,6 +194,7 @@ fun VoiceCallOverlay(
     }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val videoFrameSeq = remember(callStatus == VoiceCallStatus.ACTIVE) { AtomicLong(0L) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
 
     DisposableEffect(Unit) {
@@ -214,7 +232,6 @@ fun VoiceCallOverlay(
                 .setResolutionSelector(resolutionSelector)
                 .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
-            var seq = 0L
             analysis.setAnalyzer(analysisExecutor) { imageProxy ->
                 try {
                     val bmp = imageProxy.toBitmap()
@@ -236,7 +253,7 @@ fun VoiceCallOverlay(
                     if (scaled !== transformed) scaled.recycle()
                     if (transformed !== bmp) transformed.recycle()
                     bmp.recycle()
-                    onLocalVideoFrame(baos.toByteArray(), seq++)
+                    onLocalVideoFrame(baos.toByteArray(), videoFrameSeq.getAndIncrement())
                 } catch (_: Throwable) {
                 } finally {
                     imageProxy.close()
@@ -284,7 +301,13 @@ fun VoiceCallOverlay(
                         Modifier.clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { showVideoHud = !showVideoHud }
+                        ) {
+                            showVideoHud = !showVideoHud
+                            if (showVideoHud) {
+                                autoHideDoneForCurrentVideo = true
+                                hudInteractionTick++
+                            }
+                        }
                     } else {
                         Modifier
                     }
@@ -305,21 +328,25 @@ fun VoiceCallOverlay(
                 )
             }
 
-            // Local CameraX Picture-in-Picture preview when local camera is enabled and not screen-sharing
-            if (callStatus == VoiceCallStatus.ACTIVE && isLocalVideoEnabled && !isScreenSharing && showVideoHud) {
+            // Local CameraX Picture-in-Picture preview kept mounted while camera is enabled;
+            // fades via graphicsLayer so HUD hide/show never tears down PreviewView or interrupts frame streaming.
+            if (callStatus == VoiceCallStatus.ACTIVE && isLocalVideoEnabled && !isScreenSharing) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.End))
                         .padding(top = 14.dp, end = 18.dp)
                         .size(width = 112.dp, height = 152.dp)
+                        .graphicsLayer { alpha = if (showVideoHud) 1f else 0f }
                         .clip(RoundedCornerShape(18.dp))
                         .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
                         .background(Color.Black)
                 ) {
                     AndroidView(
                         factory = { ctx ->
-                            PreviewView(ctx).also { previewViewRef = it }
+                            PreviewView(ctx).apply {
+                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            }.also { previewViewRef = it }
                         },
                         update = { pv -> previewViewRef = pv },
                         modifier = Modifier.fillMaxSize()
@@ -489,7 +516,10 @@ fun VoiceCallOverlay(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
-                                    onClick = onToggleMute,
+                                    onClick = {
+                                        hudInteractionTick++
+                                        onToggleMute()
+                                    },
                                     modifier = Modifier
                                         .size(54.dp)
                                         .clip(CircleShape)
@@ -507,7 +537,10 @@ fun VoiceCallOverlay(
                                 }
 
                                 IconButton(
-                                    onClick = onToggleSpeaker,
+                                    onClick = {
+                                        hudInteractionTick++
+                                        onToggleSpeaker()
+                                    },
                                     modifier = Modifier
                                         .size(54.dp)
                                         .clip(CircleShape)
@@ -526,7 +559,10 @@ fun VoiceCallOverlay(
 
                                 if (callStatus == VoiceCallStatus.ACTIVE) {
                                     IconButton(
-                                        onClick = onToggleVideo,
+                                        onClick = {
+                                            hudInteractionTick++
+                                            onToggleVideo()
+                                        },
                                         modifier = Modifier
                                             .size(54.dp)
                                             .clip(CircleShape)
@@ -545,6 +581,7 @@ fun VoiceCallOverlay(
 
                                     IconButton(
                                         onClick = {
+                                            hudInteractionTick++
                                             if (isScreenSharing) onStopScreenShare()
                                             else showScreenShareConfirmDialog = true
                                         },
@@ -568,7 +605,10 @@ fun VoiceCallOverlay(
 
                                 if (callStatus == VoiceCallStatus.ACTIVE && isLocalVideoEnabled && !isScreenSharing) {
                                     IconButton(
-                                        onClick = onSwitchCamera,
+                                        onClick = {
+                                            hudInteractionTick++
+                                            onSwitchCamera()
+                                        },
                                         modifier = Modifier
                                             .size(54.dp)
                                             .clip(CircleShape)

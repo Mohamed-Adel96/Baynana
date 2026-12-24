@@ -1,6 +1,8 @@
 package com.example.core.time
 
 import android.content.Context
+import android.icu.util.IslamicCalendar
+import android.icu.util.TimeZone as IcuTimeZone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -227,13 +229,13 @@ object HolidayCatalog {
         if ("EG" in active) {
             list += fixed("EG", "رأس السنة الميلادية", "New Year's Day", year, Calendar.JANUARY, 1)
             list += fixed("EG", "عيد الميلاد المجيد", "Coptic Christmas", year, Calendar.JANUARY, 7)
-            list += fixed("EG", "ثورة ٢٥ يناير وعيد الشرطة", "Revolution & Police Day", year, Calendar.JANUARY, 25)
+            list += fixed("EG", "ثورة 25 يناير وعيد الشرطة", "Revolution & Police Day", year, Calendar.JANUARY, 25)
             list += fixed("EG", "عيد الحب العالمي", "Global Valentine's Day", year, Calendar.FEBRUARY, 14)
             list += fixed("EG", "عيد تحرير سيناء", "Sinai Liberation Day", year, Calendar.APRIL, 25)
             list += fixed("EG", "عيد العمال", "Labor Day", year, Calendar.MAY, 1)
-            list += fixed("EG", "ثورة ٣٠ يونيو", "June 30 Revolution", year, Calendar.JUNE, 30)
-            list += fixed("EG", "ثورة ٢٣ يوليو", "July 23 Revolution", year, Calendar.JULY, 23)
-            list += fixed("EG", "عيد القوات المسلحة (٦ أكتوبر)", "Armed Forces Day", year, Calendar.OCTOBER, 6)
+            list += fixed("EG", "ثورة 30 يونيو", "June 30 Revolution", year, Calendar.JUNE, 30)
+            list += fixed("EG", "ثورة 23 يوليو", "July 23 Revolution", year, Calendar.JULY, 23)
+            list += fixed("EG", "عيد القوات المسلحة (6 أكتوبر)", "Armed Forces Day", year, Calendar.OCTOBER, 6)
             list += fixed("EG", "عيد الحب المصري", "Egyptian Valentine's Day", year, Calendar.NOVEMBER, 4)
             shamElNessimForYear(year)?.let { sham ->
                 // Holy Week (Coptic Orthodox) leading up to Coptic Easter and Sham El-Nessim
@@ -255,11 +257,19 @@ object HolidayCatalog {
             googleEgyptHolidaysCache
                 .filter { it.epochDay in yearStart..yearEnd }
                 .forEach { cached ->
+                    val normAr = normalizeHolidayTitleAr(cached.titleAr, cached.titleEn)
+                    val normEn = normalizeHolidayTitleEn(cached.titleEn)
+                    // Avoid duplicate/adjacent-day lunar entries (e.g., Mawlid off by 1 day from Google ICS)
+                    val dupNearby = list.any {
+                        it.countryCode == "EG" &&
+                            kotlin.math.abs(it.epochDay - cached.epochDay) <= 3L &&
+                            (it.titleAr == normAr || it.titleEn.equals(normEn, ignoreCase = true))
+                    }
                     // Always preserve Valentine's Days + Holy Week labels + fill in any missing/future-year official holidays
-                    if (cached.epochDay !in existingDays) {
+                    if (cached.epochDay !in existingDays && !dupNearby) {
                         list += cached.copy(
-                            titleAr = normalizeHolidayTitleAr(cached.titleAr),
-                            titleEn = normalizeHolidayTitleEn(cached.titleEn)
+                            titleAr = normAr,
+                            titleEn = normEn
                         )
                     }
                 }
@@ -268,21 +278,33 @@ object HolidayCatalog {
         return list.distinctBy { "${it.epochDay}|${it.titleEn}" }.sortedBy { it.epochDay }
     }
 
-    private fun normalizeHolidayTitleAr(raw: String): String {
+    private fun normalizeHolidayTitleAr(raw: String, fallbackEn: String = ""): String {
         val clean = raw.trim()
+        val lower = clean.lowercase(java.util.Locale.US)
+        val enLower = fallbackEn.trim().lowercase(java.util.Locale.US)
         return when {
             clean.contains("خميس الأسرار") || clean.contains("خميس الاسرار") -> "خميس العهد"
             clean.contains("السبت المقدس") -> "سبت النور"
+            clean.contains("المولد") || clean.contains("مولد النب") ||
+                lower.contains("prophet") || lower.contains("mawlid") || lower.contains("milad") ||
+                lower.contains("molud") || lower.contains("nabawi") ||
+                enLower.contains("prophet") || enLower.contains("mawlid") || enLower.contains("milad") -> "المولد النبوي الشريف"
+            clean.equals("Eid al-Fitr", ignoreCase = true) -> "عيد الفطر المبارك"
+            clean.equals("Eid al-Adha", ignoreCase = true) -> "عيد الأضحى المبارك"
+            clean.equals("Day of Arafat", ignoreCase = true) -> "وقفة عرفات"
+            clean.equals("Islamic New Year", ignoreCase = true) || lower.contains("hijri") -> "رأس السنة الهجرية"
             else -> clean
         }
     }
 
     private fun normalizeHolidayTitleEn(raw: String): String {
         val clean = raw.trim()
+        val lower = clean.lowercase(java.util.Locale.US)
         return when {
             clean.equals("Maundy Thursday", ignoreCase = true) ||
                 clean.contains("Maundy Thursday", ignoreCase = true) -> "Covenant Thursday"
             clean.equals("Holy Saturday", ignoreCase = true) -> "Holy Saturday (Sabt El-Nour)"
+            lower.contains("mawlid") || lower.contains("milad") || lower.contains("prophet") -> "Prophet's Birthday"
             else -> clean
         }
     }
@@ -334,7 +356,7 @@ object HolidayCatalog {
      * Meeus's Julian Easter algorithm converted to Gregorian + 1 day (Sham El-Nessim / Coptic Easter Monday).
      */
     private fun computeCopticShamElNessim(year: Int): Long? {
-        if (year !in 1900..2099) return null
+        if (year !in 1900..2199) return null
         val a = year % 4
         val b = year % 7
         val c = year % 19
@@ -342,11 +364,15 @@ object HolidayCatalog {
         val e = (2 * a + 4 * b - d + 34) % 7
         val month = (d + e + 114) / 31 // Julian month (3 = March, 4 = April)
         val day = ((d + e + 114) % 31) + 1
-        // 1900..2099 Julian->Gregorian offset is 13 days, plus 1 day for Monday = 14 days
-        return EpochDayUtils.ymdToEpochDay(year, month - 1, day) + 14L
+        // 1900..2099 Julian->Gregorian offset is 13 days (+1 Monday = 14); 2100..2199 is 14 days (+1 Monday = 15)
+        val gregMondayOffset = if (year >= 2100) 15L else 14L
+        return EpochDayUtils.ymdToEpochDay(year, month - 1, day) + gregMondayOffset
     }
 
     private fun islamicHolidays(country: String, year: Int): List<HolidayEntry> {
+        if (year !in 2024..2030) {
+            return computeIslamicHolidaysAstronomical(country, year)
+        }
         val out = mutableListOf<HolidayEntry>()
         val fitrStart = when (year) {
             2024 -> EpochDayUtils.ymdToEpochDay(2024, Calendar.APRIL, 10)
@@ -403,6 +429,58 @@ object HolidayCatalog {
         }
         if (mawlid != null) {
             out += HolidayEntry(country, "المولد النبوي الشريف", "Prophet's Birthday", mawlid)
+        }
+        return out
+    }
+
+    private fun computeIslamicHolidaysAstronomical(country: String, year: Int): List<HolidayEntry> {
+        val out = mutableListOf<HolidayEntry>()
+        val utcTz = TimeZone.getTimeZone("UTC")
+        val icuUtc = IcuTimeZone.getTimeZone("UTC")
+        val jan1Epoch = EpochDayUtils.ymdToEpochDay(year, Calendar.JANUARY, 1)
+        val dec31Epoch = EpochDayUtils.ymdToEpochDay(year, Calendar.DECEMBER, 31)
+
+        val startCal = IslamicCalendar(icuUtc).apply {
+            calculationType = IslamicCalendar.CalculationType.ISLAMIC_UMALQURA
+            timeInMillis = EpochDayUtils.epochDayToUtcMillis(jan1Epoch) + 12L * 3600_000L
+        }
+        val endCal = IslamicCalendar(icuUtc).apply {
+            calculationType = IslamicCalendar.CalculationType.ISLAMIC_UMALQURA
+            timeInMillis = EpochDayUtils.epochDayToUtcMillis(dec31Epoch) + 12L * 3600_000L
+        }
+        val hStart = startCal.get(IslamicCalendar.YEAR)
+        val hEnd = endCal.get(IslamicCalendar.YEAR)
+
+        fun hijriToEpoch(hYear: Int, hMonth: Int, hDay: Int): Long {
+            val hCal = IslamicCalendar(icuUtc).apply {
+                calculationType = IslamicCalendar.CalculationType.ISLAMIC_UMALQURA
+                clear()
+                set(hYear, hMonth, hDay, 12, 0, 0)
+            }
+            return EpochDayUtils.millisToLocalEpochDay(hCal.timeInMillis, utcTz)
+        }
+
+        for (hy in (hStart - 1)..(hEnd + 1)) {
+            val fitr = hijriToEpoch(hy, IslamicCalendar.SHAWWAL, 1)
+            if (fitr in jan1Epoch..dec31Epoch) {
+                out += HolidayEntry(country, "عيد الفطر المبارك", "Eid al-Fitr", fitr)
+            }
+            val arafat = hijriToEpoch(hy, IslamicCalendar.DHU_AL_HIJJAH, 9)
+            if (arafat in jan1Epoch..dec31Epoch) {
+                out += HolidayEntry(country, "وقفة عرفات", "Day of Arafat", arafat)
+            }
+            val adha = hijriToEpoch(hy, IslamicCalendar.DHU_AL_HIJJAH, 10)
+            if (adha in jan1Epoch..dec31Epoch) {
+                out += HolidayEntry(country, "عيد الأضحى المبارك", "Eid al-Adha", adha)
+            }
+            val newYear = hijriToEpoch(hy, IslamicCalendar.MUHARRAM, 1)
+            if (newYear in jan1Epoch..dec31Epoch) {
+                out += HolidayEntry(country, "رأس السنة الهجرية", "Islamic New Year", newYear)
+            }
+            val mawlid = hijriToEpoch(hy, IslamicCalendar.RABI_1, 12)
+            if (mawlid in jan1Epoch..dec31Epoch) {
+                out += HolidayEntry(country, "المولد النبوي الشريف", "Prophet's Birthday", mawlid)
+            }
         }
         return out
     }

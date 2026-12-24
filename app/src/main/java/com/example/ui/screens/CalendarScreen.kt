@@ -30,6 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +48,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
@@ -71,6 +76,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -127,6 +133,7 @@ fun CalendarScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditor by remember { mutableStateOf(false) }
     var showHolidayDialog by remember { mutableStateOf(false) }
+    var showMonthYearPicker by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<CalendarItemEntity?>(null) }
     var pendingDeleteItemId by remember { mutableStateOf<String?>(null) }
 
@@ -136,12 +143,13 @@ fun CalendarScreen(
     var displayedMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH)) }
     var selectedEpochFilter by remember { mutableStateOf<Long?>(null) }
 
+    val alwaysEnabledCountries = remember { setOf("EG") }
     val holidayRefreshTick by HolidayCatalog.holidayUpdateVersion.collectAsState()
-    val yearHolidays = remember(displayedYear, holidayCountries, holidayRefreshTick) {
-        HolidayCatalog.holidaysForYear(displayedYear, holidayCountries)
+    val yearHolidays = remember(displayedYear, holidayRefreshTick) {
+        HolidayCatalog.holidaysForYear(displayedYear, alwaysEnabledCountries)
     }
-    val monthHolidays = remember(displayedYear, displayedMonth, holidayCountries, holidayRefreshTick) {
-        HolidayCatalog.holidaysForMonth(displayedYear, displayedMonth, holidayCountries)
+    val monthHolidays = remember(displayedYear, displayedMonth, holidayRefreshTick) {
+        HolidayCatalog.holidaysForMonth(displayedYear, displayedMonth, alwaysEnabledCountries)
     }
     val selectedDayHolidays = remember(monthHolidays, selectedEpochFilter) {
         if (selectedEpochFilter == null) emptyList()
@@ -219,16 +227,21 @@ fun CalendarScreen(
                             isArabic = isArabic,
                             onPrevMonth = {
                                 if (displayedMonth == 0) {
-                                    displayedMonth = 11
-                                    displayedYear -= 1
+                                    if (displayedYear > 1950) {
+                                        displayedMonth = 11
+                                        displayedYear -= 1
+                                    }
                                 } else displayedMonth -= 1
                             },
                             onNextMonth = {
                                 if (displayedMonth == 11) {
-                                    displayedMonth = 0
-                                    displayedYear += 1
+                                    if (displayedYear < 2100) {
+                                        displayedMonth = 0
+                                        displayedYear += 1
+                                    }
                                 } else displayedMonth += 1
                             },
+                            onClickMonthTitle = { showMonthYearPicker = true },
                             onSelectDay = { epochDay ->
                                 selectedEpochFilter = if (selectedEpochFilter == epochDay) null else epochDay
                             }
@@ -643,6 +656,22 @@ fun CalendarScreen(
         }
     }
 
+    if (showMonthYearPicker) {
+        CalendarMonthYearPickerDialog(
+            initialYear = displayedYear,
+            initialMonth = displayedMonth,
+            isArabic = isArabic,
+            closeLabel = strings.cancelBtn,
+            onDismiss = { showMonthYearPicker = false },
+            onSelect = { yr, mo ->
+                displayedYear = yr.coerceIn(1950, 2100)
+                displayedMonth = mo.coerceIn(0, 11)
+                selectedEpochFilter = null
+                showMonthYearPicker = false
+            }
+        )
+    }
+
     if (showHolidayDialog) {
         AlertDialog(
             onDismissRequest = { showHolidayDialog = false },
@@ -653,77 +682,49 @@ fun CalendarScreen(
                 )
             },
             text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .testTag("calendar_year_holidays_list"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HolidayCatalog.availableCountries.forEach { preset ->
-                            val selected = preset.code in holidayCountries
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onToggleHolidayCountry(preset.code) },
-                                label = { Text(if (isArabic) preset.nameAr else preset.nameEn) },
-                                modifier = Modifier.testTag("holiday_country_chip_${preset.code}")
-                            )
-                        }
-                    }
-                    if (yearHolidays.isEmpty()) {
-                        Text(
-                            text = if (isArabic) "فعّل مصر لعرض كل الأعياد الرسمية."
-                            else "Enable Egypt to view all official holidays.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 380.dp)
-                                .testTag("calendar_year_holidays_list"),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                    items(yearHolidays, key = { "${it.epochDay}|${it.titleEn}" }) { h ->
+                        val isTodayHoliday = h.epochDay == todayEpoch
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isTodayHoliday) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            items(yearHolidays, key = { "${it.epochDay}|${it.titleEn}" }) { h ->
-                                val isTodayHoliday = h.epochDay == todayEpoch
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isTodayHoliday) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = if (isArabic) h.titleAr else h.titleEn,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (isTodayHoliday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = EpochDayUtils.formatEpochDayUtc(h.epochDay),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (isTodayHoliday) {
-                                            Text(
-                                                text = if (isArabic) "اليوم" else "Today",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isArabic) h.titleAr else h.titleEn,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isTodayHoliday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = EpochDayUtils.formatEpochDayUtc(h.epochDay),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isTodayHoliday) {
+                                    Text(
+                                        text = if (isArabic) "اليوم" else "Today",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
                         }
@@ -774,6 +775,7 @@ private fun MonthlyCalendarGridCard(
     isArabic: Boolean,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    onClickMonthTitle: () -> Unit,
     onSelectDay: (Long) -> Unit
 ) {
     val cal = remember(year, month) {
@@ -784,10 +786,11 @@ private fun MonthlyCalendarGridCard(
         }
     }
     val monthTitle = remember(year, month, isArabic) {
-        val locale = if (isArabic) Locale.forLanguageTag("ar-EG") else Locale.ENGLISH
-        SimpleDateFormat("MMMM yyyy", locale).apply {
+        val locale = EpochDayUtils.latinDigitsLocale(isArabic)
+        val raw = SimpleDateFormat("MMMM yyyy", locale).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
         }.format(cal.time)
+        EpochDayUtils.toWesternDigits(raw)
     }
     val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
     val firstDayOffset = cal.get(Calendar.DAY_OF_WEEK) - 1 // Sunday = 0
@@ -829,11 +832,32 @@ private fun MonthlyCalendarGridCard(
                 IconButton(onClick = onPrevMonth) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous")
                 }
-                Text(
-                    text = monthTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Surface(
+                    onClick = onClickMonthTitle,
+                    shape = CircleShape,
+                    color = androidx.compose.ui.graphics.Color.Transparent,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("calendar_month_year_picker_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = monthTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(onClick = onNextMonth) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next")
                 }
@@ -931,3 +955,155 @@ private fun MonthlyCalendarGridCard(
         }
     }
 }
+
+@Composable
+private fun CalendarMonthYearPickerDialog(
+    initialYear: Int,
+    initialMonth: Int,
+    isArabic: Boolean,
+    closeLabel: String,
+    onDismiss: () -> Unit,
+    onSelect: (year: Int, monthZeroBased: Int) -> Unit
+) {
+    val years = remember { (1950..2100).toList() }
+    var selectedYear by remember(initialYear) { mutableIntStateOf(initialYear.coerceIn(1950, 2100)) }
+    var showingYears by remember { mutableStateOf(false) }
+
+    val monthNames = remember(isArabic) {
+        val locale = EpochDayUtils.latinDigitsLocale(isArabic)
+        val fmt = SimpleDateFormat("MMMM", locale).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        (0..11).map { m ->
+            val c = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(2026, m, 1, 0, 0, 0)
+            }
+            fmt.format(c.time)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showingYears) {
+                        if (isArabic) "اختر السنة" else "Select Year"
+                    } else {
+                        if (isArabic) "اختر الشهر" else "Select Month"
+                    },
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+                OutlinedButton(
+                    onClick = { showingYears = !showingYears },
+                    shape = CircleShape,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("calendar_picker_year_toggle_btn")
+                ) {
+                    Text(
+                        text = "$selectedYear",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        },
+        text = {
+            if (showingYears) {
+                val initialIndex = (selectedYear - 1950 - 6).coerceIn(0, years.lastIndex)
+                val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
+                LaunchedEffect(showingYears) {
+                    gridState.scrollToItem(initialIndex)
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    state = gridState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 320.dp)
+                        .testTag("calendar_picker_years_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    gridItems(years, key = { it }) { yr ->
+                        val isSelected = yr == selectedYear
+                        Surface(
+                            onClick = {
+                                selectedYear = yr
+                                showingYears = false
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text(
+                                    text = "$yr",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 220.dp, max = 280.dp)
+                        .testTag("calendar_picker_months_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    gridItems((0..11).toList(), key = { it }) { mo ->
+                        val isSelected = selectedYear == initialYear && mo == initialMonth
+                        Surface(
+                            onClick = { onSelect(selectedYear, mo) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = monthNames[mo],
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            CircularCancelButton(
+                text = closeLabel,
+                onClick = onDismiss
+            )
+        }
+    )
+}
+

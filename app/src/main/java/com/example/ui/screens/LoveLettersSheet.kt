@@ -78,13 +78,11 @@ import androidx.compose.ui.unit.dp
 import com.example.core.audio.AmbientMusicPlayer
 import com.example.core.audio.AppSoundEffect
 import com.example.core.audio.LocalSoundEffects
+import com.example.core.time.EpochDayUtils
 import com.example.data.db.LoveLetterEntity
 import com.example.ui.components.CircularCancelButton
 import com.example.ui.components.CircularConfirmButton
 import com.example.ui.i18n.AppStrings
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -104,7 +102,6 @@ fun LoveLettersScreen(
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingDeleteIds by remember { mutableStateOf<Set<String>?>(null) }
-    val sdf = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
     BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
@@ -288,9 +285,9 @@ fun LoveLettersScreen(
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = if (isLockedScheduled) {
-                                        "${strings.scheduledLockedPrefix} ${sdf.format(Date(letter.deliverAt))}"
+                                        "${strings.scheduledLockedPrefix} ${EpochDayUtils.formatDateTime12h(letter.deliverAt, isArabic)}"
                                     } else {
-                                        "${letter.senderName} • ${sdf.format(Date(letter.createdAt))}"
+                                        "${letter.senderName} • ${EpochDayUtils.formatDateTime12h(letter.createdAt, isArabic)}"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -372,8 +369,8 @@ fun LoveLettersScreen(
                                 label = {
                                     Text(
                                         when (tr) {
-                                            "moonlight" -> "Moon"
-                                            "rose_waltz" -> "Waltz"
+                                            "moonlight" -> if (isArabic) "ضوء القمر" else "Moonlight"
+                                            "rose_waltz" -> if (isArabic) "فالس الورد" else "Rose Waltz"
                                             else -> if (isArabic) "بدون" else "None"
                                         }
                                     )
@@ -477,7 +474,7 @@ fun LoveLettersScreen(
                             Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.height(14.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "${letter.senderName} • ${sdf.format(Date(letter.createdAt))}",
+                                "${letter.senderName} • ${EpochDayUtils.formatDateTime12h(letter.createdAt, isArabic)}",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }

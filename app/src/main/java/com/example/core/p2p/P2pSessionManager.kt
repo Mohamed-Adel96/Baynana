@@ -232,6 +232,10 @@ class P2pSessionManager(
     @Volatile private var lastAutoAttemptMs: Long = 0L
     @Volatile private var lastVideoSentMs: Long = 0L
     @Volatile private var lastRemoteVideoSeq: Long = -1L
+    @Volatile private var localVideoSessionEpoch: Long = 0L
+    @Volatile private var lastVideoOffAtMs: Long = 0L
+    @Volatile private var lastRemoteVideoFrameAtMs: Long = 0L
+    private var videoStaleWatchdogJob: Job? = null
     @Volatile private var lastRemotePacketAtMs: Long = 0L
     @Volatile private var isChatScreenActive: Boolean = false
     @Volatile private var isPairingUiActive: Boolean = false
@@ -242,7 +246,7 @@ class P2pSessionManager(
         capacity = 8,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    private val videoSendChannel = Channel<Pair<ByteArray, Long>>(
+    private val videoSendChannel = Channel<Triple<ByteArray, Long, Long>>(
         capacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
@@ -288,11 +292,14 @@ class P2pSessionManager(
             }
         }
         scope.launch(Dispatchers.IO) {
-            for ((jpegBytes, seq) in videoSendChannel) {
+            for ((jpegBytes, seq, epoch) in videoSendChannel) {
                 val st = _state.value
                 if (st.callStatus != VoiceCallStatus.ACTIVE || (!st.isLocalVideoEnabled && !st.isScreenSharing)) continue
+                if (epoch != localVideoSessionEpoch) continue
                 val key = sessionKey ?: continue
                 val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+                val stCheck = _state.value
+                if (stCheck.callStatus != VoiceCallStatus.ACTIVE || (!stCheck.isLocalVideoEnabled && !stCheck.isScreenSharing) || epoch != localVideoSessionEpoch) continue
                 val inner = InnerAction(
                     action = ACTION_VOICE_SIGNAL,
                     itemId = "video",
@@ -1027,7 +1034,9 @@ class P2pSessionManager(
     fun disconnectTransportOnly() {
         val wasInCall = _state.value.callStatus != VoiceCallStatus.IDLE
         voiceCallEngine.stopAudioStream()
-        _remoteVideoFrame.value = null
+        clearRemoteVideoState(markOffCooldown = false)
+        localVideoSessionEpoch++
+        drainVideoSendChannel()
         clearWebCallMediaBuffers()
         sessionKey = null
         pendingSessionKey = null
@@ -2195,41 +2204,47 @@ class P2pSessionManager(
                             voiceCallEngine.startAudioStream()
                         }
                         "VIDEO_ON" -> {
+                            lastVideoOffAtMs = 0L
+                            lastRemoteVideoSeq = -1L
+                            lastRemoteVideoFrameAtMs = 0L
                             _state.value = _state.value.copy(
                                 isVideoCall = true,
                                 isRemoteVideoEnabled = true
                             )
                         }
                         "VIDEO_OFF" -> {
-                            lastRemoteVideoSeq = -1L
-                            _remoteVideoFrame.value = null
-                            synchronized(webMediaLock) {
-                                webIncomingVideoBase64 = ""
-                            }
+                            clearRemoteVideoState(markOffCooldown = true)
                             _state.value = _state.value.copy(
                                 isRemoteVideoEnabled = false
                             )
                         }
                         "VIDEO_FRAME" -> {
-                            val seq = v.sequence
-                            if (seq >= 0L && lastRemoteVideoSeq >= 0L && seq <= lastRemoteVideoSeq && (lastRemoteVideoSeq - seq) < 120L) {
-                                // Drop stale out-of-order frame
+                            val nowMs = System.currentTimeMillis()
+                            if (lastVideoOffAtMs > 0L && (nowMs - lastVideoOffAtMs) < 750L) {
+                                // Ignore stale trailing frames arriving immediately after VIDEO_OFF
                             } else {
-                                if (seq >= 0L) lastRemoteVideoSeq = seq
-                                val b64 = v.videoBase64
-                                if (!b64.isNullOrBlank()) {
-                                    val bytes = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
-                                    if (bytes != null && bytes.isNotEmpty()) {
-                                        _remoteVideoFrame.value = bytes
-                                        synchronized(webMediaLock) {
-                                            webIncomingVideoBase64 = b64
-                                            webIncomingVideoSeq++
-                                        }
-                                        if (!_state.value.isRemoteVideoEnabled) {
-                                            _state.value = _state.value.copy(
-                                                isVideoCall = true,
-                                                isRemoteVideoEnabled = true
-                                            )
+                                val seq = v.sequence
+                                if (seq >= 0L && lastRemoteVideoSeq >= 0L && seq <= lastRemoteVideoSeq && (lastRemoteVideoSeq - seq) < 120L) {
+                                    // Drop stale out-of-order frame
+                                } else {
+                                    if (seq >= 0L) lastRemoteVideoSeq = seq
+                                    val b64 = v.videoBase64
+                                    if (!b64.isNullOrBlank()) {
+                                        val bytes = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
+                                        if (bytes != null && bytes.isNotEmpty()) {
+                                            lastRemoteVideoFrameAtMs = nowMs
+                                            _remoteVideoFrame.value = bytes
+                                            synchronized(webMediaLock) {
+                                                webIncomingVideoBase64 = b64
+                                                webIncomingVideoSeq++
+                                            }
+                                            if (!_state.value.isRemoteVideoEnabled) {
+                                                _state.value = _state.value.copy(
+                                                    isVideoCall = true,
+                                                    isRemoteVideoEnabled = true
+                                                )
+                                            }
+                                            ensureRemoteVideoStaleWatchdog()
                                         }
                                     }
                                 }
@@ -2239,8 +2254,9 @@ class P2pSessionManager(
                             val prevState = _state.value
                             val wasInCall = prevState.callStatus != VoiceCallStatus.IDLE
                             voiceCallEngine.stopAudioStream()
-                            lastRemoteVideoSeq = -1L
-                            _remoteVideoFrame.value = null
+                            localVideoSessionEpoch++
+                            drainVideoSendChannel()
+                            clearRemoteVideoState(markOffCooldown = false)
                             clearWebCallMediaBuffers()
                             _state.value = prevState.copy(
                                 callStatus = VoiceCallStatus.IDLE,
@@ -2406,16 +2422,35 @@ class P2pSessionManager(
     fun toggleCallVideo() {
         if (_state.value.callStatus != VoiceCallStatus.ACTIVE) return
         val next = !_state.value.isLocalVideoEnabled
+        localVideoSessionEpoch++
+        if (!next) {
+            drainVideoSendChannel()
+        }
         _state.value = _state.value.copy(
             isVideoCall = _state.value.isVideoCall || next || _state.value.isRemoteVideoEnabled,
             isLocalVideoEnabled = next
         )
+        val cmd = if (next) "VIDEO_ON" else "VIDEO_OFF"
         sendEncryptedAction(
             ACTION_VOICE_SIGNAL,
             "call_cam",
-            voiceAdapter.toJson(VoiceSignalPayload(if (next) "VIDEO_ON" else "VIDEO_OFF")),
+            voiceAdapter.toJson(VoiceSignalPayload(cmd)),
             enqueueIfOffline = false
         )
+        if (!next) {
+            scope.launch(Dispatchers.IO) {
+                delay(220L)
+                val cur = _state.value
+                if (cur.callStatus == VoiceCallStatus.ACTIVE && !cur.isLocalVideoEnabled && !cur.isScreenSharing) {
+                    sendEncryptedAction(
+                        ACTION_VOICE_SIGNAL,
+                        "call_cam_off",
+                        voiceAdapter.toJson(VoiceSignalPayload("VIDEO_OFF")),
+                        enqueueIfOffline = false
+                    )
+                }
+            }
+        }
     }
 
     fun switchCallCamera() {
@@ -2426,8 +2461,9 @@ class P2pSessionManager(
         val prevState = _state.value
         val wasInCall = prevState.callStatus != VoiceCallStatus.IDLE
         voiceCallEngine.stopAudioStream()
-        lastRemoteVideoSeq = -1L
-        _remoteVideoFrame.value = null
+        localVideoSessionEpoch++
+        drainVideoSendChannel()
+        clearRemoteVideoState(markOffCooldown = false)
         clearWebCallMediaBuffers()
         _state.value = prevState.copy(
             callStatus = VoiceCallStatus.IDLE,
@@ -2455,19 +2491,38 @@ class P2pSessionManager(
     fun setScreenSharingActive(active: Boolean) {
         val st = _state.value
         if (st.callStatus != VoiceCallStatus.ACTIVE && active) return
+        localVideoSessionEpoch++
+        val keepLocalVideo = if (active) false else st.isLocalVideoEnabled
+        if (!active && !keepLocalVideo) {
+            drainVideoSendChannel()
+        }
         _state.value = st.copy(
             isScreenSharing = active,
             isVideoCall = st.isVideoCall || active,
-            isLocalVideoEnabled = if (active) false else st.isLocalVideoEnabled
+            isLocalVideoEnabled = keepLocalVideo
         )
         if (st.callStatus == VoiceCallStatus.ACTIVE) {
-            val cmd = if (active || st.isLocalVideoEnabled) "VIDEO_ON" else "VIDEO_OFF"
+            val cmd = if (active || keepLocalVideo) "VIDEO_ON" else "VIDEO_OFF"
             sendEncryptedAction(
                 ACTION_VOICE_SIGNAL,
                 "call_cam",
                 voiceAdapter.toJson(VoiceSignalPayload(cmd)),
                 enqueueIfOffline = false
             )
+            if (cmd == "VIDEO_OFF") {
+                scope.launch(Dispatchers.IO) {
+                    delay(220L)
+                    val cur = _state.value
+                    if (cur.callStatus == VoiceCallStatus.ACTIVE && !cur.isLocalVideoEnabled && !cur.isScreenSharing) {
+                        sendEncryptedAction(
+                            ACTION_VOICE_SIGNAL,
+                            "call_cam_off",
+                            voiceAdapter.toJson(VoiceSignalPayload("VIDEO_OFF")),
+                            enqueueIfOffline = false
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -2475,7 +2530,7 @@ class P2pSessionManager(
         val st = _state.value
         if (st.callStatus != VoiceCallStatus.ACTIVE || !st.isScreenSharing) return
         if (sessionKey == null) return
-        videoSendChannel.trySend(jpegBytes to seq)
+        videoSendChannel.trySend(Triple(jpegBytes, seq, localVideoSessionEpoch))
     }
 
     fun sendTypingIndicator(typing: Boolean) {
@@ -2554,7 +2609,7 @@ class P2pSessionManager(
         if (now - lastVideoSentMs < 50L) return
         if (sessionKey == null) return
         lastVideoSentMs = now
-        videoSendChannel.trySend(jpegBytes to seq)
+        videoSendChannel.trySend(Triple(jpegBytes, seq, localVideoSessionEpoch))
     }
 
     private fun sendVoiceAudioFrame(pcmBase64: String, seq: Long) {
@@ -2576,7 +2631,49 @@ class P2pSessionManager(
         val now = System.currentTimeMillis()
         if (now - lastVideoSentMs < 55L) return
         lastVideoSentMs = now
-        videoSendChannel.trySend(jpegBytes to seq)
+        videoSendChannel.trySend(Triple(jpegBytes, seq, localVideoSessionEpoch))
+    }
+
+    private fun drainVideoSendChannel() {
+        while (videoSendChannel.tryReceive().isSuccess) {
+            // discard queued stale frames
+        }
+    }
+
+    private fun clearRemoteVideoState(markOffCooldown: Boolean) {
+        videoStaleWatchdogJob?.cancel()
+        videoStaleWatchdogJob = null
+        lastRemoteVideoSeq = -1L
+        lastRemoteVideoFrameAtMs = 0L
+        if (markOffCooldown) {
+            lastVideoOffAtMs = System.currentTimeMillis()
+        } else {
+            lastVideoOffAtMs = 0L
+        }
+        _remoteVideoFrame.value = null
+        synchronized(webMediaLock) {
+            webIncomingVideoBase64 = ""
+            webIncomingVideoSeq++
+        }
+    }
+
+    private fun ensureRemoteVideoStaleWatchdog() {
+        if (videoStaleWatchdogJob?.isActive == true) return
+        videoStaleWatchdogJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(1000L)
+                val cur = _state.value
+                if (cur.callStatus != VoiceCallStatus.ACTIVE || !cur.isRemoteVideoEnabled) {
+                    break
+                }
+                val lastAt = lastRemoteVideoFrameAtMs
+                if (lastAt > 0L && (System.currentTimeMillis() - lastAt) > 4000L) {
+                    clearRemoteVideoState(markOffCooldown = true)
+                    _state.value = _state.value.copy(isRemoteVideoEnabled = false)
+                    break
+                }
+            }
+        }
     }
 
     fun getWebIncomingMedia(afterAudioSeq: Long, afterVideoSeq: Long): WebIncomingMediaSnapshot {

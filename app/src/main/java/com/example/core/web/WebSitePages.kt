@@ -113,10 +113,10 @@ internal object WebSitePages {
                 "</div><div class=\"center\"><a class=\"btn ghost\" href=\"/features\">" + t("كل المميزات", "All features") + "</a></div></div></section>" +
                 gallery() +
                 "<section class=\"sec\"><div class=\"wrap\"><h2 class=\"sec-t\">" + t("ملصقات بتعبّر عنكم", "Stickers that speak for you") + "</h2>" +
-                "<p class=\"center muted\">" + t("١٢٠ ملصق أصلي، ثابت ومتحرك، بالعربي والإنجليزي.", "120 original stickers, static and animated, in Arabic and English.") + "</p>" +
+                "<p class=\"center muted\">" + t("120 ملصق أصلي، ثابت ومتحرك، بالعربي والإنجليزي.", "120 original stickers, static and animated, in Arabic and English.") + "</p>" +
                 "<div class=\"wall\" id=\"wall\"></div>" +
                 "<div class=\"center\"><a class=\"btn ghost\" href=\"/stickers\">" + t("شوف كل الملصقات", "See all stickers") + "</a></div></div></section>" +
-                "<section class=\"sec\"><div class=\"wrap\"><h2 class=\"sec-t\">" + t("٣ خطوات وتبدأ", "Start in 3 steps") + "</h2>" + steps() + "</div></section>" +
+                "<section class=\"sec\"><div class=\"wrap\"><h2 class=\"sec-t\">" + t("3 خطوات وتبدأ", "Start in 3 steps") + "</h2>" + steps() + "</div></section>" +
                 cta()
 
         private fun shot(name: String, a: String, e: String): String =
@@ -149,7 +149,7 @@ internal object WebSitePages {
                 "<div class=\"card step\"><span class=\"num\">2</span><h3>" + t("افتح العنوان", "Open the address") + "</h3><p>" +
                 t("اكتب العنوان اللي ظاهر في التطبيق من متصفح على نفس الشبكة.", "Type the address shown in the app into a browser on the same network.") + "</p></div>" +
                 "<div class=\"card step\"><span class=\"num\">3</span><h3>" + t("وافق وادخل الكود", "Approve and enter the code") + "</h3><p>" +
-                t("وافق من موبايلك واكتب كود الـ٥ أرقام، أو امسح كود QR من التطبيق (حسابي ← ربط المتصفح).", "Approve on your phone and type the 5-digit code, or scan the QR code from the app (My account → Browser link).") + "</p></div>" +
+                t("وافق من موبايلك واكتب كود الـ 5 أرقام، أو امسح كود QR من التطبيق (حسابي ← ربط المتصفح).", "Approve on your phone and type the 5-digit code, or scan the QR code from the app (My account → Browser link).") + "</p></div>" +
                 "</div>"
 
         private fun cta(): String =
@@ -169,7 +169,7 @@ internal object WebSitePages {
                 feature("🎨", "ثيمات", "Themes", "فاتح وداكن وعنابي.", "Light, dark and burgundy.") +
                 feature("🌐", "المتصفح", "Browser portal", "استخدم التطبيق من الكمبيوتر على نفس الشبكة.", "Use the app from your computer on the same network.") +
                 feature("📷", "الدخول بكود QR", "Sign in with a QR code", "امسح الكود من التطبيق وادخل من المتصفح من غير ما تكتب حاجة.", "Scan the code from the app and sign in to the browser without typing anything.") +
-                feature("🧸", "١٢٠ ملصق", "120 stickers", "ثابت ومتحرك بالعربي والإنجليزي.", "Static and animated, in Arabic and English.") +
+                feature("🧸", "120 ملصق", "120 stickers", "ثابت ومتحرك بالعربي والإنجليزي.", "Static and animated, in Arabic and English.") +
                 "</div></div></section>" + gallery() + cta()
 
         fun how(): String =
@@ -180,7 +180,7 @@ internal object WebSitePages {
                 "</div></section>" + cta()
 
         fun stickers(): String =
-            head(t("الملصقات", "Stickers"), t("١٢٠ ملصق أصلي لبيبو ونونا.", "120 original stickers of Bebo and Nona.")) +
+            head(t("الملصقات", "Stickers"), t("120 ملصق أصلي لبيبو ونونا.", "120 original stickers of Bebo and Nona.")) +
                 "<section class=\"sec\"><div class=\"wrap\">" +
                 "<div class=\"toolbar\">" +
                 "<button class=\"chip active\" data-f=\"all\" type=\"button\">" + t("الكل", "All") + "</button>" +

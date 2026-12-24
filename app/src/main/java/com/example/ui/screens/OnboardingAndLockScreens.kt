@@ -1922,7 +1922,7 @@ fun ProfileSetupScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
-                        placeholder = { Text("YYYY-MM-DD", maxLines = 1) },
+                        placeholder = { Text("DD/MM/YYYY", maxLines = 1) },
                         leadingIcon = {
                             Icon(
                                 Icons.Default.Cake,

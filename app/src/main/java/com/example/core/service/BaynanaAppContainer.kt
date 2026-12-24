@@ -253,7 +253,16 @@ class BaynanaAppContainer(application: Application) {
                 title = title,
                 body = body,
                 stationeryId = stationeryId,
-                musicTrackId = "none",
+                musicTrackId = "moonlight",
+                delayHours = delayHours
+            )
+        },
+        onSendLoveLetterWithMusic = { title, body, stationeryId, musicTrackId, delayHours ->
+            sendLoveLetter(
+                title = title,
+                body = body,
+                stationeryId = stationeryId,
+                musicTrackId = musicTrackId,
                 delayHours = delayHours
             )
         },
