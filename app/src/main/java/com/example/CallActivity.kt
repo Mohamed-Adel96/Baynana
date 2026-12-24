@@ -227,6 +227,7 @@ class CallActivity : FragmentActivity() {
                             isPartnerOnline = p2pState.isPartnerOnline,
                             callStatus = p2pState.callStatus,
                             callStartedAtMs = p2pState.callStartedAtMs,
+                            isCallRingbackActive = p2pState.isCallRingbackActive,
                             isVideoCall = p2pState.isVideoCall,
                             isLocalVideoEnabled = p2pState.isLocalVideoEnabled,
                             isRemoteVideoEnabled = p2pState.isRemoteVideoEnabled,

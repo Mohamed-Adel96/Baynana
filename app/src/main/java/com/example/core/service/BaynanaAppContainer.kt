@@ -36,6 +36,7 @@ import com.example.core.time.EpochDayUtils
 import com.example.core.time.HolidayCatalog
 import com.example.core.weather.EgyptWeatherService
 import com.example.core.web.LocalWebPortalServer
+import com.example.core.web.WebCallSnapshot
 import com.example.data.backup.BackupAndTransferManager
 import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.AlbumEntity
@@ -535,7 +536,40 @@ class BaynanaAppContainer(application: Application) {
         onSetChatMessagesFavorite = { ids, favorite -> setMessagesFavorite(ids, favorite) },
         onUpdateMemoryMetaWithImage = { id, caption, albumName, epochDay, editedImagePath ->
             updateMemoryMeta(id, caption, albumName, epochDay, editedImagePath)
-        }
+        },
+        callStateProvider = {
+            val st = p2p.state.value
+            WebCallSnapshot(
+                status = st.callStatus.name,
+                isVideoCall = st.isVideoCall,
+                isLocalVideoEnabled = st.isLocalVideoEnabled,
+                isRemoteVideoEnabled = st.isRemoteVideoEnabled,
+                isScreenSharing = st.isScreenSharing,
+                isFrontCamera = st.isFrontCamera,
+                isMuted = p2p.voiceCallEngine.isMuted.value,
+                isSpeakerOn = p2p.voiceCallEngine.isSpeakerOn.value,
+                isRingbackActive = st.isCallRingbackActive,
+                callStartedAtMs = st.callStartedAtMs,
+                lastOfflineAtMs = p2p.lastCallOfflineAtMs.value,
+                lastEndedAtMs = p2p.lastCallEndedAtMs.value
+            )
+        },
+        webIncomingMediaProvider = { afterAudioSeq, afterVideoSeq ->
+            p2p.getWebIncomingMedia(afterAudioSeq, afterVideoSeq)
+        },
+        onStartCallFromWeb = { withVideo -> p2p.startVoiceCallOffer(withVideo = withVideo) },
+        onAnswerCallFromWeb = { withVideo -> p2p.acceptIncomingCall(enableVideo = withVideo) },
+        onEndOrRejectCallFromWeb = {
+            notificationHelper.cancelIncomingCallNotification()
+            p2p.endOrRejectVoiceCall()
+        },
+        onToggleCallMuteFromWeb = { p2p.voiceCallEngine.toggleMute() },
+        onToggleCallSpeakerFromWeb = { p2p.voiceCallEngine.toggleSpeaker() },
+        onToggleCallVideoFromWeb = { p2p.toggleCallVideo() },
+        onSwitchCallCameraFromWeb = { p2p.switchCallCamera() },
+        onSetCallScreenShareFromWeb = { active -> p2p.setScreenSharingActive(active) },
+        onWebOutgoingAudio = { pcmBase64, seq -> p2p.sendExternalAudioFrame(pcmBase64, seq) },
+        onWebOutgoingVideo = { jpegBytes, seq -> p2p.sendExternalVideoFrame(jpegBytes, seq) }
     )
 
     init {

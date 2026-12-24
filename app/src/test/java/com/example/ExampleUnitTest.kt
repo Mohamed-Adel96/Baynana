@@ -176,9 +176,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun soundEffectsEngine_synthesizesNonEmptyPcmAndDefaultsEnabled() {
+    fun soundEffectsEngine_synthesizesNonEmptyPcmAndDefaultsDisabled() {
         val settings = AppSettings()
-        assertTrue("Sound effects should default to enabled", settings.soundEffectsEnabled)
+        assertFalse("Sound effects should default to disabled", settings.soundEffectsEnabled)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val engine = BaynanaSoundEffects(scope = scope, isEnabled = { true })

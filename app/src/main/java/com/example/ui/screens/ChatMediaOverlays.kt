@@ -102,6 +102,7 @@ fun VoiceCallOverlay(
     isPartnerOnline: Boolean = true,
     callStatus: VoiceCallStatus,
     callStartedAtMs: Long = 0L,
+    isCallRingbackActive: Boolean = false,
     isVideoCall: Boolean,
     isLocalVideoEnabled: Boolean,
     isRemoteVideoEnabled: Boolean,
@@ -265,7 +266,7 @@ fun VoiceCallOverlay(
 
     val isVideoMode = if (callStatus == VoiceCallStatus.ACTIVE) isVideoActive else isVideoCall
     val statusText = when (callStatus) {
-        VoiceCallStatus.OUTGOING_RINGING -> strings.callRingingLabel
+        VoiceCallStatus.OUTGOING_RINGING -> if (isCallRingbackActive) strings.callRingingLabel else strings.callConnectingLabel
         VoiceCallStatus.INCOMING_RINGING -> if (isVideoCall) strings.callRingingVideoIn else strings.callRingingIn
         VoiceCallStatus.ACTIVE -> if (isVideoMode) "" else strings.callActive
         VoiceCallStatus.IDLE -> ""

@@ -8,11 +8,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -135,12 +137,19 @@ fun CalendarScreen(
     var selectedEpochFilter by remember { mutableStateOf<Long?>(null) }
 
     val holidayRefreshTick by HolidayCatalog.holidayUpdateVersion.collectAsState()
+    val yearHolidays = remember(displayedYear, holidayCountries, holidayRefreshTick) {
+        HolidayCatalog.holidaysForYear(displayedYear, holidayCountries)
+    }
     val monthHolidays = remember(displayedYear, displayedMonth, holidayCountries, holidayRefreshTick) {
         HolidayCatalog.holidaysForMonth(displayedYear, displayedMonth, holidayCountries)
     }
-    val visibleHolidays = remember(monthHolidays, selectedEpochFilter) {
-        val all = monthHolidays.values.flatten()
-        if (selectedEpochFilter != null) all.filter { it.epochDay == selectedEpochFilter } else all
+    val selectedDayHolidays = remember(monthHolidays, selectedEpochFilter) {
+        if (selectedEpochFilter == null) emptyList()
+        else monthHolidays[selectedEpochFilter].orEmpty()
+    }
+    val selectedDaySpecialOccasions = remember(items, selectedEpochFilter) {
+        if (selectedEpochFilter == null) emptyList()
+        else items.filter { it.kind == "SPECIAL_DAY" && it.epochDay == selectedEpochFilter }
     }
 
     val filtered = remember(items, selectedTab, selectedEpochFilter) {
@@ -225,27 +234,36 @@ fun CalendarScreen(
                             }
                         )
                     }
-                    if (visibleHolidays.isNotEmpty()) {
-                        item(key = "holidays_card") {
+                    if (selectedEpochFilter != null && (selectedDayHolidays.isNotEmpty() || selectedDaySpecialOccasions.isNotEmpty())) {
+                        item(key = "selected_day_holidays_card") {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                                modifier = Modifier.fillMaxWidth()
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("calendar_selected_day_holidays_card")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "🎉 ${strings.setHolidaysBtn}",
+                                        text = "📅 ${EpochDayUtils.formatEpochDayUtc(selectedEpochFilter!!)}",
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    visibleHolidays.take(5).forEach { h ->
+                                    selectedDayHolidays.forEach { h ->
                                         Text(
-                                            text = "${EpochDayUtils.formatEpochDayUtc(h.epochDay)} • ${if (isArabic) h.titleAr else h.titleEn}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = "🎉 ${if (isArabic) h.titleAr else h.titleEn}",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = HeartGlow
+                                        )
+                                    }
+                                    selectedDaySpecialOccasions.forEach { sp ->
+                                        Text(
+                                            text = "💞 ${sp.title}",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -628,14 +646,17 @@ fun CalendarScreen(
     if (showHolidayDialog) {
         AlertDialog(
             onDismissRequest = { showHolidayDialog = false },
-            title = { Text(strings.setHolidaysBtn) },
+            title = {
+                Text(
+                    text = "🎉 ${strings.setHolidaysBtn} — $displayedYear",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = strings.holidaysDialogDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -650,10 +671,70 @@ fun CalendarScreen(
                             )
                         }
                     }
+                    if (yearHolidays.isEmpty()) {
+                        Text(
+                            text = if (isArabic) "فعّل مصر لعرض كل الأعياد الرسمية."
+                            else "Enable Egypt to view all official holidays.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 380.dp)
+                                .testTag("calendar_year_holidays_list"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(yearHolidays, key = { "${it.epochDay}|${it.titleEn}" }) { h ->
+                                val isTodayHoliday = h.epochDay == todayEpoch
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isTodayHoliday) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isArabic) h.titleAr else h.titleEn,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (isTodayHoliday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = EpochDayUtils.formatEpochDayUtc(h.epochDay),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (isTodayHoliday) {
+                                            Text(
+                                                text = if (isArabic) "اليوم" else "Today",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showHolidayDialog = false }) { Text(strings.closeBtn) }
+                CircularCancelButton(
+                    text = strings.closeBtn,
+                    onClick = { showHolidayDialog = false }
+                )
             }
         )
     }
@@ -724,11 +805,20 @@ private fun MonthlyCalendarGridCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                TextButton(
+                OutlinedButton(
                     onClick = onOpenHolidaysSettings,
-                    modifier = Modifier.testTag("calendar_set_holidays_button")
+                    shape = CircleShape,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("calendar_set_holidays_button")
                 ) {
-                    Text("🎉 $holidaysBtnLabel", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = "🎉 $holidaysBtnLabel",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
             Row(
@@ -787,11 +877,13 @@ private fun MonthlyCalendarGridCard(
                                         when {
                                             isSelected -> MaterialTheme.colorScheme.primary
                                             isToday -> MaterialTheme.colorScheme.primaryContainer
+                                            hasHoliday -> HeartGlow.copy(alpha = 0.16f)
+                                            hasEvent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                             else -> androidx.compose.ui.graphics.Color.Transparent
                                         }
                                     )
                                     .border(
-                                        width = if (isToday && !isSelected) 1.dp else 0.dp,
+                                        width = if (isToday && !isSelected) 1.5.dp else 0.dp,
                                         color = if (isToday && !isSelected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
                                         shape = CircleShape
                                     )

@@ -54,7 +54,7 @@ data class ProfileBackup(
     val homeCoverPreset: Int = 0,
     val homeCoverGallery: List<HomeCoverBackup> = emptyList(),
     val floatingHomeHeartsEnabled: Boolean = false,
-    val soundEffectsEnabled: Boolean = true,
+    val soundEffectsEnabled: Boolean = false,
     val appMusicEnabled: Boolean = false,
     val appMusicTrack: String = "DEFAULT",
     val partnerName: String = "",

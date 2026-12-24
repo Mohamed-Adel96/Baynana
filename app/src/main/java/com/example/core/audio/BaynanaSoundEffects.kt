@@ -90,8 +90,13 @@ class BaynanaSoundEffects(
                 soundPool = pool
 
                 val sfxDir = File(ctx.cacheDir, SFX_CACHE_DIR).apply { mkdirs() }
+                sfxDir.listFiles()?.forEach { oldFile ->
+                    if (oldFile.isFile && oldFile.name.endsWith(".wav") && !oldFile.name.endsWith("_v3.wav")) {
+                        runCatching { oldFile.delete() }
+                    }
+                }
                 for (effect in AppSoundEffect.entries) {
-                    val wavFile = File(sfxDir, "${effect.name.lowercase()}_v2.wav")
+                    val wavFile = File(sfxDir, "${effect.name.lowercase()}_v3.wav")
                     if (!wavFile.exists() || wavFile.length() < 128L) {
                         val pcm = pcmCache.getOrPut(effect) { synthesizeEffect(effect) }
                         wavFile.writeBytes(encodeWav(pcm))
@@ -193,115 +198,158 @@ class BaynanaSoundEffects(
     }
 
     private fun effectVolume(effect: AppSoundEffect): Float = when (effect) {
-        AppSoundEffect.TAP -> 0.72f
-        AppSoundEffect.TAB_SWITCH -> 0.70f
-        AppSoundEffect.SWIPE_REPLY -> 0.74f
-        AppSoundEffect.MESSAGE_READ -> 0.75f
-        AppSoundEffect.FLOATING_HEARTS -> 0.80f
-        AppSoundEffect.HEART_CURTAIN -> 0.85f
-        else -> 0.92f
+        AppSoundEffect.TAP -> 0.56f
+        AppSoundEffect.TAB_SWITCH -> 0.58f
+        AppSoundEffect.SWIPE_REPLY -> 0.60f
+        AppSoundEffect.MESSAGE_READ -> 0.62f
+        AppSoundEffect.FLOATING_HEARTS -> 0.74f
+        AppSoundEffect.HEART_CURTAIN -> 0.78f
+        AppSoundEffect.LOVE_LETTER -> 0.80f
+        AppSoundEffect.HEART_PULSE -> 0.82f
+        else -> 0.76f
     }
 
     internal fun synthesizeEffect(effect: AppSoundEffect): ShortArray {
         return when (effect) {
             AppSoundEffect.TAP -> renderSequence(
-                targetPeak = 0.68,
+                targetPeak = 0.54,
+                echoMix = 0.16,
                 steps = listOf(
-                    ToneStep(0.0, 0.095, 560.0, 680.0, 1.0),
-                    ToneStep(0.0, 0.050, 1120.0, 1260.0, 0.28)
+                    ToneStep(0.0, 0.18, 698.46, 698.46, 0.90, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.018, 0.16, 1046.50, 1046.50, 0.36, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.TAB_SWITCH -> renderSequence(
-                targetPeak = 0.66,
+                targetPeak = 0.58,
+                echoMix = 0.20,
                 steps = listOf(
-                    ToneStep(0.0, 0.085, 480.0, 560.0, 0.85),
-                    ToneStep(0.045, 0.105, 659.25, 739.99, 1.0)
+                    ToneStep(0.0, 0.22, 523.25, 523.25, 0.72, ToneVoice.BREATH),
+                    ToneStep(0.075, 0.28, 783.99, 783.99, 0.86, ToneVoice.HARP)
                 )
             )
             AppSoundEffect.MESSAGE_SENT -> renderSequence(
-                targetPeak = 0.82,
+                targetPeak = 0.70,
+                echoMix = 0.26,
                 steps = listOf(
-                    ToneStep(0.0, 0.09, 523.25, 659.25, 0.90),
-                    ToneStep(0.055, 0.14, 783.99, 987.77, 1.0)
+                    ToneStep(0.0, 0.28, 349.23, 349.23, 0.70, ToneVoice.HARP),
+                    ToneStep(0.065, 0.32, 440.00, 440.00, 0.82, ToneVoice.HARP),
+                    ToneStep(0.13, 0.42, 523.25, 523.25, 0.92, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.MESSAGE_RECEIVED -> renderSequence(
-                targetPeak = 0.86,
+                targetPeak = 0.74,
+                echoMix = 0.28,
                 steps = listOf(
-                    ToneStep(0.0, 0.11, 587.33, 587.33, 0.92),
-                    ToneStep(0.085, 0.18, 880.0, 880.0, 1.0)
+                    ToneStep(0.0, 0.32, 440.00, 440.00, 0.76, ToneVoice.HARP),
+                    ToneStep(0.085, 0.36, 523.25, 523.25, 0.86, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.18, 0.50, 659.25, 659.25, 0.96, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.MESSAGE_READ -> renderSequence(
-                targetPeak = 0.72,
+                targetPeak = 0.58,
+                echoMix = 0.24,
                 steps = listOf(
-                    ToneStep(0.0, 0.085, 880.0, 987.77, 0.85),
-                    ToneStep(0.070, 0.16, 1174.66, 1318.51, 1.0)
+                    ToneStep(0.0, 0.24, 1046.50, 1046.50, 0.68, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.085, 0.34, 1318.51, 1318.51, 0.80, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.HEART_PULSE -> renderSequence(
-                targetPeak = 0.90,
+                targetPeak = 0.82,
+                echoMix = 0.32,
                 steps = listOf(
-                    ToneStep(0.0, 0.13, 155.0, 86.0, 1.15),
-                    ToneStep(0.13, 0.14, 195.0, 104.0, 1.0),
-                    ToneStep(0.16, 0.28, 523.25, 659.25, 0.78),
-                    ToneStep(0.24, 0.34, 783.99, 1046.5, 0.72)
+                    ToneStep(0.0, 0.16, 128.0, 72.0, 0.95, ToneVoice.HEARTBEAT),
+                    ToneStep(0.145, 0.18, 152.0, 82.0, 0.86, ToneVoice.HEARTBEAT),
+                    ToneStep(0.09, 0.44, 349.23, 349.23, 0.56, ToneVoice.HARP),
+                    ToneStep(0.17, 0.46, 440.00, 440.00, 0.62, ToneVoice.HARP),
+                    ToneStep(0.25, 0.52, 523.25, 523.25, 0.68, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.34, 0.58, 659.25, 659.25, 0.72, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.43, 0.64, 783.99, 783.99, 0.64, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.HEART_CURTAIN -> renderSequence(
-                targetPeak = 0.80,
+                targetPeak = 0.76,
+                echoMix = 0.36,
                 steps = listOf(
-                    ToneStep(0.0, 0.22, 392.0, 440.0, 0.75),
-                    ToneStep(0.095, 0.24, 523.25, 587.33, 0.82),
-                    ToneStep(0.195, 0.26, 659.25, 783.99, 0.88),
-                    ToneStep(0.305, 0.36, 783.99, 1046.5, 0.84)
+                    ToneStep(0.0, 0.50, 261.63, 261.63, 0.56, ToneVoice.HARP),
+                    ToneStep(0.075, 0.50, 349.23, 349.23, 0.62, ToneVoice.HARP),
+                    ToneStep(0.15, 0.52, 440.00, 440.00, 0.68, ToneVoice.HARP),
+                    ToneStep(0.23, 0.54, 523.25, 523.25, 0.72, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.31, 0.58, 659.25, 659.25, 0.76, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.39, 0.62, 783.99, 783.99, 0.70, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.47, 0.70, 880.00, 880.00, 0.64, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.FLOATING_HEARTS -> renderSequence(
-                targetPeak = 0.76,
+                targetPeak = 0.70,
+                echoMix = 0.34,
                 steps = listOf(
-                    ToneStep(0.0, 0.13, 587.33, 659.25, 0.80),
-                    ToneStep(0.08, 0.15, 739.99, 783.99, 0.86),
-                    ToneStep(0.165, 0.17, 880.0, 987.77, 0.88),
-                    ToneStep(0.25, 0.24, 1174.66, 1318.51, 0.82)
+                    ToneStep(0.0, 0.36, 392.00, 392.00, 0.62, ToneVoice.HARP),
+                    ToneStep(0.085, 0.38, 493.88, 493.88, 0.68, ToneVoice.HARP),
+                    ToneStep(0.17, 0.42, 587.33, 587.33, 0.74, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.255, 0.46, 739.99, 739.99, 0.78, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.34, 0.54, 880.00, 880.00, 0.72, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.43, 0.62, 987.77, 987.77, 0.62, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.LOVE_LETTER -> renderSequence(
-                targetPeak = 0.84,
+                targetPeak = 0.78,
+                echoMix = 0.36,
                 steps = listOf(
-                    ToneStep(0.0, 0.19, 440.0, 440.0, 0.85),
-                    ToneStep(0.095, 0.22, 554.37, 554.37, 0.88),
-                    ToneStep(0.19, 0.26, 659.25, 659.25, 0.96),
-                    ToneStep(0.29, 0.34, 880.0, 880.0, 0.90)
+                    ToneStep(0.0, 0.66, 220.00, 220.00, 0.52, ToneVoice.BREATH),
+                    ToneStep(0.04, 0.50, 329.63, 329.63, 0.64, ToneVoice.HARP),
+                    ToneStep(0.14, 0.52, 440.00, 440.00, 0.72, ToneVoice.HARP),
+                    ToneStep(0.24, 0.56, 554.37, 554.37, 0.78, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.34, 0.62, 659.25, 659.25, 0.82, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.46, 0.76, 830.61, 830.61, 0.70, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.NOTIFICATION -> renderSequence(
-                targetPeak = 0.86,
+                targetPeak = 0.74,
+                echoMix = 0.30,
                 steps = listOf(
-                    ToneStep(0.0, 0.13, 659.25, 659.25, 0.95),
-                    ToneStep(0.095, 0.24, 987.77, 987.77, 0.90)
+                    ToneStep(0.0, 0.34, 392.00, 392.00, 0.72, ToneVoice.HARP),
+                    ToneStep(0.09, 0.38, 587.33, 587.33, 0.80, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.18, 0.44, 739.99, 739.99, 0.82, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.27, 0.58, 880.00, 880.00, 0.74, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.PHOTO_SAVED -> renderSequence(
-                targetPeak = 0.82,
+                targetPeak = 0.72,
+                echoMix = 0.30,
                 steps = listOf(
-                    ToneStep(0.0, 0.06, 940.0, 620.0, 0.85),
-                    ToneStep(0.06, 0.18, 783.99, 1046.5, 1.0)
+                    ToneStep(0.0, 0.28, 440.00, 440.00, 0.72, ToneVoice.HARP),
+                    ToneStep(0.07, 0.32, 554.37, 554.37, 0.78, ToneVoice.HARP),
+                    ToneStep(0.14, 0.38, 659.25, 659.25, 0.84, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.22, 0.52, 880.00, 880.00, 0.88, ToneVoice.MUSIC_BOX)
                 )
             )
             AppSoundEffect.SWIPE_REPLY -> renderSequence(
-                targetPeak = 0.72,
-                steps = listOf(ToneStep(0.0, 0.10, 420.0, 780.0, 1.0))
+                targetPeak = 0.58,
+                echoMix = 0.22,
+                steps = listOf(
+                    ToneStep(0.0, 0.20, 329.63, 493.88, 0.78, ToneVoice.BREATH),
+                    ToneStep(0.055, 0.22, 659.25, 659.25, 0.42, ToneVoice.MUSIC_BOX)
+                )
             )
             AppSoundEffect.CALL_CHIME -> renderSequence(
-                targetPeak = 0.88,
+                targetPeak = 0.78,
+                echoMix = 0.34,
                 steps = listOf(
-                    ToneStep(0.0, 0.20, 523.25, 523.25, 0.90),
-                    ToneStep(0.13, 0.22, 659.25, 659.25, 0.92),
-                    ToneStep(0.26, 0.34, 783.99, 783.99, 1.0)
+                    ToneStep(0.0, 0.46, 349.23, 349.23, 0.70, ToneVoice.HARP),
+                    ToneStep(0.11, 0.48, 440.00, 440.00, 0.76, ToneVoice.HARP),
+                    ToneStep(0.22, 0.52, 523.25, 523.25, 0.82, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.33, 0.58, 659.25, 659.25, 0.86, ToneVoice.MUSIC_BOX),
+                    ToneStep(0.45, 0.74, 1046.50, 1046.50, 0.70, ToneVoice.MUSIC_BOX)
                 )
             )
         }
+    }
+
+    private enum class ToneVoice {
+        HARP,
+        MUSIC_BOX,
+        HEARTBEAT,
+        BREATH
     }
 
     private data class ToneStep(
@@ -309,41 +357,123 @@ class BaynanaSoundEffects(
         val durSec: Double,
         val startHz: Double,
         val endHz: Double,
-        val gain: Double
+        val gain: Double,
+        val voice: ToneVoice = ToneVoice.HARP
     )
 
-    private fun renderSequence(targetPeak: Double, steps: List<ToneStep>): ShortArray {
-        val totalSec = (steps.maxOfOrNull { it.startSec + it.durSec } ?: 0.09) + 0.035
+    private fun renderSequence(
+        targetPeak: Double,
+        steps: List<ToneStep>,
+        echoMix: Double = 0.26
+    ): ShortArray {
+        val tailSec = 0.34
+        val totalSec = (steps.maxOfOrNull { it.startSec + it.durSec } ?: 0.16) + tailSec
         val totalSamples = (totalSec * SAMPLE_RATE).toInt().coerceAtLeast(1)
-        val mix = DoubleArray(totalSamples)
-        var maxAbs = 0.0
+        val dry = DoubleArray(totalSamples)
+
         for (step in steps) {
             val startIdx = (step.startSec * SAMPLE_RATE).toInt().coerceIn(0, totalSamples)
             val durSamples = (step.durSec * SAMPLE_RATE).toInt().coerceAtLeast(1)
             var phase = 0.0
+            var shimmerPhase = 0.0
+            val detune = when (step.voice) {
+                ToneVoice.MUSIC_BOX -> 1.0032
+                ToneVoice.HARP -> 1.0024
+                else -> 1.0
+            }
             for (i in 0 until durSamples) {
                 val outIdx = startIdx + i
                 if (outIdx >= totalSamples) break
                 val frac = i.toDouble() / durSamples
                 val t = i.toDouble() / SAMPLE_RATE
-                val freq = step.startHz + (step.endHz - step.startHz) * frac
+                val smoothFrac = 0.5 - 0.5 * kotlin.math.cos(PI * frac)
+                val baseFreq = step.startHz + (step.endHz - step.startHz) * smoothFrac
+                val vibrato = if (step.voice == ToneVoice.MUSIC_BOX || step.voice == ToneVoice.BREATH) {
+                    1.0 + 0.0026 * sin(2.0 * PI * 4.8 * t) * (1.0 - exp(-6.0 * t))
+                } else {
+                    1.0
+                }
+                val freq = baseFreq * vibrato
                 phase += (2.0 * PI * freq) / SAMPLE_RATE
-                val attack = 1.0 - exp(-110.0 * t)
-                val decay = exp(-4.2 * frac)
-                val harmonic = sin(phase) + 0.28 * sin(2.0 * phase) + 0.08 * sin(3.0 * phase)
-                val sample = mix[outIdx] + harmonic * attack * decay * step.gain
-                mix[outIdx] = sample
-                val mag = abs(sample)
-                if (mag > maxAbs) maxAbs = mag
+                shimmerPhase += (2.0 * PI * freq * detune) / SAMPLE_RATE
+
+                val wave = when (step.voice) {
+                    ToneVoice.HARP -> {
+                        val attack = 1.0 - exp(-46.0 * t)
+                        val decay = exp(-3.4 * frac)
+                        val body = sin(phase) +
+                            0.18 * sin(2.0 * phase) * exp(-6.2 * frac) +
+                            0.045 * sin(3.0 * phase) * exp(-10.5 * frac) +
+                            0.12 * sin(shimmerPhase)
+                        body * attack * decay
+                    }
+                    ToneVoice.MUSIC_BOX -> {
+                        val attack = 1.0 - exp(-38.0 * t)
+                        val decay = exp(-2.9 * frac)
+                        val bell = sin(phase) +
+                            0.13 * sin(2.0 * phase) * exp(-4.8 * frac) +
+                            0.045 * sin(3.0 * phase) * exp(-8.5 * frac) +
+                            0.14 * sin(shimmerPhase)
+                        bell * attack * decay
+                    }
+                    ToneVoice.HEARTBEAT -> {
+                        val attack = 1.0 - exp(-30.0 * t)
+                        val decay = exp(-4.6 * frac)
+                        (sin(phase) + 0.14 * sin(2.0 * phase) * exp(-7.0 * frac)) * attack * decay
+                    }
+                    ToneVoice.BREATH -> {
+                        val attack = 1.0 - exp(-18.0 * t)
+                        val decay = exp(-2.6 * frac)
+                        (sin(phase) + 0.12 * sin(2.0 * phase) * exp(-4.0 * frac)) * attack * decay
+                    }
+                }
+                dry[outIdx] += wave * step.gain
             }
         }
+
+        // Dreamy warm room reflections (filtered echo tail) for a romantic music-box atmosphere.
+        val wet = DoubleArray(totalSamples)
+        val taps = arrayOf(
+            Pair((0.088 * SAMPLE_RATE).toInt(), echoMix * 0.62),
+            Pair((0.172 * SAMPLE_RATE).toInt(), echoMix * 0.36),
+            Pair((0.264 * SAMPLE_RATE).toInt(), echoMix * 0.18)
+        )
+        for (i in 0 until totalSamples) {
+            var acc = dry[i]
+            for ((delaySamples, gain) in taps) {
+                if (i >= delaySamples) {
+                    acc += dry[i - delaySamples] * gain
+                }
+            }
+            wet[i] = acc
+        }
+
+        // Gentle 1-pole low-pass filter to velvet-smooth digital edges, plus click-free fade-out.
+        val filtered = DoubleArray(totalSamples)
+        var lp = 0.0
+        var maxAbs = 0.0
+        val fadeSamples = (0.045 * SAMPLE_RATE).toInt().coerceAtLeast(1)
+        for (i in 0 until totalSamples) {
+            lp += 0.58 * (wet[i] - lp)
+            val tailFade = if (i >= totalSamples - fadeSamples) {
+                val r = (totalSamples - 1 - i).toDouble() / fadeSamples
+                r.coerceIn(0.0, 1.0)
+            } else {
+                1.0
+            }
+            val sample = lp * tailFade
+            filtered[i] = sample
+            val mag = abs(sample)
+            if (mag > maxAbs) maxAbs = mag
+        }
+
         val scale = if (maxAbs > 1e-6) {
             (targetPeak * 32_000.0) / maxAbs
         } else {
             0.0
         }
         return ShortArray(totalSamples) { i ->
-            (mix[i] * scale).toInt().coerceIn(-32767, 32767).toShort()
+            (filtered[i] * scale).toInt().coerceIn(-32767, 32767).toShort()
         }
     }
 

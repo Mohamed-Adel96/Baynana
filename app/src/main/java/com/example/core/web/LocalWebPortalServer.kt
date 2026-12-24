@@ -5,6 +5,7 @@ import android.util.Base64
 import com.example.core.audio.AppMusicTrack
 import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.crypto.QrCodeUtils
+import com.example.core.p2p.WebIncomingMediaSnapshot
 import com.example.core.time.EpochDayUtils
 import com.example.core.time.HolidayCatalog
 import com.example.core.weather.EgyptLocationsCatalog
@@ -94,6 +95,21 @@ private data class WebSessionState(
     val deviceName: String,
     val createdAt: Long,
     @Volatile var expiresAt: Long
+)
+
+data class WebCallSnapshot(
+    val status: String = "IDLE",
+    val isVideoCall: Boolean = false,
+    val isLocalVideoEnabled: Boolean = false,
+    val isRemoteVideoEnabled: Boolean = false,
+    val isScreenSharing: Boolean = false,
+    val isFrontCamera: Boolean = true,
+    val isMuted: Boolean = false,
+    val isSpeakerOn: Boolean = false,
+    val isRingbackActive: Boolean = false,
+    val callStartedAtMs: Long = 0L,
+    val lastOfflineAtMs: Long = 0L,
+    val lastEndedAtMs: Long = 0L
 )
 
 class LocalWebPortalServer(
@@ -218,7 +234,21 @@ class LocalWebPortalServer(
         albumName: String,
         epochDay: Long,
         editedImagePath: String?
-    ) -> Unit = { _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _ -> },
+    private val callStateProvider: () -> WebCallSnapshot = { WebCallSnapshot() },
+    private val webIncomingMediaProvider: (afterAudioSeq: Long, afterVideoSeq: Long) -> WebIncomingMediaSnapshot = { _, _ ->
+        WebIncomingMediaSnapshot(0L, emptyList(), 0L, "")
+    },
+    private val onStartCallFromWeb: (withVideo: Boolean) -> Unit = {},
+    private val onAnswerCallFromWeb: (withVideo: Boolean) -> Unit = {},
+    private val onEndOrRejectCallFromWeb: () -> Unit = {},
+    private val onToggleCallMuteFromWeb: () -> Unit = {},
+    private val onToggleCallSpeakerFromWeb: () -> Unit = {},
+    private val onToggleCallVideoFromWeb: () -> Unit = {},
+    private val onSwitchCallCameraFromWeb: () -> Unit = {},
+    private val onSetCallScreenShareFromWeb: (active: Boolean) -> Unit = {},
+    private val onWebOutgoingAudio: (pcmBase64: String, seq: Long) -> Unit = { _, _ -> },
+    private val onWebOutgoingVideo: (jpegBytes: ByteArray, seq: Long) -> Unit = { _, _ -> }
 ) {
     private val random = SecureRandom()
     private val pendingQueue = ConcurrentHashMap<String, WebApprovalRequest>()
@@ -618,6 +648,33 @@ class LocalWebPortalServer(
                     req.method == "POST" && req.path == "/api/stickers/custom-pack/send" -> handlePostSendCustomSticker(req, out)
                     req.method == "GET" && req.path == "/api/call-logs" -> handleGetCallLogs(out)
                     req.method == "POST" && req.path == "/api/call-logs/delete" -> handlePostCallLogsDelete(req, out)
+                    req.method == "GET" && req.path == "/api/call/state" -> handleGetCallState(out)
+                    req.method == "GET" && req.path == "/api/call/media-in" -> handleGetCallMediaIn(req, out)
+                    req.method == "POST" && req.path == "/api/call/start" -> handlePostCallStart(req, out)
+                    req.method == "POST" && req.path == "/api/call/answer" -> handlePostCallAnswer(req, out)
+                    req.method == "POST" && req.path == "/api/call/end" -> {
+                        onEndOrRejectCallFromWeb()
+                        writeJsonResponse(out, 200, buildCallStateJson())
+                    }
+                    req.method == "POST" && req.path == "/api/call/toggle-mute" -> {
+                        onToggleCallMuteFromWeb()
+                        writeJsonResponse(out, 200, buildCallStateJson())
+                    }
+                    req.method == "POST" && req.path == "/api/call/toggle-speaker" -> {
+                        onToggleCallSpeakerFromWeb()
+                        writeJsonResponse(out, 200, buildCallStateJson())
+                    }
+                    req.method == "POST" && req.path == "/api/call/toggle-video" -> {
+                        onToggleCallVideoFromWeb()
+                        writeJsonResponse(out, 200, buildCallStateJson())
+                    }
+                    req.method == "POST" && req.path == "/api/call/switch-camera" -> {
+                        onSwitchCallCameraFromWeb()
+                        writeJsonResponse(out, 200, buildCallStateJson())
+                    }
+                    req.method == "POST" && req.path == "/api/call/screen-share" -> handlePostCallScreenShare(req, out)
+                    req.method == "POST" && req.path == "/api/call/audio-out" -> handlePostCallAudioOut(req, out)
+                    req.method == "POST" && req.path == "/api/call/video-out" -> handlePostCallVideoOut(req, out)
                     req.method == "GET" && req.path == "/api/media" -> handleGetMedia(req, out)
                     req.method == "POST" && req.path == "/api/chat/send" -> handlePostChat(req, out)
                     req.method == "POST" && req.path == "/api/chat/typing" -> handlePostChatTyping(req, out)
@@ -641,6 +698,7 @@ class LocalWebPortalServer(
                     req.method == "POST" && req.path == "/api/calendar/delete" -> handlePostCalendarDelete(req, out)
                     req.method == "POST" && req.path == "/api/calendar/pin" -> handlePostCalendarPin(req, out)
                     req.method == "POST" && req.path == "/api/calendar/holidays" -> handlePostHolidayToggle(req, out)
+                    req.method == "GET" && req.path == "/api/calendar/holidays-year" -> handleGetHolidaysForYear(req, out)
                     req.method == "POST" && req.path == "/api/letter/send" -> handlePostLetterSend(req, out)
                     req.method == "POST" && req.path == "/api/letter/open" -> handlePostLetterOpen(req, out)
                     req.method == "POST" && req.path == "/api/letter/delete" -> handlePostLetterDelete(req, out)
@@ -1383,6 +1441,7 @@ class LocalWebPortalServer(
                         .put("countFromDayOne", c.countFromDayOne)
                         .put("repeatAnnually", c.repeatAnnually)
                         .put("dateText", EpochDayUtils.formatEpochDayUtc(c.epochDay))
+                        .put("isoDate", EpochDayUtils.formatEpochDayUtc(c.epochDay, "yyyy-MM-dd", Locale.US))
                         .put("timeText", EpochDayUtils.formatTimeMinutes(c.timeMinutes, isAr))
                 )
             }
@@ -1463,17 +1522,19 @@ class LocalWebPortalServer(
                 )
             }
 
-            val holidaysList = (HolidayCatalog.holidaysForYear(curYear, s.holidayCountries) +
-                HolidayCatalog.holidaysForYear(curYear + 1, s.holidayCountries))
-                .filter { it.epochDay >= todayEpoch }
-                .take(24)
+            val holidaysList = HolidayCatalog.holidaysForYear(curYear - 1, s.holidayCountries) +
+                HolidayCatalog.holidaysForYear(curYear, s.holidayCountries) +
+                HolidayCatalog.holidaysForYear(curYear + 1, s.holidayCountries)
             val holidaysJson = JSONArray()
             for (h in holidaysList) {
+                val iso = EpochDayUtils.formatEpochDayUtc(h.epochDay, "yyyy-MM-dd", Locale.US)
                 holidaysJson.put(
                     JSONObject()
                         .put("countryCode", h.countryCode)
                         .put("title", if (isAr) h.titleAr else h.titleEn)
                         .put("dateText", EpochDayUtils.formatEpochDayUtc(h.epochDay))
+                        .put("isoDate", iso)
+                        .put("year", iso.take(4).toIntOrNull() ?: curYear)
                         .put("isToday", h.epochDay == todayEpoch)
                 )
             }
@@ -1506,6 +1567,7 @@ class LocalWebPortalServer(
                 .put("isDaytime", isDaytime)
                 .put("partnerOnline", isPartnerOnlineProvider())
                 .put("partnerTyping", isPartnerTypingProvider())
+                .put("call", buildCallStateJson())
                 .put("floatingHomeHeartsEnabled", s.floatingHomeHeartsEnabled)
                 .put("soundEffectsEnabled", s.soundEffectsEnabled)
                 .put("appMusicEnabled", s.appMusicEnabled)
@@ -1927,6 +1989,97 @@ class LocalWebPortalServer(
         writeJsonResponse(out, 200, JSONObject().put("callLogs", buildCallLogsJson(callRows, isAr)))
     }
 
+    private fun buildCallStateJson(): JSONObject {
+        val c = callStateProvider()
+        return JSONObject()
+            .put("partnerOnline", isPartnerOnlineProvider())
+            .put("status", c.status)
+            .put("isVideoCall", c.isVideoCall)
+            .put("isLocalVideoEnabled", c.isLocalVideoEnabled)
+            .put("isRemoteVideoEnabled", c.isRemoteVideoEnabled)
+            .put("isScreenSharing", c.isScreenSharing)
+            .put("isFrontCamera", c.isFrontCamera)
+            .put("isMuted", c.isMuted)
+            .put("isSpeakerOn", c.isSpeakerOn)
+            .put("isRingbackActive", c.isRingbackActive)
+            .put("callStartedAtMs", c.callStartedAtMs)
+            .put("serverNowMs", System.currentTimeMillis())
+            .put("lastOfflineAtMs", c.lastOfflineAtMs)
+            .put("lastEndedAtMs", c.lastEndedAtMs)
+    }
+
+    private fun handleGetCallState(out: OutputStream) {
+        writeJsonResponse(out, 200, buildCallStateJson())
+    }
+
+    private fun handleGetCallMediaIn(req: ParsedHttpRequest, out: OutputStream) {
+        val afterAudioSeq = req.query["afterAudioSeq"]?.toLongOrNull() ?: 0L
+        val afterVideoSeq = req.query["afterVideoSeq"]?.toLongOrNull() ?: 0L
+        val snap = webIncomingMediaProvider(afterAudioSeq, afterVideoSeq)
+        val audioArr = JSONArray()
+        for (frame in snap.audioFramesBase64) {
+            audioArr.put(frame)
+        }
+        val stateJson = buildCallStateJson()
+        stateJson.put("audioSeq", snap.audioSeq)
+            .put("audioFrames", audioArr)
+            .put("videoSeq", snap.videoSeq)
+            .put("videoFrame", snap.videoFrameBase64)
+        writeJsonResponse(out, 200, stateJson)
+    }
+
+    private fun handlePostCallStart(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull() ?: JSONObject()
+        val withVideo = json.optBoolean("withVideo", false)
+        onStartCallFromWeb(withVideo)
+        writeJsonResponse(out, 200, buildCallStateJson())
+    }
+
+    private fun handlePostCallAnswer(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull() ?: JSONObject()
+        val withVideo = json.optBoolean("withVideo", callStateProvider().isVideoCall)
+        onAnswerCallFromWeb(withVideo)
+        writeJsonResponse(out, 200, buildCallStateJson())
+    }
+
+    private fun handlePostCallScreenShare(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull() ?: JSONObject()
+        val active = json.optBoolean("active", false)
+        onSetCallScreenShareFromWeb(active)
+        writeJsonResponse(out, 200, buildCallStateJson())
+    }
+
+    private fun handlePostCallAudioOut(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        if (json == null) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Invalid JSON"))
+            return
+        }
+        val pcmBase64 = json.optString("pcmBase64", "")
+        val seq = json.optLong("seq", 0L)
+        if (pcmBase64.isNotBlank() && pcmBase64.length <= 24_000) {
+            onWebOutgoingAudio(pcmBase64, seq)
+        }
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handlePostCallVideoOut(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        if (json == null) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Invalid JSON"))
+            return
+        }
+        val b64 = json.optString("jpegBase64", "")
+        val seq = json.optLong("seq", 0L)
+        if (b64.isNotBlank() && b64.length <= 600_000) {
+            val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty() && bytes.size <= 450_000) {
+                onWebOutgoingVideo(bytes, seq)
+            }
+        }
+        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
     private fun handlePostCallLogsDelete(req: ParsedHttpRequest, out: OutputStream) {
         val json = runCatching { JSONObject(req.body) }.getOrNull()
         val ids = ArrayList<String>()
@@ -2274,6 +2427,28 @@ class LocalWebPortalServer(
         }
         onToggleHolidayCountry(code)
         writeJsonResponse(out, 200, JSONObject().put("ok", true))
+    }
+
+    private fun handleGetHolidaysForYear(req: ParsedHttpRequest, out: OutputStream) {
+        val curYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val year = req.query["year"]?.toIntOrNull()?.coerceIn(1970, 2099) ?: curYear
+        val s = runBlocking(Dispatchers.IO) { prefs.settingsFlow.first() }
+        val isAr = isArabicProvider()
+        val todayEpoch = EpochDayUtils.localTodayEpochDay()
+        val arr = JSONArray()
+        for (h in HolidayCatalog.holidaysForYear(year, s.holidayCountries)) {
+            val iso = EpochDayUtils.formatEpochDayUtc(h.epochDay, "yyyy-MM-dd", Locale.US)
+            arr.put(
+                JSONObject()
+                    .put("countryCode", h.countryCode)
+                    .put("title", if (isAr) h.titleAr else h.titleEn)
+                    .put("dateText", EpochDayUtils.formatEpochDayUtc(h.epochDay))
+                    .put("isoDate", iso)
+                    .put("year", year)
+                    .put("isToday", h.epochDay == todayEpoch)
+            )
+        }
+        writeJsonResponse(out, 200, JSONObject().put("year", year).put("holidays", arr))
     }
 
     private fun handlePostProfileUpdate(req: ParsedHttpRequest, out: OutputStream) {
@@ -2761,6 +2936,29 @@ class LocalWebPortalServer(
   .web-sticker-tile span { font-size: 11px; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .split-2col { display: block; }
   .split-2col > * + * { margin-top: 14px; }
+  .web-cal-card { background: var(--surface-var); border: 1px solid var(--border); border-radius: 20px; padding: 14px; }
+  .web-cal-top { display: flex; justify-content: flex-start; margin-bottom: 8px; }
+  .web-cal-holidays-btn { border-radius: 999px !important; border: 1.5px solid var(--primary) !important; background: transparent; color: var(--primary); padding: 8px 18px; font-weight: 700; font-size: 13px; cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+  .web-cal-holidays-btn:hover { background: rgba(232,160,172,0.14); }
+  .web-cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .web-cal-month-title { font-size: 16px; font-weight: 800; color: var(--primary); }
+  .web-cal-weekdays, .web-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+  .web-cal-weekdays span { font-size: 12px; color: var(--muted); font-weight: 700; padding-bottom: 4px; }
+  .web-cal-cell { aspect-ratio: 1 / 1; border-radius: 999px; border: none; background: transparent; color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 40px; padding: 2px; transition: background .12s; }
+  .web-cal-cell:hover { background: rgba(255,255,255,0.08); }
+  .web-cal-cell.empty { cursor: default; pointer-events: none; }
+  .web-cal-cell.today { border: 1.5px solid var(--primary); font-weight: 800; background: rgba(232,160,172,0.18); }
+  .web-cal-cell.has-holiday { background: rgba(229,107,130,0.18); color: #E56B82; font-weight: 800; }
+  .web-cal-cell.has-event:not(.has-holiday):not(.selected) { background: rgba(232,160,172,0.14); font-weight: 700; }
+  .web-cal-cell.selected { background: var(--primary) !important; color: #fff !important; font-weight: 800; border-color: var(--primary); }
+  .web-cal-dots { display: flex; gap: 3px; height: 5px; align-items: center; justify-content: center; }
+  .web-cal-dot { width: 5px; height: 5px; border-radius: 999px; display: inline-block; }
+  .web-cal-dot.holiday { background: #E56B82; }
+  .web-cal-dot.event { background: var(--primary); }
+  .web-cal-cell.selected .web-cal-dot { background: #fff; }
+  .web-cal-day-box { background: var(--surface-var); border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .web-hol-item { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .web-hol-item.is-today { border-color: var(--primary); background: rgba(232,160,172,0.16); }
   .lightbox { position: fixed; inset: 0; width: 100vw; height: 100dvh; background: #000; display: flex; align-items: center; justify-content: center; padding: 0; margin: 0; z-index: 1000; overflow: hidden; }
   .lightbox-stage { position: relative; width: 100vw; height: 100dvh; display: flex; align-items: center; justify-content: center; touch-action: none; overflow: hidden; }
   .lightbox img, .lightbox video { width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; border-radius: 0; object-fit: contain; transform-origin: center center; transition: transform .22s cubic-bezier(0.2, 0.0, 0.0, 1.0); cursor: zoom-in; touch-action: none; user-select: none; will-change: transform; }
@@ -3017,6 +3215,196 @@ class LocalWebPortalServer(
   @media (max-width: 520px) {
     body { padding: 6px; }
   }
+  /* Full-screen Voice & Video Call Overlay (matches Android VoiceCallOverlay) */
+  .web-call-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2600;
+    background: color-mix(in srgb, var(--bg) 98%, #000);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    user-select: none;
+  }
+  .web-call-overlay.hidden { display: none !important; }
+  .web-call-remote-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    z-index: 1;
+  }
+  .web-call-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.22);
+    z-index: 2;
+    pointer-events: none;
+  }
+  .web-call-pip {
+    position: absolute;
+    top: max(18px, env(safe-area-inset-top));
+    inset-inline-end: max(18px, env(safe-area-inset-right));
+    width: 112px;
+    height: 152px;
+    border-radius: 18px;
+    border: 2px solid var(--primary);
+    background: #000;
+    overflow: hidden;
+    z-index: 5;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.45);
+  }
+  .web-call-pip video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .web-call-pip video.mirrored { transform: scaleX(-1); }
+  .web-call-hud {
+    position: relative;
+    z-index: 4;
+    width: 100%;
+    height: 100%;
+    max-width: 680px;
+    padding: 32px 24px max(28px, env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    box-sizing: border-box;
+  }
+  .web-call-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+  }
+  .web-call-avatar {
+    width: 128px;
+    height: 128px;
+    border-radius: 50%;
+    background: var(--primary-container);
+    border: 4px solid #f472b6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-size: 46px;
+    font-weight: 800;
+    color: var(--primary);
+    box-shadow: 0 14px 34px rgba(0,0,0,0.28);
+  }
+  .web-call-avatar.online { border-color: #22c55e; }
+  .web-call-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .web-call-name {
+    font-size: 28px;
+    font-weight: 800;
+    color: var(--primary);
+    margin: 6px 0 0;
+  }
+  .web-call-status {
+    font-size: 16px;
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .web-call-timer {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.5px;
+  }
+  .web-call-top-badge {
+    align-self: flex-start;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 6;
+  }
+  .web-call-name-chip {
+    background: rgba(0,0,0,0.52);
+    color: #fff;
+    border-radius: 16px;
+    padding: 8px 14px;
+    font-weight: 700;
+    font-size: 15px;
+  }
+  .web-call-share-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-radius: 20px;
+    background: var(--primary-container);
+    color: var(--primary);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .web-call-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    transition: opacity 0.2s ease;
+  }
+  .web-call-controls.hud-hidden { opacity: 0; pointer-events: none; }
+  .web-call-sec-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .web-call-sec-btn {
+    width: 54px;
+    height: 54px;
+    min-width: 54px;
+    min-height: 54px;
+    border-radius: 50%;
+    border: none;
+    background: color-mix(in srgb, var(--surface-var) 92%, transparent);
+    color: var(--text);
+    font-size: 22px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.20);
+  }
+  .web-call-sec-btn.active {
+    background: var(--primary-container);
+    color: var(--primary);
+    outline: 2px solid var(--primary);
+  }
+  .web-call-main-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+  }
+  .web-call-round-btn {
+    width: 72px;
+    height: 72px;
+    min-width: 72px;
+    min-height: 72px;
+    border-radius: 50%;
+    border: none;
+    color: #fff;
+    font-size: 28px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.34);
+  }
+  .web-call-answer { background: #22c55e; }
+  .web-call-end { background: #e11d48; }
+  .call-action-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -3150,6 +3538,8 @@ class LocalWebPortalServer(
             <div id="waHeadMsg" class="wa-status wa-status-msg"></div>
           </div>
           <div class="wa-head-actions">
+            <button id="chatVideoCallBtn" class="wa-icon" data-ico="📹" title="📹" type="button"></button>
+            <button id="chatVoiceCallBtn" class="wa-icon" data-ico="📞" title="📞" type="button"></button>
             <button id="chatFavOnlyBtn" class="wa-icon" data-ico="★" title="★" type="button"></button>
             <button id="chatSelectModeBtn" class="wa-icon" data-ico="☑" title="☑" type="button"></button>
           </div>
@@ -3207,6 +3597,8 @@ class LocalWebPortalServer(
         <div class="row-wrap" style="justify-content:space-between;margin-bottom:10px;">
           <h3 id="callsHeading" style="margin:0;">📞 سجل المكالمات</h3>
           <div class="row-wrap">
+            <button id="callsVoiceCallBtn" class="btn btn-sm" type="button">📞 مكالمة صوتية</button>
+            <button id="callsVideoCallBtn" class="btn btn-sm" type="button">📹 مكالمة فيديو</button>
             <button id="callsSelectAllBtn" class="btn-outline btn-sm" type="button">تحديد الكل</button>
             <button id="callsDeleteSelectedBtn" class="btn-outline btn-sm" type="button">🗑️ حذف المحدد</button>
           </div>
@@ -3308,11 +3700,19 @@ class LocalWebPortalServer(
             <button type="submit" class="btn" id="saveCalBtn">إضافة للتقويم</button>
           </form>
           <div id="calendarRightCol" class="stack">
-            <div class="card">
-              <h4 id="calHolidayHeading">🎉 الأعياد والمناسبات المصرية</h4>
-              <div id="calHolidayChips" class="chip-row" style="margin-bottom:8px;"></div>
-              <div id="calHolidayList" class="stack"></div>
+            <div id="webCalCard" class="web-cal-card">
+              <div class="web-cal-top">
+                <button id="webCalHolidaysBtn" type="button" class="web-cal-holidays-btn">🎉 الأعياد الرسمية</button>
+              </div>
+              <div class="web-cal-nav">
+                <button id="webCalPrevBtn" type="button" class="btn-outline btn-sm" style="border-radius:999px;min-width:44px;min-height:44px;">‹</button>
+                <span id="webCalMonthTitle" class="web-cal-month-title"></span>
+                <button id="webCalNextBtn" type="button" class="btn-outline btn-sm" style="border-radius:999px;min-width:44px;min-height:44px;">›</button>
+              </div>
+              <div id="webCalWeekdays" class="web-cal-weekdays"></div>
+              <div id="webCalGrid" class="web-cal-grid"></div>
             </div>
+            <div id="webCalSelectedDayBox" class="web-cal-day-box hidden"></div>
             <div id="calendarList" class="stack"></div>
           </div>
         </div>
@@ -3439,7 +3839,7 @@ class LocalWebPortalServer(
             <button class="btn-cancel-pill btn-sm settings-back-hub" type="button">← الإعدادات</button>
             <h3 id="subSoundsHeading" style="margin:0;">🎵 أصوات التطبيق والموسيقى</h3>
           </div>
-          <label class="settings-switch-pill"><span id="setSoundEffectsLbl">المؤثرات الصوتية</span><input id="setSoundEffects" type="checkbox" checked></label>
+          <label class="settings-switch-pill"><span id="setSoundEffectsLbl">المؤثرات الصوتية</span><input id="setSoundEffects" type="checkbox"></label>
           <label class="settings-switch-pill"><span id="setAppMusicLbl">موسيقى التطبيق</span><input id="setAppMusic" type="checkbox"></label>
           <button type="button" class="settings-pill-btn primary" id="saveSoundsSettingsBtn">حفظ الأصوات والموسيقى</button>
         </div>
@@ -3577,8 +3977,63 @@ class LocalWebPortalServer(
     <h2 id="personPopupName" style="margin-bottom:4px;"></h2>
     <div id="personPopupMeta" class="row-wrap" style="justify-content:center;margin:8px 0;"></div>
     <div id="personPopupDetails" class="stack" style="text-align:start;margin:10px 0;"></div>
-    <div class="modal-footer-spaced" style="justify-content:center;">
+    <div class="modal-footer-spaced" style="justify-content:center;flex-direction:column;gap:8px;">
+      <div id="personPopupCallRow" class="row-wrap hidden" style="width:100%;justify-content:center;">
+        <button id="personPopupVoiceCallBtn" class="btn btn-sm" type="button" style="flex:1;">📞 مكالمة صوتية</button>
+        <button id="personPopupVideoCallBtn" class="btn btn-sm" type="button" style="flex:1;">📹 مكالمة فيديو</button>
+      </div>
       <button id="personProfileCloseBtn" class="btn-cancel-pill" type="button" style="width:100%;">إغلاق</button>
+    </div>
+  </div>
+</div>
+
+<div id="webCallOverlay" class="web-call-overlay hidden" role="dialog" aria-modal="true">
+  <img id="webCallRemoteVideo" class="web-call-remote-img hidden" alt="">
+  <div id="webCallRemoteScrim" class="web-call-scrim hidden"></div>
+  <div id="webCallLocalPip" class="web-call-pip hidden">
+    <video id="webCallLocalVideo" autoplay playsinline muted class="mirrored"></video>
+  </div>
+  <div class="web-call-hud">
+    <div id="webCallTopBadge" class="web-call-top-badge hidden">
+      <div id="webCallTopNameChip" class="web-call-name-chip hidden"></div>
+      <div id="webCallTopSharePill" class="web-call-share-pill hidden">
+        <span id="webCallTopShareTxt">مشاركة الشاشة نشطة</span>
+        <button id="webCallTopStopShareBtn" class="btn-outline btn-sm" type="button">إيقاف</button>
+      </div>
+    </div>
+    <div id="webCallCenter" class="web-call-center">
+      <div id="webCallAvatar" class="web-call-avatar">♡</div>
+      <div id="webCallName" class="web-call-name"></div>
+      <div id="webCallStatus" class="web-call-status"></div>
+      <div id="webCallTimer" class="web-call-timer hidden">00:00</div>
+      <div id="webCallSharePill" class="web-call-share-pill hidden">
+        <span id="webCallShareTxt">مشاركة الشاشة نشطة</span>
+        <button id="webCallStopShareBtn" class="btn-outline btn-sm" type="button">إيقاف</button>
+      </div>
+    </div>
+    <div id="webCallControls" class="web-call-controls">
+      <div id="webCallSecRow" class="web-call-sec-row hidden">
+        <button id="webCallMuteBtn" class="web-call-sec-btn" type="button" aria-label="Mute">🎤</button>
+        <button id="webCallSpeakerBtn" class="web-call-sec-btn" type="button" aria-label="Speaker">🔊</button>
+        <button id="webCallVideoBtn" class="web-call-sec-btn" type="button" aria-label="Video">📹</button>
+        <button id="webCallScreenBtn" class="web-call-sec-btn" type="button" aria-label="Screen Share">🖥️</button>
+        <button id="webCallSwitchCamBtn" class="web-call-sec-btn hidden" type="button" aria-label="Switch Camera">🔄</button>
+      </div>
+      <div class="web-call-main-row">
+        <button id="webCallAnswerBtn" class="web-call-round-btn web-call-answer hidden" type="button" aria-label="Answer">📞</button>
+        <button id="webCallEndBtn" class="web-call-round-btn web-call-end" type="button" aria-label="End">✕</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="webScreenShareConfirmModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card" style="max-width:400px;">
+    <h3 id="webScreenConfirmTitle" style="margin-top:0;">مشاركة الشاشة</h3>
+    <p id="webScreenConfirmBody"></p>
+    <div class="modal-footer-spaced">
+      <button id="webScreenConfirmCancelBtn" class="btn-cancel-pill" type="button">إلغاء</button>
+      <button id="webScreenConfirmOkBtn" class="btn btn-pill" type="button">مشاركة الشاشة</button>
     </div>
   </div>
 </div>
@@ -3919,6 +4374,17 @@ class LocalWebPortalServer(
   </div>
 </div>
 
+<div id="webHolidaysModal" class="web-modal-backdrop top-modal hidden">
+  <div class="web-modal-card stack" style="max-width:460px; width:92%; max-height:82vh;">
+    <h3 id="webHolidaysModalTitle" style="margin:0; text-align:center;">🎉 الأعياد الرسمية</h3>
+    <div id="webHolidaysModalChips" class="chip-row" style="justify-content:center;"></div>
+    <div id="webHolidaysModalList" class="stack" style="overflow-y:auto; max-height:54vh; padding-inline-end:2px;"></div>
+    <div class="row-wrap" style="justify-content:center; margin-top:4px;">
+      <button id="webHolidaysModalCloseBtn" type="button" class="btn-cancel-pill btn-sm">إغلاق</button>
+    </div>
+  </div>
+</div>
+
 <audio id="webAppMusicAudio" loop preload="none" style="display:none;"></audio>
 
 <div id="heartToast" class="heart-toast hidden"></div>
@@ -3958,6 +4424,12 @@ class LocalWebPortalServer(
   const selectedPickStoryIds = new Set();
   let chooseAlbumCallback = null;
   let notesSelectMode = false;
+  const _webNow = new Date();
+  let webCalYear = _webNow.getFullYear();
+  let webCalMonth = _webNow.getMonth();
+  let webCalSelectedIso = null;
+  const webCalYearHolidaysCache = {};
+  let lastCalState = null;
   const selectedNoteIds = new Set();
   let lettersSelectMode = false;
   const selectedLetterIds = new Set();
@@ -4097,38 +4569,164 @@ class LocalWebPortalServer(
     }
   });
 
+  let webSfxBus = null;
+  function getWebSfxBus() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!webAudioCtx) webAudioCtx = new AC();
+    if (webAudioCtx.state === 'suspended') webAudioCtx.resume().catch(() => {});
+    if (!webSfxBus || webSfxBus.ctx !== webAudioCtx) {
+      const input = webAudioCtx.createGain();
+      input.gain.value = 0.88;
+      const lp = webAudioCtx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 3400;
+      lp.Q.value = 0.7;
+
+      const delay = webAudioCtx.createDelay(1.0);
+      delay.delayTime.value = 0.135;
+      const fb = webAudioCtx.createGain();
+      fb.gain.value = 0.24;
+      const echoLp = webAudioCtx.createBiquadFilter();
+      echoLp.type = 'lowpass';
+      echoLp.frequency.value = 2100;
+      const wet = webAudioCtx.createGain();
+      wet.gain.value = 0.22;
+
+      input.connect(lp);
+      lp.connect(webAudioCtx.destination);
+      lp.connect(delay);
+      delay.connect(echoLp);
+      echoLp.connect(fb);
+      fb.connect(delay);
+      echoLp.connect(wet);
+      wet.connect(webAudioCtx.destination);
+      webSfxBus = { ctx: webAudioCtx, input };
+    }
+    return webSfxBus;
+  }
+
   function playWebSound(kind) {
-    if (lastSnapshot && lastSnapshot.soundEffectsEnabled === false) return;
+    if (!lastSnapshot || !lastSnapshot.soundEffectsEnabled) return;
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!webAudioCtx) webAudioCtx = new AC();
-      if (webAudioCtx.state === 'suspended') webAudioCtx.resume().catch(() => {});
-      const now = webAudioCtx.currentTime;
-      const tone = (freq, start, dur, vol, type = 'sine') => {
-        const osc = webAudioCtx.createOscillator();
-        const gain = webAudioCtx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, now + start);
-        gain.gain.setValueAtTime(0.0001, now + start);
-        gain.gain.exponentialRampToValueAtTime(vol, now + start + 0.014);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
-        osc.connect(gain);
-        gain.connect(webAudioCtx.destination);
-        osc.start(now + start);
-        osc.stop(now + start + dur + 0.02);
+      const bus = getWebSfxBus();
+      if (!bus) return;
+      const ctx = bus.ctx;
+      const now = ctx.currentTime;
+      const note = (freq, start, dur, vol, voice = 'harp', endFreq = null) => {
+        const t0 = now + start;
+        const t1 = t0 + dur;
+        const env = ctx.createGain();
+        const atk = voice === 'breath' ? 0.048 : (voice === 'heartbeat' ? 0.024 : 0.018);
+        env.gain.setValueAtTime(0.0001, t0);
+        env.gain.linearRampToValueAtTime(vol, t0 + atk);
+        env.gain.exponentialRampToValueAtTime(0.0001, t1);
+        env.connect(bus.input);
+
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+        if (endFreq !== null && endFreq !== freq) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), t1);
+        }
+        osc.connect(env);
+        osc.start(t0);
+        osc.stop(t1 + 0.03);
+
+        if (voice === 'harp' || voice === 'musicbox') {
+          const ov = ctx.createOscillator();
+          const ovG = ctx.createGain();
+          ov.type = 'sine';
+          ov.frequency.setValueAtTime(freq * 2, t0);
+          ovG.gain.setValueAtTime(0.0001, t0);
+          ovG.gain.linearRampToValueAtTime(vol * (voice === 'musicbox' ? 0.16 : 0.18), t0 + 0.014);
+          ovG.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * (voice === 'musicbox' ? 0.78 : 0.58));
+          ov.connect(ovG);
+          ovG.connect(bus.input);
+          ov.start(t0);
+          ov.stop(t1 + 0.02);
+
+          const sh = ctx.createOscillator();
+          const shG = ctx.createGain();
+          sh.type = 'sine';
+          sh.frequency.setValueAtTime(freq * (voice === 'musicbox' ? 1.0032 : 1.0024), t0);
+          shG.gain.setValueAtTime(0.0001, t0);
+          shG.gain.linearRampToValueAtTime(vol * 0.12, t0 + atk + 0.008);
+          shG.gain.exponentialRampToValueAtTime(0.0001, t1);
+          sh.connect(shG);
+          shG.connect(bus.input);
+          sh.start(t0);
+          sh.stop(t1 + 0.03);
+        }
       };
-      if (kind === 'tap') { tone(620, 0, 0.085, 0.20, 'triangle'); tone(1240, 0, 0.045, 0.07, 'sine'); }
-      else if (kind === 'tab') { tone(520, 0, 0.085, 0.16, 'sine'); tone(680, 0.045, 0.09, 0.15, 'sine'); }
-      else if (kind === 'send') { tone(523, 0, 0.09, 0.22, 'sine'); tone(784, 0.055, 0.13, 0.21, 'sine'); }
-      else if (kind === 'receive') { tone(587, 0, 0.11, 0.22, 'sine'); tone(880, 0.085, 0.17, 0.22, 'sine'); }
-      else if (kind === 'read') { tone(880, 0, 0.08, 0.18, 'sine'); tone(1175, 0.065, 0.15, 0.19, 'sine'); }
-      else if (kind === 'heart') { tone(165, 0, 0.12, 0.24, 'sine'); tone(523, 0.09, 0.14, 0.22, 'sine'); tone(659, 0.16, 0.16, 0.22, 'sine'); tone(784, 0.23, 0.26, 0.23, 'sine'); }
-      else if (kind === 'heart_curtain') { tone(392, 0, 0.20, 0.18, 'sine'); tone(523, 0.09, 0.22, 0.20, 'sine'); tone(659, 0.19, 0.26, 0.20, 'sine'); tone(784, 0.30, 0.32, 0.19, 'sine'); }
-      else if (kind === 'floating_hearts') { tone(587, 0, 0.12, 0.17, 'sine'); tone(740, 0.08, 0.14, 0.18, 'sine'); tone(880, 0.16, 0.16, 0.18, 'sine'); tone(1175, 0.24, 0.22, 0.16, 'sine'); }
-      else if (kind === 'letter') { tone(523, 0, 0.16, 0.21, 'triangle'); tone(659, 0.11, 0.16, 0.21, 'triangle'); tone(784, 0.22, 0.28, 0.22, 'sine'); }
-      else if (kind === 'save') { tone(620, 0, 0.10, 0.20, 'sine'); tone(930, 0.075, 0.19, 0.21, 'sine'); }
-      else if (kind === 'swipe') { tone(490, 0, 0.085, 0.16, 'triangle'); }
+
+      if (kind === 'tap') {
+        note(698.46, 0, 0.20, 0.14, 'musicbox');
+        note(1046.50, 0.018, 0.17, 0.06, 'musicbox');
+      } else if (kind === 'tab') {
+        note(523.25, 0, 0.24, 0.11, 'breath');
+        note(783.99, 0.075, 0.29, 0.13, 'harp');
+      } else if (kind === 'send') {
+        note(349.23, 0, 0.28, 0.13, 'harp');
+        note(440.00, 0.065, 0.32, 0.15, 'harp');
+        note(523.25, 0.13, 0.42, 0.16, 'musicbox');
+      } else if (kind === 'receive') {
+        note(440.00, 0, 0.32, 0.14, 'harp');
+        note(523.25, 0.085, 0.36, 0.16, 'musicbox');
+        note(659.25, 0.18, 0.50, 0.17, 'musicbox');
+      } else if (kind === 'read') {
+        note(1046.50, 0, 0.24, 0.10, 'musicbox');
+        note(1318.51, 0.085, 0.34, 0.11, 'musicbox');
+      } else if (kind === 'heart') {
+        note(128.0, 0, 0.16, 0.24, 'heartbeat', 72.0);
+        note(152.0, 0.145, 0.18, 0.21, 'heartbeat', 82.0);
+        note(349.23, 0.09, 0.44, 0.12, 'harp');
+        note(440.00, 0.17, 0.46, 0.13, 'harp');
+        note(523.25, 0.25, 0.52, 0.14, 'musicbox');
+        note(659.25, 0.34, 0.58, 0.15, 'musicbox');
+        note(783.99, 0.43, 0.64, 0.13, 'musicbox');
+      } else if (kind === 'heart_curtain') {
+        note(261.63, 0, 0.50, 0.11, 'harp');
+        note(349.23, 0.075, 0.50, 0.12, 'harp');
+        note(440.00, 0.15, 0.52, 0.13, 'harp');
+        note(523.25, 0.23, 0.54, 0.14, 'musicbox');
+        note(659.25, 0.31, 0.58, 0.15, 'musicbox');
+        note(783.99, 0.39, 0.62, 0.13, 'musicbox');
+        note(880.00, 0.47, 0.70, 0.12, 'musicbox');
+      } else if (kind === 'floating_hearts') {
+        note(392.00, 0, 0.36, 0.12, 'harp');
+        note(493.88, 0.085, 0.38, 0.13, 'harp');
+        note(587.33, 0.17, 0.42, 0.14, 'musicbox');
+        note(739.99, 0.255, 0.46, 0.15, 'musicbox');
+        note(880.00, 0.34, 0.54, 0.13, 'musicbox');
+        note(987.77, 0.43, 0.62, 0.11, 'musicbox');
+      } else if (kind === 'letter') {
+        note(220.00, 0, 0.66, 0.11, 'breath');
+        note(329.63, 0.04, 0.50, 0.13, 'harp');
+        note(440.00, 0.14, 0.52, 0.14, 'harp');
+        note(554.37, 0.24, 0.56, 0.15, 'musicbox');
+        note(659.25, 0.34, 0.62, 0.16, 'musicbox');
+        note(830.61, 0.46, 0.76, 0.13, 'musicbox');
+      } else if (kind === 'save') {
+        note(440.00, 0, 0.28, 0.13, 'harp');
+        note(554.37, 0.07, 0.32, 0.14, 'harp');
+        note(659.25, 0.14, 0.38, 0.15, 'musicbox');
+        note(880.00, 0.22, 0.52, 0.15, 'musicbox');
+      } else if (kind === 'swipe') {
+        note(329.63, 0, 0.22, 0.12, 'breath', 493.88);
+        note(659.25, 0.055, 0.24, 0.07, 'musicbox');
+      } else if (kind === 'notification') {
+        note(392.00, 0, 0.34, 0.13, 'harp');
+        note(587.33, 0.09, 0.38, 0.15, 'musicbox');
+        note(739.99, 0.18, 0.44, 0.15, 'musicbox');
+        note(880.00, 0.27, 0.58, 0.13, 'musicbox');
+      } else if (kind === 'call') {
+        note(349.23, 0, 0.46, 0.13, 'harp');
+        note(440.00, 0.11, 0.48, 0.14, 'harp');
+        note(523.25, 0.22, 0.52, 0.15, 'musicbox');
+        note(659.25, 0.33, 0.58, 0.15, 'musicbox');
+        note(1046.50, 0.45, 0.74, 0.12, 'musicbox');
+      }
     } catch (_) {}
   }
 
@@ -4172,7 +4770,14 @@ class LocalWebPortalServer(
     document.getElementById('homeCoversEmptyNote').textContent = ar
       ? 'الشاشة الرئيسية مشتركة بينكما — ارفع صور الغلاف من التطبيق لتظهر هنا كاملة.'
       : 'This Home screen is shared — add cover photos from the app to browse them here.';
-    document.getElementById('calHolidayHeading').textContent = ar ? '🎉 الأعياد والمناسبات المصرية' : '🎉 Egyptian Holidays & Occasions';
+    const calHolBtn = document.getElementById('webCalHolidaysBtn');
+    if (calHolBtn) calHolBtn.textContent = ar ? '🎉 الأعياد الرسمية' : '🎉 Official Holidays';
+    const calPrevEl = document.getElementById('webCalPrevBtn');
+    if (calPrevEl) calPrevEl.textContent = ar ? '›' : '‹';
+    const calNextEl = document.getElementById('webCalNextBtn');
+    if (calNextEl) calNextEl.textContent = ar ? '‹' : '›';
+    const calHolClose = document.getElementById('webHolidaysModalCloseBtn');
+    if (calHolClose) calHolClose.textContent = ar ? 'إغلاق' : 'Close';
     document.getElementById('myAvatar').setAttribute('title', ar ? 'بياناتي' : 'My Info');
     document.getElementById('partnerAvatar').setAttribute('title', ar ? 'بيانات الشريك' : 'Partner Info');
     document.getElementById('tabBtnHome').textContent = ar ? 'الرئيسية' : 'Home';
@@ -4203,9 +4808,17 @@ class LocalWebPortalServer(
     document.getElementById('viewPartnerProfileBtn').textContent = ar ? '💞 بيانات شريكي' : '💞 Partner Details';
     document.getElementById('openSettingsHubBtn').textContent = ar ? '⚙️ الإعدادات' : '⚙️ Settings';
     document.getElementById('callsHeading').textContent = ar ? '📞 سجل المكالمات' : '📞 Call Logs';
+    document.getElementById('callsVoiceCallBtn').textContent = ar ? '📞 مكالمة صوتية' : '📞 Voice Call';
+    document.getElementById('callsVideoCallBtn').textContent = ar ? '📹 مكالمة فيديو' : '📹 Video Call';
     document.getElementById('callsSelectAllBtn').textContent = ar ? 'تحديد الكل' : 'Select All';
     document.getElementById('callsDeleteSelectedBtn').textContent = ar ? '🗑️ حذف المحدد' : '🗑️ Delete Selected';
     document.getElementById('callsEmptyNote').textContent = ar ? 'مفيش مكالمات مسجلة لسه' : 'No call history yet';
+    document.getElementById('personPopupVoiceCallBtn').textContent = ar ? '📞 مكالمة صوتية' : '📞 Voice Call';
+    document.getElementById('personPopupVideoCallBtn').textContent = ar ? '📹 مكالمة فيديو' : '📹 Video Call';
+    document.getElementById('webCallStopShareBtn').textContent = ar ? 'إيقاف' : 'Stop';
+    document.getElementById('webCallTopStopShareBtn').textContent = ar ? 'إيقاف' : 'Stop';
+    document.getElementById('chatVoiceCallBtn').title = ar ? 'مكالمة صوتية' : 'Voice Call';
+    document.getElementById('chatVideoCallBtn').title = ar ? 'مكالمة فيديو' : 'Video Call';
     document.getElementById('homeCoverDownloadBtn').textContent = ar ? '⬇️ حفظ الصورة' : '⬇️ Save Photo';
     document.getElementById('chatSearchInput').placeholder = ar ? 'ابحث في الرسايل...' : 'Search messages...';
     document.getElementById('chatEditInput').placeholder = ar ? 'تعديل الرسالة...' : 'Edit message...';
@@ -4541,6 +5154,10 @@ class LocalWebPortalServer(
       dRow.style.width = '100%';
       dRow.textContent = rowTxt;
       detBox.appendChild(dRow);
+    }
+    const callRow = document.getElementById('personPopupCallRow');
+    if (callRow) {
+      callRow.classList.toggle('hidden', !isPartner);
     }
     personProfileModal.classList.remove('hidden');
   }
@@ -5236,6 +5853,7 @@ class LocalWebPortalServer(
       renderNotifications(d);
       renderProfileSummary(d);
       renderChat(d);
+      if (d.call) syncWebCallState(d.call);
       renderCalls(d);
       renderMemories(d);
       renderNotes(d);
@@ -5373,7 +5991,7 @@ class LocalWebPortalServer(
       document.getElementById('setNotifyHeart').checked = !!d.alertSettings.notifyHeartPulse;
       document.getElementById('setLoginAlert').checked = !!d.alertSettings.loginAlertEnabled;
       document.getElementById('setPreviewDayNotif').checked = !!d.alertSettings.previewDayCountInNotif;
-      const soundEffectsOn = d.alertSettings.soundEffectsEnabled !== false;
+      const soundEffectsOn = d.alertSettings.soundEffectsEnabled === true;
       document.getElementById('setSoundEffects').checked = soundEffectsOn;
       const musicEnabled = !!(d.alertSettings.appMusicEnabled);
       const musicTrack = d.alertSettings.appMusicTrack || 'DEFAULT';
@@ -5815,6 +6433,23 @@ class LocalWebPortalServer(
         const p = document.createElement('p');
         p.textContent = ln;
         extras.push(p);
+      }
+      if (isPartner) {
+        const callRow = document.createElement('div');
+        callRow.className = 'call-action-row';
+        const vcBtn = document.createElement('button');
+        vcBtn.type = 'button';
+        vcBtn.className = 'btn btn-sm';
+        vcBtn.textContent = isArabic ? '📞 مكالمة صوتية' : '📞 Voice Call';
+        vcBtn.onclick = (ev) => { ev.stopPropagation(); startWebCall(false); };
+        const vidBtn = document.createElement('button');
+        vidBtn.type = 'button';
+        vidBtn.className = 'btn btn-sm';
+        vidBtn.textContent = isArabic ? '📹 مكالمة فيديو' : '📹 Video Call';
+        vidBtn.onclick = (ev) => { ev.stopPropagation(); startWebCall(true); };
+        callRow.appendChild(vcBtn);
+        callRow.appendChild(vidBtn);
+        extras.push(callRow);
       }
       const card = makeInfoCard(person.name, [], extras);
       card.style.cursor = 'pointer';
@@ -6412,7 +7047,14 @@ class LocalWebPortalServer(
           }
         });
       };
+      const cbBtn = document.createElement('button');
+      cbBtn.type = 'button';
+      cbBtn.className = 'btn-outline btn-sm';
+      cbBtn.textContent = c.callKind === 'VIDEO' ? '📹' : '📞';
+      cbBtn.title = c.callKind === 'VIDEO' ? (isArabic ? 'مكالمة فيديو' : 'Video Call') : (isArabic ? 'مكالمة صوتية' : 'Voice Call');
+      cbBtn.onclick = () => startWebCall(c.callKind === 'VIDEO');
       acts.appendChild(chk);
+      acts.appendChild(cbBtn);
       acts.appendChild(delBtn);
       list.appendChild(makeInfoCard(icon + ' ' + outcomeTxt + ' (' + dir + ')', [c.dateGroupText || c.timeText], [acts]));
     }
@@ -6837,39 +7479,259 @@ class LocalWebPortalServer(
     }
   }
 
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function toIsoDate(y, mZero, d) {
+    return y + '-' + pad2(mZero + 1) + '-' + pad2(d);
+  }
+
+  function getTodayIso() {
+    const t = new Date();
+    return toIsoDate(t.getFullYear(), t.getMonth(), t.getDate());
+  }
+
+  function getHolidaysForYearWeb(d, year) {
+    if (webCalYearHolidaysCache[year]) return webCalYearHolidaysCache[year];
+    const fromState = (d && d.holidays ? d.holidays : []).filter(h => {
+      if (typeof h.year === 'number') return h.year === year;
+      return h.isoDate && h.isoDate.indexOf(String(year) + '-') === 0;
+    });
+    return fromState;
+  }
+
+  async function ensureWebYearHolidays(year) {
+    if (webCalYearHolidaysCache[year]) return webCalYearHolidaysCache[year];
+    try {
+      const res = await apiFetch('/api/calendar/holidays-year?year=' + encodeURIComponent(String(year)));
+      const data = await res.json();
+      if (Array.isArray(data.holidays)) {
+        webCalYearHolidaysCache[year] = data.holidays;
+      }
+    } catch (_) {}
+    return getHolidaysForYearWeb(lastCalState, year);
+  }
+
+  function renderWebHolidaysModal(d) {
+    const titleEl = document.getElementById('webHolidaysModalTitle');
+    if (titleEl) {
+      titleEl.textContent = (isArabic ? '🎉 الأعياد الرسمية — ' : '🎉 Official Holidays — ') + webCalYear;
+    }
+    const chipsBox = document.getElementById('webHolidaysModalChips');
+    if (chipsBox) {
+      chipsBox.textContent = '';
+      const activeCodes = new Set((d && d.holidayCountries) || []);
+      for (const opt of ((d && d.availableHolidayCountries) || [])) {
+        const active = activeCodes.has(opt.code);
+        const cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = active ? 'btn btn-sm' : 'btn-outline btn-sm';
+        cBtn.style.borderRadius = '999px';
+        cBtn.textContent = (active ? '✓ ' : '') + (isArabic ? opt.nameAr : opt.nameEn);
+        cBtn.onclick = async () => {
+          await apiFetch('/api/calendar/holidays', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ countryCode: opt.code })
+          });
+          Object.keys(webCalYearHolidaysCache).forEach(k => delete webCalYearHolidaysCache[k]);
+          await refreshState();
+          await ensureWebYearHolidays(webCalYear);
+          renderWebHolidaysModal(lastCalState);
+        };
+        chipsBox.appendChild(cBtn);
+      }
+    }
+    const listBox = document.getElementById('webHolidaysModalList');
+    if (!listBox) return;
+    listBox.textContent = '';
+    const list = getHolidaysForYearWeb(d, webCalYear);
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.style.textAlign = 'center';
+      empty.style.color = 'var(--muted)';
+      empty.style.fontSize = '13px';
+      empty.textContent = isArabic ? 'فعّل مصر لعرض كل الأعياد الرسمية.' : 'Enable Egypt to view all official holidays.';
+      listBox.appendChild(empty);
+      return;
+    }
+    const todayIso = getTodayIso();
+    for (const h of list) {
+      const row = document.createElement('div');
+      row.className = 'web-hol-item' + (h.isoDate === todayIso ? ' is-today' : '');
+      const info = document.createElement('div');
+      info.className = 'stack';
+      info.style.gap = '2px';
+      const ttl = document.createElement('strong');
+      ttl.style.fontSize = '13.5px';
+      ttl.textContent = h.title;
+      const dt = document.createElement('span');
+      dt.style.fontSize = '12px';
+      dt.style.color = 'var(--muted)';
+      dt.textContent = h.dateText || h.isoDate || '';
+      info.appendChild(ttl);
+      info.appendChild(dt);
+      row.appendChild(info);
+      if (h.isoDate === todayIso) {
+        const badge = document.createElement('span');
+        badge.style.fontSize = '11px';
+        badge.style.fontWeight = '800';
+        badge.style.color = 'var(--primary)';
+        badge.textContent = isArabic ? 'اليوم' : 'Today';
+        row.appendChild(badge);
+      }
+      listBox.appendChild(row);
+    }
+  }
+
   function renderCalendar(d) {
-    const chipsBox = document.getElementById('calHolidayChips');
-    chipsBox.textContent = '';
-    const activeCodes = new Set(d.holidayCountries || []);
-    for (const opt of (d.availableHolidayCountries || [])) {
-      const active = activeCodes.has(opt.code);
-      const cBtn = document.createElement('button');
-      cBtn.type = 'button';
-      cBtn.className = active ? 'btn btn-sm' : 'btn-outline btn-sm';
-      cBtn.textContent = (active ? '✓ ' : '') + (isArabic ? opt.nameAr : opt.nameEn);
-      cBtn.onclick = async () => {
-        await apiFetch('/api/calendar/holidays', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ countryCode: opt.code })
-        });
-        await refreshState();
-      };
-      chipsBox.appendChild(cBtn);
+    lastCalState = d;
+    if (d && Array.isArray(d.holidays)) {
+      const grouped = {};
+      for (const h of d.holidays) {
+        const yr = typeof h.year === 'number' ? h.year : (h.isoDate ? parseInt(h.isoDate.slice(0, 4), 10) : 0);
+        if (yr) {
+          if (!grouped[yr]) grouped[yr] = [];
+          grouped[yr].push(h);
+        }
+      }
+      Object.keys(grouped).forEach(yr => { webCalYearHolidaysCache[yr] = grouped[yr]; });
     }
 
-    const holList = document.getElementById('calHolidayList');
-    holList.textContent = '';
-    for (const h of (d.holidays || []).slice(0, 6)) {
-      const row = document.createElement('div');
-      row.style.fontSize = '13px';
-      row.textContent = '🎉 ' + h.title + ' — ' + h.dateText + ' (' + h.countryCode + ')';
-      holList.appendChild(row);
+    const monthTitleEl = document.getElementById('webCalMonthTitle');
+    if (monthTitleEl) {
+      try {
+        monthTitleEl.textContent = new Date(Date.UTC(webCalYear, webCalMonth, 1)).toLocaleDateString(
+          isArabic ? 'ar-EG' : 'en-US',
+          { month: 'long', year: 'numeric', timeZone: 'UTC' }
+        );
+      } catch (_) {
+        monthTitleEl.textContent = webCalYear + '-' + pad2(webCalMonth + 1);
+      }
+    }
+
+    const weekEl = document.getElementById('webCalWeekdays');
+    if (weekEl) {
+      weekEl.textContent = '';
+      const days = isArabic ? ['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'] : ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+      for (const w of days) {
+        const sp = document.createElement('span');
+        sp.textContent = w;
+        weekEl.appendChild(sp);
+      }
+    }
+
+    const yearHolidays = getHolidaysForYearWeb(d, webCalYear);
+    const holidaysByIso = {};
+    for (const h of yearHolidays) {
+      if (!h.isoDate) continue;
+      if (!holidaysByIso[h.isoDate]) holidaysByIso[h.isoDate] = [];
+      holidaysByIso[h.isoDate].push(h);
+    }
+
+    const calItems = (d && d.calendar) || [];
+    const eventsByIso = {};
+    for (const c of calItems) {
+      const iso = c.isoDate || '';
+      if (!iso) continue;
+      if (!eventsByIso[iso]) eventsByIso[iso] = [];
+      eventsByIso[iso].push(c);
+    }
+
+    const gridEl = document.getElementById('webCalGrid');
+    if (gridEl) {
+      gridEl.textContent = '';
+      const firstUtc = new Date(Date.UTC(webCalYear, webCalMonth, 1));
+      const offset = firstUtc.getUTCDay();
+      const daysInMonth = new Date(Date.UTC(webCalYear, webCalMonth + 1, 0)).getUTCDate();
+      const todayIso = getTodayIso();
+
+      for (let i = 0; i < offset; i++) {
+        const blank = document.createElement('div');
+        blank.className = 'web-cal-cell empty';
+        gridEl.appendChild(blank);
+      }
+      for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+        const iso = toIsoDate(webCalYear, webCalMonth, dayNum);
+        const hasHol = !!(holidaysByIso[iso] && holidaysByIso[iso].length);
+        const hasEvt = !!(eventsByIso[iso] && eventsByIso[iso].length);
+        const isToday = iso === todayIso;
+        const isSel = webCalSelectedIso === iso;
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'web-cal-cell' +
+          (isToday ? ' today' : '') +
+          (hasHol ? ' has-holiday' : '') +
+          (hasEvt ? ' has-event' : '') +
+          (isSel ? ' selected' : '');
+        const numSpan = document.createElement('span');
+        numSpan.textContent = String(dayNum);
+        cell.appendChild(numSpan);
+        const dots = document.createElement('div');
+        dots.className = 'web-cal-dots';
+        if (hasEvt) {
+          const de = document.createElement('span');
+          de.className = 'web-cal-dot event';
+          dots.appendChild(de);
+        }
+        if (hasHol) {
+          const dh = document.createElement('span');
+          dh.className = 'web-cal-dot holiday';
+          dots.appendChild(dh);
+        }
+        cell.appendChild(dots);
+        cell.onclick = () => {
+          playWebSound('tap');
+          webCalSelectedIso = (webCalSelectedIso === iso) ? null : iso;
+          const calDateInput = document.getElementById('calDate');
+          if (calDateInput && webCalSelectedIso) calDateInput.value = webCalSelectedIso;
+          renderCalendar(lastCalState);
+        };
+        gridEl.appendChild(cell);
+      }
+    }
+
+    const selBox = document.getElementById('webCalSelectedDayBox');
+    if (selBox) {
+      const selHols = webCalSelectedIso ? (holidaysByIso[webCalSelectedIso] || []) : [];
+      const selSpecials = webCalSelectedIso
+        ? (eventsByIso[webCalSelectedIso] || []).filter(c => c.kind === 'SPECIAL_DAY')
+        : [];
+      if (webCalSelectedIso && (selHols.length || selSpecials.length)) {
+        selBox.classList.remove('hidden');
+        selBox.textContent = '';
+        const head = document.createElement('strong');
+        head.style.color = 'var(--primary)';
+        head.style.fontSize = '13.5px';
+        head.textContent = '📅 ' + webCalSelectedIso;
+        selBox.appendChild(head);
+        for (const h of selHols) {
+          const line = document.createElement('div');
+          line.style.color = '#E56B82';
+          line.style.fontSize = '13.5px';
+          line.style.fontWeight = '600';
+          line.textContent = '🎉 ' + h.title;
+          selBox.appendChild(line);
+        }
+        for (const sp of selSpecials) {
+          const line = document.createElement('div');
+          line.style.color = 'var(--primary)';
+          line.style.fontSize = '13.5px';
+          line.style.fontWeight = '600';
+          line.textContent = '💞 ' + sp.title;
+          selBox.appendChild(line);
+        }
+      } else {
+        selBox.classList.add('hidden');
+      }
     }
 
     const list = document.getElementById('calendarList');
+    if (!list) return;
     list.textContent = '';
-    for (const c of (d.calendar || [])) {
+    const filteredCal = webCalSelectedIso
+      ? calItems.filter(c => (c.isoDate || '') === webCalSelectedIso)
+      : calItems;
+    for (const c of filteredCal) {
       const acts = document.createElement('div');
       acts.className = 'row-wrap';
       if (c.kind === 'SPECIAL_DAY') {
@@ -6915,6 +7777,11 @@ class LocalWebPortalServer(
           [acts]
         )
       );
+    }
+
+    const holModal = document.getElementById('webHolidaysModal');
+    if (holModal && !holModal.classList.contains('hidden')) {
+      renderWebHolidaysModal(d);
     }
   }
 
@@ -9361,6 +10228,38 @@ class LocalWebPortalServer(
     await refreshState();
   });
 
+  const webCalPrevEl = document.getElementById('webCalPrevBtn');
+  if (webCalPrevEl) webCalPrevEl.addEventListener('click', async () => {
+    playWebSound('tap');
+    if (webCalMonth === 0) { webCalMonth = 11; webCalYear -= 1; } else { webCalMonth -= 1; }
+    webCalSelectedIso = null;
+    await ensureWebYearHolidays(webCalYear);
+    if (lastCalState) renderCalendar(lastCalState);
+  });
+  const webCalNextEl = document.getElementById('webCalNextBtn');
+  if (webCalNextEl) webCalNextEl.addEventListener('click', async () => {
+    playWebSound('tap');
+    if (webCalMonth === 11) { webCalMonth = 0; webCalYear += 1; } else { webCalMonth += 1; }
+    webCalSelectedIso = null;
+    await ensureWebYearHolidays(webCalYear);
+    if (lastCalState) renderCalendar(lastCalState);
+  });
+  const webCalHolBtnEl = document.getElementById('webCalHolidaysBtn');
+  if (webCalHolBtnEl) webCalHolBtnEl.addEventListener('click', async () => {
+    playWebSound('tap');
+    await ensureWebYearHolidays(webCalYear);
+    renderWebHolidaysModal(lastCalState);
+    document.getElementById('webHolidaysModal').classList.remove('hidden');
+  });
+  const webHolCloseEl = document.getElementById('webHolidaysModalCloseBtn');
+  if (webHolCloseEl) webHolCloseEl.addEventListener('click', () => {
+    document.getElementById('webHolidaysModal').classList.add('hidden');
+  });
+  const webHolModalEl = document.getElementById('webHolidaysModal');
+  if (webHolModalEl) webHolModalEl.addEventListener('click', (e) => {
+    if (e.target === webHolModalEl) webHolModalEl.classList.add('hidden');
+  });
+
   document.getElementById('letterForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const t = document.getElementById('letterTitleInput');
@@ -10135,6 +11034,680 @@ class LocalWebPortalServer(
     showToast(isArabic ? '✓ اتحفظت إعدادات التنبيهات' : '✓ Alert settings saved');
     await refreshState(true);
   });
+
+  // =========================================================
+  // Browser Voice & Video Calls (full parity with Android app)
+  // =========================================================
+  const webCallOverlay = document.getElementById('webCallOverlay');
+  const webCallRemoteVideo = document.getElementById('webCallRemoteVideo');
+  const webCallRemoteScrim = document.getElementById('webCallRemoteScrim');
+  const webCallLocalPip = document.getElementById('webCallLocalPip');
+  const webCallLocalVideo = document.getElementById('webCallLocalVideo');
+  const webCallTopBadge = document.getElementById('webCallTopBadge');
+  const webCallTopNameChip = document.getElementById('webCallTopNameChip');
+  const webCallTopSharePill = document.getElementById('webCallTopSharePill');
+  const webCallTopShareTxt = document.getElementById('webCallTopShareTxt');
+  const webCallCenter = document.getElementById('webCallCenter');
+  const webCallAvatar = document.getElementById('webCallAvatar');
+  const webCallName = document.getElementById('webCallName');
+  const webCallStatus = document.getElementById('webCallStatus');
+  const webCallTimer = document.getElementById('webCallTimer');
+  const webCallSharePill = document.getElementById('webCallSharePill');
+  const webCallShareTxt = document.getElementById('webCallShareTxt');
+  const webCallControls = document.getElementById('webCallControls');
+  const webCallSecRow = document.getElementById('webCallSecRow');
+  const webCallMuteBtn = document.getElementById('webCallMuteBtn');
+  const webCallSpeakerBtn = document.getElementById('webCallSpeakerBtn');
+  const webCallVideoBtn = document.getElementById('webCallVideoBtn');
+  const webCallScreenBtn = document.getElementById('webCallScreenBtn');
+  const webCallSwitchCamBtn = document.getElementById('webCallSwitchCamBtn');
+  const webCallAnswerBtn = document.getElementById('webCallAnswerBtn');
+  const webCallEndBtn = document.getElementById('webCallEndBtn');
+  const webScreenConfirmModal = document.getElementById('webScreenShareConfirmModal');
+
+  let webCallState = { status: 'IDLE' };
+  let webCallPollTimer = null;
+  let webCallTimerInterval = null;
+  let webCallHudVisible = true;
+  let webCallLastOfflineAt = 0;
+  let webCallLastEndedAt = 0;
+  let webCallAudioSeq = 0;
+  let webCallVideoSeq = 0;
+  let webCallOutAudioSeq = 0;
+  let webCallOutVideoSeq = 0;
+  let webCallRingTimer = null;
+  let webCallRingMode = 'NONE'; // NONE | RINGBACK | INCOMING
+  let webCallAudioCtx = null;
+  let webCallMicStream = null;
+  let webCallMicNode = null;
+  let webCallMicSource = null;
+  let webCallCamStream = null;
+  let webCallScreenStream = null;
+  let webCallVideoFrameTimer = null;
+  let webCallFacingFront = true;
+  let webCallNextPlayTime = 0;
+  let webCallPermWarned = false;
+  let webCallCamStarting = false;
+  let webCallMicStarting = false;
+  let webCallActiveLocalCam = false;
+  const webCallCanvas = document.createElement('canvas');
+
+  function formatCallDuration(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
+  }
+
+  function ensureWebCallAudioCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!webCallAudioCtx) webCallAudioCtx = new AC();
+    if (webCallAudioCtx.state === 'suspended') webCallAudioCtx.resume().catch(() => {});
+    return webCallAudioCtx;
+  }
+
+  function stopWebCallTones() {
+    if (webCallRingTimer) {
+      clearInterval(webCallRingTimer);
+      webCallRingTimer = null;
+    }
+    webCallRingMode = 'NONE';
+  }
+
+  function playWebRingbackBurst() {
+    try {
+      const ctx = ensureWebCallAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.14, now + 0.04);
+      g.gain.setValueAtTime(0.14, now + 0.82);
+      g.gain.linearRampToValueAtTime(0.0001, now + 0.90);
+      g.connect(ctx.destination);
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'sine'; o1.frequency.setValueAtTime(440, now);
+      o2.type = 'sine'; o2.frequency.setValueAtTime(480, now);
+      o1.connect(g); o2.connect(g);
+      o1.start(now); o2.start(now);
+      o1.stop(now + 0.94); o2.stop(now + 0.94);
+    } catch (_) {}
+  }
+
+  function playWebIncomingRingMelody() {
+    try {
+      const ctx = ensureWebCallAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99, 1046.50, 783.99];
+      notes.forEach((freq, idx) => {
+        const t0 = now + idx * 0.24;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.18, t0 + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.23);
+        g.connect(ctx.destination);
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(freq, t0);
+        o.connect(g);
+        o.start(t0);
+        o.stop(t0 + 0.25);
+      });
+    } catch (_) {}
+  }
+
+  function syncWebCallTones(c) {
+    let desired = 'NONE';
+    if (c.status === 'OUTGOING_RINGING' && c.isRingbackActive === true) desired = 'RINGBACK';
+    else if (c.status === 'INCOMING_RINGING') desired = 'INCOMING';
+    if (desired === webCallRingMode) return;
+    stopWebCallTones();
+    webCallRingMode = desired;
+    if (desired === 'RINGBACK') {
+      playWebRingbackBurst();
+      webCallRingTimer = setInterval(playWebRingbackBurst, 2200);
+    } else if (desired === 'INCOMING') {
+      playWebIncomingRingMelody();
+      webCallRingTimer = setInterval(playWebIncomingRingMelody, 2650);
+    }
+  }
+
+  function base64ToBytes(b64) {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  function bytesToBase64(u8) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < u8.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function playIncomingPcmFrames(frames) {
+    if (!frames || !frames.length) return;
+    try {
+      const ctx = ensureWebCallAudioCtx();
+      if (!ctx) return;
+      const gainMul = webCallState.isSpeakerOn ? 1.0 : 0.72;
+      for (const b64 of frames) {
+        const raw = base64ToBytes(b64);
+        const samples = Math.floor(raw.length / 2);
+        if (samples <= 0) continue;
+        const buf = ctx.createBuffer(1, samples, 24000);
+        const ch = buf.getChannelData(0);
+        const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+        for (let i = 0; i < samples; i++) {
+          ch[i] = (view.getInt16(i * 2, true) / 32768.0) * gainMul;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        const startAt = Math.max(ctx.currentTime + 0.02, webCallNextPlayTime);
+        src.start(startAt);
+        webCallNextPlayTime = startAt + buf.duration;
+      }
+    } catch (_) {}
+  }
+
+  function stopWebMicCapture() {
+    if (webCallMicNode) { try { webCallMicNode.disconnect(); } catch (_) {} webCallMicNode = null; }
+    if (webCallMicSource) { try { webCallMicSource.disconnect(); } catch (_) {} webCallMicSource = null; }
+    if (webCallMicStream) {
+      webCallMicStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+      webCallMicStream = null;
+    }
+    webCallMicStarting = false;
+  }
+
+  async function startWebMicCapture() {
+    if (webCallMicStream || webCallMicStarting) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (!webCallPermWarned) {
+        webCallPermWarned = true;
+        showToast(isArabic ? 'المتصفح يحتاج إذن/HTTPS للميكروفون — الصوت يعمل عبر الهاتف' : 'Browser blocked mic (requires HTTPS/localhost) — phone audio active');
+      }
+      return;
+    }
+    webCallMicStarting = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false
+      });
+      if (webCallState.status !== 'ACTIVE') {
+        stream.getTracks().forEach(t => t.stop());
+        webCallMicStarting = false;
+        return;
+      }
+      webCallMicStream = stream;
+      const ctx = ensureWebCallAudioCtx();
+      if (!ctx) { webCallMicStarting = false; return; }
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const ratio = ctx.sampleRate / 24000;
+      proc.onaudioprocess = (ev) => {
+        if (webCallState.status !== 'ACTIVE' || webCallState.isMuted) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const outLen = Math.max(1, Math.floor(input.length / ratio));
+        const pcm = new Uint8Array(outLen * 2);
+        const view = new DataView(pcm.buffer);
+        for (let i = 0; i < outLen; i++) {
+          const s = input[Math.min(input.length - 1, Math.floor(i * ratio))];
+          const clamped = Math.max(-1, Math.min(1, s));
+          view.setInt16(i * 2, clamped * 32767, true);
+        }
+        const b64 = bytesToBase64(pcm);
+        const seq = webCallOutAudioSeq++;
+        apiFetch('/api/call/audio-out', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pcmBase64: b64, seq })
+        }).catch(() => {});
+      };
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      webCallMicSource = src;
+      webCallMicNode = proc;
+    } catch (_) {
+      if (!webCallPermWarned) {
+        webCallPermWarned = true;
+        showToast(isArabic ? 'تعذر تشغيل ميكروفون المتصفح — تحقق من الأذونات' : 'Could not access browser microphone');
+      }
+    } finally {
+      webCallMicStarting = false;
+    }
+  }
+
+  function stopWebVideoSenderLoop() {
+    if (webCallVideoFrameTimer) {
+      clearInterval(webCallVideoFrameTimer);
+      webCallVideoFrameTimer = null;
+    }
+  }
+
+  function startWebVideoSenderLoop() {
+    stopWebVideoSenderLoop();
+    webCallVideoFrameTimer = setInterval(() => {
+      if (webCallState.status !== 'ACTIVE') return;
+      if (!webCallState.isLocalVideoEnabled && !webCallState.isScreenSharing) return;
+      const vidEl = webCallLocalVideo;
+      if (!vidEl || vidEl.readyState < 2 || !vidEl.videoWidth || !vidEl.videoHeight) return;
+      const maxDim = 480;
+      const scale = Math.min(maxDim / vidEl.videoWidth, maxDim / vidEl.videoHeight, 1);
+      const w = Math.max(1, Math.round(vidEl.videoWidth * scale));
+      const h = Math.max(1, Math.round(vidEl.videoHeight * scale));
+      webCallCanvas.width = w;
+      webCallCanvas.height = h;
+      const c2d = webCallCanvas.getContext('2d');
+      if (!c2d) return;
+      c2d.drawImage(vidEl, 0, 0, w, h);
+      const dataUrl = webCallCanvas.toDataURL('image/jpeg', 0.72);
+      const comma = dataUrl.indexOf(',');
+      if (comma < 0) return;
+      const jpegBase64 = dataUrl.slice(comma + 1);
+      const seq = webCallOutVideoSeq++;
+      apiFetch('/api/call/video-out', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jpegBase64, seq })
+      }).catch(() => {});
+    }, 110);
+  }
+
+  function stopWebCamCapture() {
+    if (webCallCamStream) {
+      webCallCamStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+      webCallCamStream = null;
+    }
+    webCallActiveLocalCam = false;
+    webCallCamStarting = false;
+    if (!webCallScreenStream && webCallLocalVideo) {
+      webCallLocalVideo.srcObject = null;
+    }
+  }
+
+  async function startWebCamCapture() {
+    if (webCallCamStream || webCallCamStarting || webCallScreenStream) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast(isArabic ? 'المتصفح يحتاج إذن/HTTPS للكاميرا' : 'Browser blocked camera (requires HTTPS/localhost)');
+      return;
+    }
+    webCallCamStarting = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: webCallFacingFront ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      if (webCallState.status !== 'ACTIVE' || !webCallState.isLocalVideoEnabled || webCallState.isScreenSharing) {
+        stream.getTracks().forEach(t => t.stop());
+        webCallCamStarting = false;
+        return;
+      }
+      webCallCamStream = stream;
+      webCallActiveLocalCam = true;
+      webCallLocalVideo.srcObject = stream;
+      webCallLocalVideo.classList.toggle('mirrored', webCallFacingFront);
+      webCallLocalVideo.play().catch(() => {});
+      startWebVideoSenderLoop();
+    } catch (_) {
+      showToast(isArabic ? 'تعذر فتح الكاميرا من المتصفح' : 'Could not open browser camera');
+    } finally {
+      webCallCamStarting = false;
+    }
+  }
+
+  function stopWebScreenShareCapture() {
+    if (webCallScreenStream) {
+      webCallScreenStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+      webCallScreenStream = null;
+    }
+    if (!webCallCamStream && webCallLocalVideo) {
+      webCallLocalVideo.srcObject = null;
+    }
+  }
+
+  async function startWebScreenShareCapture() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      showToast(isArabic ? 'مشاركة الشاشة غير مدعومة في هذا المتصفح' : 'Screen sharing is not supported in this browser');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      webCallScreenStream = stream;
+      stopWebCamCapture();
+      webCallLocalVideo.srcObject = stream;
+      webCallLocalVideo.classList.remove('mirrored');
+      webCallLocalVideo.play().catch(() => {});
+      await apiFetch('/api/call/screen-share', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: true })
+      });
+      startWebVideoSenderLoop();
+      const vTrack = stream.getVideoTracks()[0];
+      if (vTrack) {
+        vTrack.onended = () => { stopWebScreenShare(true); };
+      }
+    } catch (_) {
+      showToast(isArabic ? 'تم إلغاء مشاركة الشاشة' : 'Screen share canceled');
+    }
+  }
+
+  async function stopWebScreenShare(notifyServer = true) {
+    stopWebScreenShareCapture();
+    if (notifyServer) {
+      try {
+        await apiFetch('/api/call/screen-share', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active: false })
+        });
+      } catch (_) {}
+    }
+    if (webCallState.status === 'ACTIVE' && webCallState.isLocalVideoEnabled) {
+      startWebCamCapture();
+    } else {
+      stopWebVideoSenderLoop();
+    }
+  }
+
+  function cleanupWebCallMedia() {
+    stopWebCallTones();
+    stopWebMicCapture();
+    stopWebCamCapture();
+    stopWebScreenShareCapture();
+    stopWebVideoSenderLoop();
+    if (webCallTimerInterval) {
+      clearInterval(webCallTimerInterval);
+      webCallTimerInterval = null;
+    }
+    if (webCallPollTimer) {
+      clearTimeout(webCallPollTimer);
+      webCallPollTimer = null;
+    }
+    webCallRemoteVideo.classList.add('hidden');
+    webCallRemoteVideo.removeAttribute('src');
+    webCallRemoteScrim.classList.add('hidden');
+    webCallLocalPip.classList.add('hidden');
+    webCallNextPlayTime = 0;
+    webCallPermWarned = false;
+    webCallHudVisible = true;
+    webCallAudioSeq = 0;
+    webCallVideoSeq = 0;
+  }
+
+  function updateWebCallTimerDisplay() {
+    if (webCallState.status !== 'ACTIVE') {
+      webCallTimer.textContent = '00:00';
+      return;
+    }
+    const base = webCallState.callStartedAtMs > 0 ? webCallState.callStartedAtMs : Date.now();
+    const diffSec = Math.max(0, Math.floor((Date.now() - base) / 1000));
+    webCallTimer.textContent = formatCallDuration(diffSec);
+  }
+
+  function renderWebCallUi(c) {
+    const isIdle = !c || c.status === 'IDLE';
+    webCallOverlay.classList.toggle('hidden', isIdle);
+    if (isIdle) {
+      document.body.style.overflow = '';
+      return;
+    }
+    document.body.style.overflow = 'hidden';
+
+    const p = (lastSnapshot && lastSnapshot.partner) || {};
+    const pName = p.name || (isArabic ? 'شريكي' : 'Partner');
+    webCallName.textContent = pName;
+    webCallTopNameChip.textContent = pName;
+    webCallAvatar.classList.toggle('online', !!c.partnerOnline);
+    if (p.avatarUrl) {
+      let im = webCallAvatar.querySelector('img');
+      if (!im) {
+        webCallAvatar.textContent = '';
+        im = document.createElement('img');
+        webCallAvatar.appendChild(im);
+      }
+      if (im.dataset.srcUrl !== p.avatarUrl) {
+        im.dataset.srcUrl = p.avatarUrl;
+        loadAuthMedia(im, p.avatarUrl, false);
+      }
+    } else {
+      webCallAvatar.textContent = (c.isVideoCall ? '♡' : (pName.trim().charAt(0).toUpperCase() || '♡'));
+    }
+
+    const isVideoActive = !!(c.isLocalVideoEnabled || c.isRemoteVideoEnabled || c.isScreenSharing);
+    const isRemoteShowing = c.status === 'ACTIVE' && !!c.isRemoteVideoEnabled && !webCallRemoteVideo.classList.contains('hidden') && !!webCallRemoteVideo.getAttribute('src');
+    const isVideoMode = c.status === 'ACTIVE' ? isVideoActive : !!c.isVideoCall;
+    if (!isVideoActive || c.status !== 'ACTIVE') webCallHudVisible = true;
+
+    let statusTxt = '';
+    if (c.status === 'OUTGOING_RINGING') {
+      statusTxt = c.isRingbackActive
+        ? (isArabic ? 'بيرن...' : 'Ringing...')
+        : (isArabic ? 'جاري الاتصال بالشريك...' : 'Connecting...');
+    } else if (c.status === 'INCOMING_RINGING') {
+      statusTxt = c.isVideoCall
+        ? (isArabic ? 'مكالمة فيديو واردة' : 'Incoming encrypted video call')
+        : (isArabic ? 'مكالمة صوتية واردة' : 'Incoming encrypted voice call');
+    } else if (c.status === 'ACTIVE' && !isVideoMode) {
+      statusTxt = isArabic ? 'مكالمة صوتية مشفرة شغالة' : 'Encrypted voice call active';
+    }
+    webCallStatus.textContent = statusTxt;
+    webCallStatus.classList.toggle('hidden', !statusTxt);
+
+    // Timer rule: ALWAYS visible in voice mode when active, hidden while video is active, immediately returns when video stops.
+    const showTimer = c.status === 'ACTIVE' && !isVideoActive;
+    webCallTimer.classList.toggle('hidden', !showTimer);
+    if (showTimer) {
+      updateWebCallTimerDisplay();
+      if (!webCallTimerInterval) webCallTimerInterval = setInterval(updateWebCallTimerDisplay, 1000);
+    }
+
+    webCallCenter.classList.toggle('hidden', isRemoteShowing);
+    webCallTopBadge.classList.toggle('hidden', !isRemoteShowing || !webCallHudVisible);
+    webCallTopNameChip.classList.toggle('hidden', isVideoMode);
+    webCallTopSharePill.classList.toggle('hidden', !c.isScreenSharing);
+    webCallTopShareTxt.textContent = isArabic ? 'مشاركة الشاشة نشطة' : 'Screen sharing active';
+    webCallSharePill.classList.toggle('hidden', !c.isScreenSharing || c.status !== 'ACTIVE' || isRemoteShowing);
+    webCallShareTxt.textContent = isArabic ? 'مشاركة الشاشة نشطة' : 'Screen sharing active';
+
+    const showLocalPip = c.status === 'ACTIVE' && !!c.isLocalVideoEnabled && !c.isScreenSharing && webCallHudVisible;
+    webCallLocalPip.classList.toggle('hidden', !showLocalPip);
+    webCallRemoteScrim.classList.toggle('hidden', !isRemoteShowing);
+
+    webCallControls.classList.toggle('hud-hidden', isVideoActive && c.status === 'ACTIVE' && !webCallHudVisible);
+    webCallSecRow.classList.toggle('hidden', c.status !== 'ACTIVE' && c.status !== 'OUTGOING_RINGING');
+    webCallAnswerBtn.classList.toggle('hidden', c.status !== 'INCOMING_RINGING');
+    webCallAnswerBtn.textContent = c.isVideoCall ? '📹' : '📞';
+    webCallMuteBtn.classList.toggle('active', !!c.isMuted);
+    webCallMuteBtn.textContent = c.isMuted ? '🔇' : '🎤';
+    webCallSpeakerBtn.classList.toggle('active', !!c.isSpeakerOn);
+    webCallVideoBtn.classList.toggle('hidden', c.status !== 'ACTIVE');
+    webCallVideoBtn.classList.toggle('active', !!c.isLocalVideoEnabled);
+    webCallVideoBtn.textContent = c.isLocalVideoEnabled ? '📹' : '🚫';
+    webCallScreenBtn.classList.toggle('hidden', c.status !== 'ACTIVE');
+    webCallScreenBtn.classList.toggle('active', !!c.isScreenSharing);
+    webCallSwitchCamBtn.classList.toggle('hidden', c.status !== 'ACTIVE' || !c.isLocalVideoEnabled || !!c.isScreenSharing);
+  }
+
+  function scheduleWebCallPoll() {
+    clearTimeout(webCallPollTimer);
+    if (!sessionToken || !webCallState || webCallState.status === 'IDLE') return;
+    const intervalMs = webCallState.status === 'ACTIVE' ? 140 : 320;
+    webCallPollTimer = setTimeout(async () => {
+      try {
+        const res = await apiFetch('/api/call/media-in?afterAudioSeq=' + webCallAudioSeq + '&afterVideoSeq=' + webCallVideoSeq);
+        const data = await res.json();
+        if (typeof data.audioSeq === 'number') webCallAudioSeq = data.audioSeq;
+        if (data.audioFrames && data.audioFrames.length) playIncomingPcmFrames(data.audioFrames);
+        if (typeof data.videoSeq === 'number' && data.videoSeq > webCallVideoSeq) {
+          webCallVideoSeq = data.videoSeq;
+          if (data.videoFrame) {
+            webCallRemoteVideo.src = 'data:image/jpeg;base64,' + data.videoFrame;
+            webCallRemoteVideo.classList.remove('hidden');
+          }
+        }
+        if (!data.isRemoteVideoEnabled) {
+          webCallRemoteVideo.classList.add('hidden');
+          webCallRemoteVideo.removeAttribute('src');
+        }
+        syncWebCallState(data);
+      } catch (_) {}
+      scheduleWebCallPoll();
+    }, intervalMs);
+  }
+
+  function syncWebCallState(c) {
+    if (!c) return;
+    const prevStatus = webCallState ? webCallState.status : 'IDLE';
+    const prevFront = webCallState ? !!webCallState.isFrontCamera : true;
+    webCallState = c;
+    webCallFacingFront = c.isFrontCamera !== false;
+
+    if (c.lastOfflineAtMs && c.lastOfflineAtMs > webCallLastOfflineAt) {
+      const hadPrev = webCallLastOfflineAt > 0 || prevStatus !== 'IDLE';
+      webCallLastOfflineAt = c.lastOfflineAtMs;
+      if (hadPrev) {
+        showToast(isArabic ? 'الشريك غير متصل حالياً لإجراء مكالمة' : 'Partner is currently offline for calls');
+      }
+    }
+    if (c.lastEndedAtMs && c.lastEndedAtMs > webCallLastEndedAt) {
+      const hadPrev = webCallLastEndedAt > 0 || prevStatus !== 'IDLE';
+      webCallLastEndedAt = c.lastEndedAtMs;
+      if (hadPrev) {
+        showToast(isArabic ? 'تم إنهاء المكالمة' : 'Call ended');
+        refreshState(false).catch(() => {});
+      }
+    }
+
+    syncWebCallTones(c);
+    renderWebCallUi(c);
+
+    if (c.status === 'IDLE') {
+      if (prevStatus !== 'IDLE') cleanupWebCallMedia();
+      return;
+    }
+
+    if (c.status === 'ACTIVE') {
+      startWebMicCapture();
+      if (c.isLocalVideoEnabled && !c.isScreenSharing) {
+        if (prevFront !== webCallFacingFront && webCallActiveLocalCam) {
+          stopWebCamCapture();
+        }
+        startWebCamCapture();
+      } else if (!c.isScreenSharing) {
+        stopWebCamCapture();
+        stopWebVideoSenderLoop();
+      }
+    } else {
+      stopWebMicCapture();
+      stopWebCamCapture();
+      stopWebScreenShareCapture();
+      stopWebVideoSenderLoop();
+    }
+
+    if (prevStatus === 'IDLE') {
+      webCallAudioSeq = 0;
+      webCallVideoSeq = 0;
+      scheduleWebCallPoll();
+    }
+  }
+
+  async function startWebCall(withVideo) {
+    playWebSound('tap');
+    ensureWebCallAudioCtx();
+    if (personProfileModal) personProfileModal.classList.add('hidden');
+    try {
+      const res = await apiFetch('/api/call/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ withVideo: !!withVideo })
+      });
+      const data = await res.json();
+      syncWebCallState(data);
+    } catch (_) {
+      showToast(isArabic ? 'تعذر بدء المكالمة' : 'Could not start call');
+    }
+  }
+
+  // Click empty space: ONLY toggles HUD during active VIDEO calls; voice call buttons NEVER hide!
+  webCallOverlay.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    const isVideoActive = !!(webCallState.isLocalVideoEnabled || webCallState.isRemoteVideoEnabled || webCallState.isScreenSharing);
+    if (webCallState.status === 'ACTIVE' && isVideoActive) {
+      webCallHudVisible = !webCallHudVisible;
+      renderWebCallUi(webCallState);
+    }
+  });
+
+  document.getElementById('chatVoiceCallBtn').addEventListener('click', () => startWebCall(false));
+  document.getElementById('chatVideoCallBtn').addEventListener('click', () => startWebCall(true));
+  document.getElementById('callsVoiceCallBtn').addEventListener('click', () => startWebCall(false));
+  document.getElementById('callsVideoCallBtn').addEventListener('click', () => startWebCall(true));
+  document.getElementById('personPopupVoiceCallBtn').addEventListener('click', () => startWebCall(false));
+  document.getElementById('personPopupVideoCallBtn').addEventListener('click', () => startWebCall(true));
+
+  webCallAnswerBtn.addEventListener('click', async () => {
+    ensureWebCallAudioCtx();
+    const res = await apiFetch('/api/call/answer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ withVideo: !!webCallState.isVideoCall })
+    });
+    syncWebCallState(await res.json());
+  });
+  webCallEndBtn.addEventListener('click', async () => {
+    stopWebCallTones();
+    await stopWebScreenShare(false);
+    const res = await apiFetch('/api/call/end', { method: 'POST' });
+    syncWebCallState(await res.json());
+  });
+  webCallMuteBtn.addEventListener('click', async () => {
+    const res = await apiFetch('/api/call/toggle-mute', { method: 'POST' });
+    syncWebCallState(await res.json());
+  });
+  webCallSpeakerBtn.addEventListener('click', async () => {
+    const res = await apiFetch('/api/call/toggle-speaker', { method: 'POST' });
+    syncWebCallState(await res.json());
+  });
+  webCallVideoBtn.addEventListener('click', async () => {
+    const res = await apiFetch('/api/call/toggle-video', { method: 'POST' });
+    syncWebCallState(await res.json());
+  });
+  webCallSwitchCamBtn.addEventListener('click', async () => {
+    const res = await apiFetch('/api/call/switch-camera', { method: 'POST' });
+    syncWebCallState(await res.json());
+  });
+  webCallScreenBtn.addEventListener('click', () => {
+    if (webCallState.isScreenSharing) {
+      stopWebScreenShare(true);
+    } else {
+      document.getElementById('webScreenConfirmTitle').textContent = isArabic ? 'مشاركة الشاشة' : 'Screen Share';
+      document.getElementById('webScreenConfirmBody').textContent = isArabic
+        ? 'سيبدأ مشاركة شاشتك مع شريكك الآن أثناء المكالمة.'
+        : 'Your screen will be shared with your partner during this call.';
+      document.getElementById('webScreenConfirmCancelBtn').textContent = isArabic ? 'إلغاء' : 'Cancel';
+      document.getElementById('webScreenConfirmOkBtn').textContent = isArabic ? 'مشاركة الشاشة' : 'Screen Share';
+      webScreenConfirmModal.classList.remove('hidden');
+    }
+  });
+  document.getElementById('webScreenConfirmCancelBtn').addEventListener('click', () => {
+    webScreenConfirmModal.classList.add('hidden');
+  });
+  document.getElementById('webScreenConfirmOkBtn').addEventListener('click', () => {
+    webScreenConfirmModal.classList.add('hidden');
+    startWebScreenShareCapture();
+  });
+  document.getElementById('webCallStopShareBtn').addEventListener('click', () => stopWebScreenShare(true));
+  document.getElementById('webCallTopStopShareBtn').addEventListener('click', () => stopWebScreenShare(true));
 
   startupResumeOrRequest();
 })();

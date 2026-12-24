@@ -317,6 +317,13 @@ class ExampleRobolectricTest {
     assertTrue(eg.any { it.titleEn.contains("Global Valentine") })
     assertTrue(eg.any { it.titleEn.contains("Egyptian Valentine") })
 
+    val eg2027 = HolidayCatalog.holidaysForYear(2027, setOf("EG"))
+    assertTrue(eg2027.any { it.titleAr == "أحد السعف" })
+    assertEquals(3, eg2027.count { it.titleAr == "البصخة المقدسة" })
+    assertTrue(eg2027.any { it.titleAr == "خميس العهد" })
+    assertTrue(eg2027.any { it.titleAr == "سبت النور" })
+    assertFalse(eg2027.any { it.titleAr.contains("خميس الأسرار") || it.titleAr.contains("السبت المقدس") })
+
     val excluded = HolidayCatalog.holidaysForYear(2026, linkedSetOf("SA", "AE", "INTL"))
     assertTrue("SA, AE, and INTL holidays must not be present", excluded.isEmpty())
   }

@@ -145,6 +145,7 @@ interface AppStrings {
     val emptyChatTitle: String
     val emptyChatBody: String
     val videoCallBtn: String
+    val callConnectingLabel: String
     val callRingingLabel: String
     val callRingingIn: String
     val callRingingVideoIn: String
@@ -588,6 +589,7 @@ object EgyptianArabicStrings : AppStrings {
     override val emptyChatTitle = "الشات مستني أول كلمة"
     override val emptyChatBody = "ابعت رسالة، ملصق متحرك، سيلفي GIF أو رسالة صوتية — كله مشفر بينكم بس."
     override val videoCallBtn = "مكالمة فيديو"
+    override val callConnectingLabel = "جاري الاتصال بالشريك..."
     override val callRingingLabel = "بيرن..."
     override val callRingingIn = "مكالمة صوتية واردة"
     override val callRingingVideoIn = "مكالمة فيديو واردة"
@@ -1025,6 +1027,7 @@ object EnglishStrings : AppStrings {
     override val emptyChatTitle = "Your private chat awaits"
     override val emptyChatBody = "Send an encrypted message, animated sticker, GIF selfie, or voice note."
     override val videoCallBtn = "Video Call"
+    override val callConnectingLabel = "Connecting..."
     override val callRingingLabel = "Ringing..."
     override val callRingingIn = "Incoming encrypted voice call"
     override val callRingingVideoIn = "Incoming encrypted video call"

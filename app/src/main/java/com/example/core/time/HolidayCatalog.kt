@@ -81,10 +81,12 @@ object HolidayCatalog {
                 val titleEn = obj.optString("titleEn").trim()
                 val epochDay = obj.optLong("epochDay", Long.MIN_VALUE)
                 if ((titleAr.isNotEmpty() || titleEn.isNotEmpty()) && epochDay != Long.MIN_VALUE) {
+                    val normAr = normalizeHolidayTitleAr(titleAr.ifBlank { titleEn })
+                    val normEn = normalizeHolidayTitleEn(titleEn.ifBlank { titleAr })
                     out += HolidayEntry(
                         countryCode = "EG",
-                        titleAr = titleAr.ifBlank { titleEn },
-                        titleEn = titleEn.ifBlank { titleAr },
+                        titleAr = normAr,
+                        titleEn = normEn,
                         epochDay = epochDay
                     )
                 }
@@ -131,10 +133,12 @@ object HolidayCatalog {
                 val arTitle = arList.getOrNull(idx)?.second?.trim().orEmpty()
                 val enTitle = enList.getOrNull(idx)?.second?.trim().orEmpty()
                 if (arTitle.isEmpty() && enTitle.isEmpty()) continue
+                val rawAr = arTitle.ifEmpty { enTitle }
+                val rawEn = enTitle.ifEmpty { arTitle }
                 out += HolidayEntry(
                     countryCode = "EG",
-                    titleAr = arTitle.ifEmpty { enTitle },
-                    titleEn = enTitle.ifEmpty { arTitle },
+                    titleAr = normalizeHolidayTitleAr(rawAr),
+                    titleEn = normalizeHolidayTitleEn(rawEn),
                     epochDay = day
                 )
             }
@@ -231,8 +235,17 @@ object HolidayCatalog {
             list += fixed("EG", "ثورة ٢٣ يوليو", "July 23 Revolution", year, Calendar.JULY, 23)
             list += fixed("EG", "عيد القوات المسلحة (٦ أكتوبر)", "Armed Forces Day", year, Calendar.OCTOBER, 6)
             list += fixed("EG", "عيد الحب المصري", "Egyptian Valentine's Day", year, Calendar.NOVEMBER, 4)
-            shamElNessimForYear(year)?.let {
-                list += HolidayEntry("EG", "شم النسيم", "Sham El-Nessim", it)
+            shamElNessimForYear(year)?.let { sham ->
+                // Holy Week (Coptic Orthodox) leading up to Coptic Easter and Sham El-Nessim
+                list += HolidayEntry("EG", "أحد السعف", "Palm Sunday", sham - 8L)
+                list += HolidayEntry("EG", "البصخة المقدسة", "Holy Pascha (Monday)", sham - 7L)
+                list += HolidayEntry("EG", "البصخة المقدسة", "Holy Pascha (Tuesday)", sham - 6L)
+                list += HolidayEntry("EG", "البصخة المقدسة", "Holy Pascha (Wednesday)", sham - 5L)
+                list += HolidayEntry("EG", "خميس العهد", "Covenant Thursday", sham - 4L)
+                list += HolidayEntry("EG", "الجمعة العظيمة", "Good Friday", sham - 3L)
+                list += HolidayEntry("EG", "سبت النور", "Holy Saturday (Sabt El-Nour)", sham - 2L)
+                list += HolidayEntry("EG", "عيد القيامة المجيد", "Coptic Easter", sham - 1L)
+                list += HolidayEntry("EG", "شم النسيم", "Sham El-Nessim", sham)
             }
             list += islamicHolidays("EG", year)
 
@@ -242,14 +255,36 @@ object HolidayCatalog {
             googleEgyptHolidaysCache
                 .filter { it.epochDay in yearStart..yearEnd }
                 .forEach { cached ->
-                    // Always preserve Valentine's Days + fill in any missing/future-year official Google Calendar holidays
+                    // Always preserve Valentine's Days + Holy Week labels + fill in any missing/future-year official holidays
                     if (cached.epochDay !in existingDays) {
-                        list += cached
+                        list += cached.copy(
+                            titleAr = normalizeHolidayTitleAr(cached.titleAr),
+                            titleEn = normalizeHolidayTitleEn(cached.titleEn)
+                        )
                     }
                 }
         }
 
         return list.distinctBy { "${it.epochDay}|${it.titleEn}" }.sortedBy { it.epochDay }
+    }
+
+    private fun normalizeHolidayTitleAr(raw: String): String {
+        val clean = raw.trim()
+        return when {
+            clean.contains("خميس الأسرار") || clean.contains("خميس الاسرار") -> "خميس العهد"
+            clean.contains("السبت المقدس") -> "سبت النور"
+            else -> clean
+        }
+    }
+
+    private fun normalizeHolidayTitleEn(raw: String): String {
+        val clean = raw.trim()
+        return when {
+            clean.equals("Maundy Thursday", ignoreCase = true) ||
+                clean.contains("Maundy Thursday", ignoreCase = true) -> "Covenant Thursday"
+            clean.equals("Holy Saturday", ignoreCase = true) -> "Holy Saturday (Sabt El-Nour)"
+            else -> clean
+        }
     }
 
     fun holidaysForMonth(
@@ -292,7 +327,23 @@ object HolidayCatalog {
         2028 -> EpochDayUtils.ymdToEpochDay(2028, Calendar.APRIL, 17)
         2029 -> EpochDayUtils.ymdToEpochDay(2029, Calendar.APRIL, 9)
         2030 -> EpochDayUtils.ymdToEpochDay(2030, Calendar.APRIL, 29)
-        else -> null
+        else -> computeCopticShamElNessim(year)
+    }
+
+    /**
+     * Meeus's Julian Easter algorithm converted to Gregorian + 1 day (Sham El-Nessim / Coptic Easter Monday).
+     */
+    private fun computeCopticShamElNessim(year: Int): Long? {
+        if (year !in 1900..2099) return null
+        val a = year % 4
+        val b = year % 7
+        val c = year % 19
+        val d = (19 * c + 15) % 30
+        val e = (2 * a + 4 * b - d + 34) % 7
+        val month = (d + e + 114) / 31 // Julian month (3 = March, 4 = April)
+        val day = ((d + e + 114) % 31) + 1
+        // 1900..2099 Julian->Gregorian offset is 13 days, plus 1 day for Monday = 14 days
+        return EpochDayUtils.ymdToEpochDay(year, month - 1, day) + 14L
     }
 
     private fun islamicHolidays(country: String, year: Int): List<HolidayEntry> {
