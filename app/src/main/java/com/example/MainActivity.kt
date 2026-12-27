@@ -929,18 +929,23 @@ fun BaynanaRootApp(
                         val navBackStackEntry by navController.currentBackStackEntryAsState()
                         val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
                         val navForwardState = remember { mutableStateOf(true) }
-                        val fullScreenSubRoutes = remember {
+                        val homeSubRoutes = remember {
                             setOf(
                                 ROUTE_LOVE_LETTERS,
                                 ROUTE_CALL_LOG,
+                                ROUTE_NOTIFICATIONS
+                            )
+                        }
+                        val fullScreenSubRoutes = remember {
+                            setOf(
                                 ROUTE_FAVORITES,
-                                ROUTE_NOTIFICATIONS,
                                 ROUTE_UNPAIR_CHOICE
                             )
                         }
                         val subRouteStack = remember { mutableStateListOf<String>() }
                         val currentSubRoute = subRouteStack.lastOrNull()
                         val effectiveRoute = currentSubRoute ?: currentRoute
+                        val highlightedTabRoute = if (currentRoute in homeSubRoutes) ROUTE_HOME else currentRoute
 
                         LaunchedEffect(effectiveRoute) {
                             activeMainRoute = effectiveRoute
@@ -987,8 +992,10 @@ fun BaynanaRootApp(
                                 if (subRouteStack.lastOrNull() != route) {
                                     subRouteStack.add(route)
                                 }
-                            } else {
-                                navController.navigate(route)
+                            } else if (currentRoute != route) {
+                                navController.navigate(route) {
+                                    launchSingleTop = true
+                                }
                             }
                         }
 
@@ -1024,7 +1031,9 @@ fun BaynanaRootApp(
                                 !partnerDisconnectPrompt
                         ) {
                             navForwardState.value = false
-                            if (!navController.popBackStack(ROUTE_HOME, inclusive = false)) {
+                            if (currentRoute in homeSubRoutes) {
+                                navController.popBackStack()
+                            } else if (!navController.popBackStack(ROUTE_HOME, inclusive = false)) {
                                 navController.navigate(ROUTE_HOME) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         saveState = true
@@ -1062,7 +1071,7 @@ fun BaynanaRootApp(
                                                 if (tab.route == ROUTE_CHAT) {
                                                     HeartChatNavBarItem(
                                                         label = tab.label,
-                                                        selected = currentRoute == tab.route,
+                                                        selected = highlightedTabRoute == tab.route,
                                                         unreadCount = unreadChatCount,
                                                         onClick = { navigateToTab(tab.route) },
                                                         modifier = Modifier
@@ -1073,7 +1082,7 @@ fun BaynanaRootApp(
                                                     HeartTabNavBarItem(
                                                         label = tab.label,
                                                         icon = tab.icon,
-                                                        selected = currentRoute == tab.route,
+                                                        selected = highlightedTabRoute == tab.route,
                                                         onClick = { navigateToTab(tab.route) },
                                                         modifier = Modifier
                                                             .weight(1f)
@@ -1120,7 +1129,7 @@ fun BaynanaRootApp(
                                                     if (tab.route == ROUTE_CHAT) {
                                                         HeartChatNavBarItem(
                                                             label = tab.label,
-                                                            selected = currentRoute == tab.route,
+                                                            selected = highlightedTabRoute == tab.route,
                                                             unreadCount = unreadChatCount,
                                                             onClick = { navigateToTab(tab.route) },
                                                             modifier = Modifier
@@ -1131,7 +1140,7 @@ fun BaynanaRootApp(
                                                         HeartTabNavBarItem(
                                                             label = tab.label,
                                                             icon = tab.icon,
-                                                            selected = currentRoute == tab.route,
+                                                            selected = highlightedTabRoute == tab.route,
                                                             onClick = { navigateToTab(tab.route) },
                                                             modifier = Modifier
                                                                 .padding(vertical = 4.dp)
@@ -1450,13 +1459,112 @@ fun BaynanaRootApp(
                                             )
                                         }
 
+                                        composable(ROUTE_LOVE_LETTERS) {
+                                            LoveLettersScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                letters = loveLetters,
+                                                musicPlayer = vm.ambientMusicPlayer,
+                                                onSendLetter = vm::sendLoveLetter,
+                                                onMarkOpened = vm::markLetterOpened,
+                                                onDeleteLetters = vm::deleteLoveLetters,
+                                                onBack = { popBackNav() }
+                                            )
+                                        }
+
+                                        composable(ROUTE_CALL_LOG) {
+                                            CallLogScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                partnerName = settings.partnerCustomNickname.ifBlank {
+                                                    formatNameWithNickname(
+                                                        settings.partnerName,
+                                                        settings.partnerNickname,
+                                                        if (isArabic) "شريكي" else "Partner"
+                                                    )
+                                                },
+                                                callLogs = callLogs,
+                                                onRedialCall = { isVideo ->
+                                                    if (isVideo) triggerVideoCall() else triggerVoiceCall()
+                                                },
+                                                onDeleteCallLogs = vm::deleteCallLogs,
+                                                onBack = { popBackNav() }
+                                            )
+                                        }
+
+                                        composable(ROUTE_NOTIFICATIONS) {
+                                            val mainSpecial = remember(calendarItems) {
+                                                calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" && it.showOnHome }
+                                                    ?: calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" }
+                                            }
+                                            val todayEpoch = EpochDayUtils.localTodayEpochDay()
+                                            val counterText = remember(mainSpecial, settings.isPaired, settings.lastPairedAt, todayEpoch, strings) {
+                                                if (mainSpecial == null) {
+                                                    val fullDays = if (settings.isPaired && settings.lastPairedAt > 0L) {
+                                                        EpochDayUtils.computeElapsedFullDays24h(settings.lastPairedAt)
+                                                    } else {
+                                                        0L
+                                                    }
+                                                    when {
+                                                        fullDays < 1L -> ""
+                                                        fullDays == 1L -> strings.togetherOneDayLabel
+                                                        else -> "${strings.togetherForDays} $fullDays ${strings.dayLabel}"
+                                                    }
+                                                } else {
+                                                    val rawAnchor = mainSpecial.createdAt.takeIf { it > 0L }
+                                                        ?: settings.lastPairedAt.takeIf { it > 0L }
+                                                        ?: mainSpecial.updatedAt
+                                                    val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == mainSpecial.epochDay) {
+                                                        rawAnchor
+                                                    } else {
+                                                        0L
+                                                    }
+                                                    val state = EpochDayUtils.computeSpecialDayCounter(
+                                                        epochDay = mainSpecial.epochDay,
+                                                        countFromDayOne = mainSpecial.countFromDayOne,
+                                                        repeatAnnually = mainSpecial.repeatAnnually,
+                                                        todayEpochDay = todayEpoch,
+                                                        anchorTimestampMs = anchorMs
+                                                    )
+                                                    when {
+                                                        state.isCountdown && state.isToday -> strings.todayCountdownLabel
+                                                        state.isCountdown -> "${strings.daysLeftPrefix} ${state.days} ${strings.dayLabel}"
+                                                        state.days <= 0L -> ""
+                                                        state.days == 1L -> strings.togetherOneDayLabel
+                                                        else -> "${strings.togetherForDays} ${state.days} ${strings.dayLabel}"
+                                                    }
+                                                }
+                                            }
+                                            NotificationsScreen(
+                                                strings = strings,
+                                                isArabic = isArabic,
+                                                notifications = notifications,
+                                                showDayCountHero = settings.previewDayCountInNotif,
+                                                specialDayTitle = mainSpecial?.title ?: strings.homeGreetingDefault,
+                                                dayCounterText = counterText,
+                                                onOpenNotification = { notif ->
+                                                    navForwardState.value = true
+                                                    when (notif.kind.lowercase(Locale.US)) {
+                                                        "chat" -> navigateToTab(ROUTE_CHAT)
+                                                        "letter" -> navigateForward(ROUTE_LOVE_LETTERS)
+                                                        "memory", "note" -> navigateToTab(ROUTE_MEMORIES)
+                                                        "calendar" -> navigateToTab(ROUTE_CALENDAR)
+                                                        "profile", "system" -> navigateToTab(ROUTE_PROFILE)
+                                                        else -> navigateToTab(ROUTE_CHAT)
+                                                    }
+                                                },
+                                                onClearAll = vm::clearNotifications,
+                                                onDeleteNotifications = vm::deleteNotifications,
+                                                onBack = { popBackNav() }
+                                            )
+                                        }
+
                                         }
                                     }
                                 }
                             }
 
-                            // Full-screen sub-screens slide smoothly OVER Home + its bottom heart bar
-                            // so the heart buttons remain intact on Home throughout the transition.
+                            // Remaining full-screen sub-routes (Favorites, Unpair Choice) slide smoothly over the Scaffold.
                             androidx.compose.animation.AnimatedContent(
                                 targetState = currentSubRoute,
                                 transitionSpec = {
@@ -1492,37 +1600,6 @@ fun BaynanaRootApp(
                                                 .windowInsetsPadding(WindowInsets.navigationBars)
                                         ) {
                                             when (subRoute) {
-                                                ROUTE_LOVE_LETTERS -> {
-                                                    LoveLettersScreen(
-                                                        strings = strings,
-                                                        isArabic = isArabic,
-                                                        letters = loveLetters,
-                                                        musicPlayer = vm.ambientMusicPlayer,
-                                                        onSendLetter = vm::sendLoveLetter,
-                                                        onMarkOpened = vm::markLetterOpened,
-                                                        onDeleteLetters = vm::deleteLoveLetters,
-                                                        onBack = { popBackNav() }
-                                                    )
-                                                }
-                                                ROUTE_CALL_LOG -> {
-                                                    CallLogScreen(
-                                                        strings = strings,
-                                                        isArabic = isArabic,
-                                                        partnerName = settings.partnerCustomNickname.ifBlank {
-                                                            formatNameWithNickname(
-                                                                settings.partnerName,
-                                                                settings.partnerNickname,
-                                                                if (isArabic) "شريكي" else "Partner"
-                                                            )
-                                                        },
-                                                        callLogs = callLogs,
-                                                        onRedialCall = { isVideo ->
-                                                            if (isVideo) triggerVideoCall() else triggerVoiceCall()
-                                                        },
-                                                        onDeleteCallLogs = vm::deleteCallLogs,
-                                                        onBack = { popBackNav() }
-                                                    )
-                                                }
                                                 ROUTE_FAVORITES -> {
                                                     ChatFavoritesScreen(
                                                         strings = strings,
@@ -1542,73 +1619,6 @@ fun BaynanaRootApp(
                                                             popBackNav()
                                                         },
                                                         onDeleteBatchMediaItems = vm::deleteBatchMediaItems,
-                                                        onBack = { popBackNav() }
-                                                    )
-                                                }
-                                                ROUTE_NOTIFICATIONS -> {
-                                                    val mainSpecial = remember(calendarItems) {
-                                                        calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" && it.showOnHome }
-                                                            ?: calendarItems.firstOrNull { it.kind == "SPECIAL_DAY" }
-                                                    }
-                                                    val todayEpoch = EpochDayUtils.localTodayEpochDay()
-                                                    val counterText = remember(mainSpecial, settings.isPaired, settings.lastPairedAt, todayEpoch, strings) {
-                                                        if (mainSpecial == null) {
-                                                            val fullDays = if (settings.isPaired && settings.lastPairedAt > 0L) {
-                                                                EpochDayUtils.computeElapsedFullDays24h(settings.lastPairedAt)
-                                                            } else {
-                                                                0L
-                                                            }
-                                                            when {
-                                                                fullDays < 1L -> ""
-                                                                fullDays == 1L -> strings.togetherOneDayLabel
-                                                                else -> "${strings.togetherForDays} $fullDays ${strings.dayLabel}"
-                                                            }
-                                                        } else {
-                                                            val rawAnchor = mainSpecial.createdAt.takeIf { it > 0L }
-                                                                ?: settings.lastPairedAt.takeIf { it > 0L }
-                                                                ?: mainSpecial.updatedAt
-                                                            val anchorMs = if (rawAnchor > 0L && EpochDayUtils.millisToLocalEpochDay(rawAnchor) == mainSpecial.epochDay) {
-                                                                rawAnchor
-                                                            } else {
-                                                                0L
-                                                            }
-                                                            val state = EpochDayUtils.computeSpecialDayCounter(
-                                                                epochDay = mainSpecial.epochDay,
-                                                                countFromDayOne = mainSpecial.countFromDayOne,
-                                                                repeatAnnually = mainSpecial.repeatAnnually,
-                                                                todayEpochDay = todayEpoch,
-                                                                anchorTimestampMs = anchorMs
-                                                            )
-                                                            when {
-                                                                state.isCountdown && state.isToday -> strings.todayCountdownLabel
-                                                                state.isCountdown -> "${strings.daysLeftPrefix} ${state.days} ${strings.dayLabel}"
-                                                                state.days <= 0L -> ""
-                                                                state.days == 1L -> strings.togetherOneDayLabel
-                                                                else -> "${strings.togetherForDays} ${state.days} ${strings.dayLabel}"
-                                                            }
-                                                        }
-                                                    }
-                                                    NotificationsScreen(
-                                                        strings = strings,
-                                                        isArabic = isArabic,
-                                                        notifications = notifications,
-                                                        showDayCountHero = settings.previewDayCountInNotif,
-                                                        specialDayTitle = mainSpecial?.title ?: strings.homeGreetingDefault,
-                                                        dayCounterText = counterText,
-                                                        onOpenNotification = { notif ->
-                                                            navForwardState.value = true
-                                                            subRouteStack.clear()
-                                                            when (notif.kind.lowercase(Locale.US)) {
-                                                                "chat" -> navigateToTab(ROUTE_CHAT)
-                                                                "letter" -> navigateForward(ROUTE_LOVE_LETTERS)
-                                                                "memory", "note" -> navigateToTab(ROUTE_MEMORIES)
-                                                                "calendar" -> navigateToTab(ROUTE_CALENDAR)
-                                                                "profile", "system" -> navigateToTab(ROUTE_PROFILE)
-                                                                else -> navigateToTab(ROUTE_CHAT)
-                                                            }
-                                                        },
-                                                        onClearAll = vm::clearNotifications,
-                                                        onDeleteNotifications = vm::deleteNotifications,
                                                         onBack = { popBackNav() }
                                                     )
                                                 }
