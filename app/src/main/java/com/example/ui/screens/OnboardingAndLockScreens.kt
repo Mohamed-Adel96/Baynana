@@ -84,7 +84,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -935,10 +937,10 @@ fun OnboardingWalkthroughScreen(
         listOf(
             WalkthroughSlide(
                 art = WalkthroughArt.CHAT_CALLS,
-                titleAr = "شات ومكالمات مشفرة بخصوصية تامة",
-                titleEn = "Encrypted Chat, Calls & Screen Share",
-                descAr = "اتكلموا سوا على نفس الواي فاي أو عبر ZeroTier أو بالوسيط الخاص الاختياري لو جهاز الشريك مقفول، مع رسائل صوتية، صور، فيديوهات، سيلفي متحرك GIF، ومكالمات صوت وفيديو ومشاركة شاشة.",
-                descEn = "Chat and call over local Wi-Fi, ZeroTier, or the optional Private Relay when your partner is offline—with voice notes, photos, videos, GIF selfies, and screen sharing."
+                titleAr = "شات ومكالمات مشفرة بتدوير مفاتيح لحظي",
+                titleEn = "Encrypted Chat, Calls & Forward Secrecy",
+                descAr = "اتكلموا سوا على الواي فاي أو ZeroTier أو بالوسيط الخاص الاختياري لو جهاز الشريك مقفول. كل رسالة بتتشفّر بمفتاح جديد متغيّر (Double Ratchet) مع رسائل صوتية، صور، فيديوهات، سيلفي GIF، ومكالمات صوت وفيديو ومشاركة شاشة.",
+                descEn = "Chat and call over local Wi-Fi, ZeroTier, or the optional Private Relay when your partner is offline. Every message uses a rotating Double Ratchet key with voice notes, media, GIF selfies, calls, and screen sharing."
             ),
             WalkthroughSlide(
                 art = WalkthroughArt.HOME_SPACE,
@@ -957,10 +959,10 @@ fun OnboardingWalkthroughScreen(
             CalendarSlide(),
             WalkthroughSlide(
                 art = WalkthroughArt.SECURITY_WEB,
-                titleAr = "متصفح الموبايل ونسخ احتياطي مشفر",
-                titleEn = "Mobile Browser Portal & Encrypted Backups",
-                descAr = "تشفير 2048-bit مع كود تحقق 15 رقم وبصمة ونسخ احتياطي مشفر .baynana، مع فتح المساحة من متصفح الموبايل عبر QR وموارد لبناء الأسرة المصرية.",
-                descEn = "2048-bit E2EE with 15-digit verification, biometric lock, encrypted .baynana backups, QR-secured Mobile Browser Mode, and Egyptian family resources."
+                titleAr = "تشفير ما بعد الكم وحماية كاملة لبياناتكم",
+                titleEn = "Post-Quantum Security & Local Vault",
+                descAr = "نظام أمان متطور بمستوى عالمي: تبادل مفاتيح هجين مقاوم للكم (ML-KEM-768 + X25519 + ECDH P-384) مع توقيع Ed25519، ومحرك Paranoia C4V3-2048 مع منع إعادة الإرسال، وتشفير قاعدة البيانات محلياً بـ SQLCipher ونسخ احتياطي .baynana (BYN3) متوافق مع النسخ القديمة.",
+                descEn = "Next-gen protection: hybrid post-quantum key exchange (ML-KEM-768 + X25519 + ECDH P-384) with Ed25519 auth, Paranoia C4V3-2048 with replay defense, SQLCipher encrypted local vault, Android Keystore, and BYN3 .baynana backups compatible with older archives."
             )
         )
     }
@@ -1208,6 +1210,61 @@ fun OnboardingWalkthroughScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
+                        if (slide.art == WalkthroughArt.SECURITY_WEB) {
+                            Spacer(Modifier.height(16.dp))
+                            val highlights = if (isArabic) {
+                                listOf(
+                                    Icons.Default.Shield to "مقاوم للحواسيب الكمية • ML-KEM-768 + X25519",
+                                    Icons.Default.VerifiedUser to "سرية أمامية وتعافٍ ذاتي • Double Ratchet",
+                                    Icons.Default.Lock to "قاعدة بيانات مشفّرة • SQLCipher AES-256",
+                                    Icons.Default.Backup to "نسخ .baynana BYN3 متوافق مع النسخ القديمة"
+                                )
+                            } else {
+                                listOf(
+                                    Icons.Default.Shield to "Post-Quantum Hybrid • ML-KEM-768 + X25519",
+                                    Icons.Default.VerifiedUser to "Forward Secrecy & Healing • Double Ratchet",
+                                    Icons.Default.Lock to "Encrypted Local Vault • SQLCipher AES-256",
+                                    Icons.Default.Backup to ".baynana BYN3 Backups • Full Legacy Support"
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("walkthrough_security_highlights"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                highlights.forEach { (icon, label) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

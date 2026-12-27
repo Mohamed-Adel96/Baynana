@@ -192,7 +192,7 @@ internal object WebSitePages {
         fun privacy(): String =
             head(t("الخصوصية", "Privacy"), t("بياناتكم عندكم.", "Your data stays with you.")) +
                 "<section class=\"sec\"><div class=\"wrap\"><div class=\"grid2\">" +
-                feature("🔒", "تشفير", "Encryption", "ECDH P-256 مع AES-256-GCM لكل الرسائل.", "ECDH P-256 with AES-256-GCM for every message.") +
+                feature("🔒", "تشفير ما بعد الكم", "Post-Quantum E2EE", "هجين ML-KEM-768 مع X25519 و ECDH P-384 وتوقيع Ed25519، وتدوير مفاتيح لكل رسالة (Double Ratchet) مع Paranoia C4V3-2048 وتشفير قاعدة البيانات محلياً بـ SQLCipher.", "Hybrid ML-KEM-768 + X25519 + ECDH P-384 with Ed25519 auth, per-message Double Ratchet, Paranoia C4V3-2048, and local SQLCipher encryption.") +
                 feature("📡", "شبكتكم بس", "Your network only", "مفيش سيرفرات خارجية ولا حسابات.", "No external servers and no accounts.") +
                 feature("✅", "موافقة يدوية", "Manual approval", "أي متصفح جديد لازم توافق عليه وتدخل كود.", "Every new browser must be approved with a code.") +
                 feature("🛡️", "أمان الصفحة", "Page security", "الموقع بيشتغل من غير أي روابط خارجية.", "This site loads nothing from outside.") +

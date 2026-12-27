@@ -23,11 +23,21 @@ object ParanoiaC4Cipher {
 
     const val MASTER_KEY_BYTES = 256 // 2048 bits
     private const val MAGIC_C4 = "C4V2"
+    private const val MAGIC_C4_V3 = "C4V3"
     private const val NONCE_CHACHA_LEN = 12
     private const val IV_CTR_LEN = 16
     private const val IV_GCM_LEN = 12
     private const val HMAC_SHA512_LEN = 64
     private val AAD_BYTES = "BAYNANA-PARANOIA-C4-2048".toByteArray(Charsets.UTF_8)
+    private val V3_KEY_SALT = "BAYNANA-PARANOIA-C4-2048-V3".toByteArray(Charsets.UTF_8)
+
+    fun zeroize(vararg buffers: ByteArray?) {
+        for (buf in buffers) {
+            if (buf != null) {
+                buf.fill(0)
+            }
+        }
+    }
 
     fun hkdfSha512Expand(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int = MASTER_KEY_BYTES): ByteArray {
         val extractMac = Mac.getInstance("HmacSHA512")
@@ -38,61 +48,204 @@ object ParanoiaC4Cipher {
         var t = ByteArray(0)
         var offset = 0
         var counter = 1
-        while (offset < length) {
-            val expandMac = Mac.getInstance("HmacSHA512")
-            expandMac.init(SecretKeySpec(prk, "HmacSHA512"))
-            expandMac.update(t)
-            expandMac.update(info)
-            expandMac.update(counter.toByte())
-            t = expandMac.doFinal()
-            val copyLen = minOf(t.size, length - offset)
-            System.arraycopy(t, 0, result, offset, copyLen)
-            offset += copyLen
-            counter++
+        try {
+            while (offset < length) {
+                val expandMac = Mac.getInstance("HmacSHA512")
+                expandMac.init(SecretKeySpec(prk, "HmacSHA512"))
+                expandMac.update(t)
+                expandMac.update(info)
+                expandMac.update(counter.toByte())
+                t = expandMac.doFinal()
+                val copyLen = minOf(t.size, length - offset)
+                System.arraycopy(t, 0, result, offset, copyLen)
+                offset += copyLen
+                counter++
+            }
+        } finally {
+            zeroize(prk, t)
         }
         return result
+    }
+
+    /**
+     * C4V3: Paranoia C4-2048 with caller-bound dynamic AAD authenticated in BOTH AES-256-GCM
+     * and the outer Encrypt-then-MAC HMAC-SHA512 tag (verified in constant time before decryption).
+     */
+    fun encryptC42048V3(
+        plaintext: ByteArray,
+        masterKey2048: ByteArray,
+        aad: ByteArray,
+        random: SecureRandom = SecureRandom()
+    ): ByteArray {
+        require(masterKey2048.size >= MASTER_KEY_BYTES) { "Expected 2048-bit master key" }
+
+        val keys = deriveRoundSubkeys(masterKey2048, V3_KEY_SALT)
+        val nonceChaCha = ByteArray(NONCE_CHACHA_LEN).also { random.nextBytes(it) }
+        val ivCtr = ByteArray(IV_CTR_LEN).also { random.nextBytes(it) }
+        val ivGcm = ByteArray(IV_GCM_LEN).also { random.nextBytes(it) }
+
+        try {
+            // Layer 1: ChaCha20-256
+            val layer1 = chacha20Xor(keys.kChaCha, nonceChaCha, 1, plaintext)
+
+            // Layer 2: AES-256-CTR
+            val ctrCipher = Cipher.getInstance("AES/CTR/NoPadding")
+            ctrCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.kAesCtr, "AES"), IvParameterSpec(ivCtr))
+            val layer2 = ctrCipher.doFinal(layer1)
+            zeroize(layer1)
+
+            // Layer 3: AES-256-GCM with dynamic AAD bound to metadata/ratchet header
+            val gcmCipher = Cipher.getInstance("AES/GCM/NoPadding")
+            gcmCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.kAesGcm, "AES"), GCMParameterSpec(128, ivGcm))
+            gcmCipher.updateAAD(aad)
+            val layer3 = gcmCipher.doFinal(layer2)
+            zeroize(layer2)
+
+            // Assemble authenticated body
+            val headerAndCipher = ByteBuffer.allocate(4 + NONCE_CHACHA_LEN + IV_CTR_LEN + IV_GCM_LEN + layer3.size)
+                .put(MAGIC_C4_V3.toByteArray(Charsets.US_ASCII))
+                .put(nonceChaCha)
+                .put(ivCtr)
+                .put(ivGcm)
+                .put(layer3)
+                .array()
+
+            // Layer 4: EtM HMAC-SHA512 over header + ciphertext + length-prefixed AAD
+            val mac = Mac.getInstance("HmacSHA512")
+            mac.init(SecretKeySpec(keys.kMac, "HmacSHA512"))
+            mac.update(headerAndCipher)
+            mac.update(ByteBuffer.allocate(4).putInt(aad.size).array())
+            mac.update(aad)
+            val tag = mac.doFinal()
+
+            return ByteBuffer.allocate(headerAndCipher.size + tag.size)
+                .put(headerAndCipher)
+                .put(tag)
+                .array()
+        } finally {
+            zeroize(keys.kChaCha, keys.kAesCtr, keys.kAesGcm, keys.kMac)
+        }
+    }
+
+    fun decryptC42048V3(
+        payload: ByteArray,
+        masterKey2048: ByteArray,
+        aad: ByteArray
+    ): ByteArray {
+        require(masterKey2048.size >= MASTER_KEY_BYTES) { "Expected 2048-bit master key" }
+        val minSize = 4 + NONCE_CHACHA_LEN + IV_CTR_LEN + IV_GCM_LEN + 16 + HMAC_SHA512_LEN
+        require(payload.size >= minSize) { "Truncated C4V3-2048 payload" }
+
+        val keys = deriveRoundSubkeys(masterKey2048, V3_KEY_SALT)
+        try {
+            val macOffset = payload.size - HMAC_SHA512_LEN
+            val headerAndCipher = payload.copyOfRange(0, macOffset)
+            val providedTag = payload.copyOfRange(macOffset, payload.size)
+
+            // Verify EtM HMAC-SHA512 in constant time BEFORE decrypting anything
+            val mac = Mac.getInstance("HmacSHA512")
+            mac.init(SecretKeySpec(keys.kMac, "HmacSHA512"))
+            mac.update(headerAndCipher)
+            mac.update(ByteBuffer.allocate(4).putInt(aad.size).array())
+            mac.update(aad)
+            val expectedTag = mac.doFinal()
+            require(MessageDigest.isEqual(expectedTag, providedTag)) { "Authentication tag mismatch (C4V3)" }
+
+            val magic = String(headerAndCipher.copyOfRange(0, 4), Charsets.US_ASCII)
+            require(magic == MAGIC_C4_V3) { "Unsupported C4V3 cipher header" }
+
+            var idx = 4
+            val nonceChaCha = headerAndCipher.copyOfRange(idx, idx + NONCE_CHACHA_LEN)
+            idx += NONCE_CHACHA_LEN
+            val ivCtr = headerAndCipher.copyOfRange(idx, idx + IV_CTR_LEN)
+            idx += IV_CTR_LEN
+            val ivGcm = headerAndCipher.copyOfRange(idx, idx + IV_GCM_LEN)
+            idx += IV_GCM_LEN
+            val layer3 = headerAndCipher.copyOfRange(idx, headerAndCipher.size)
+
+            // Unwrap Layer 3: AES-256-GCM with dynamic AAD
+            val gcmCipher = Cipher.getInstance("AES/GCM/NoPadding")
+            gcmCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keys.kAesGcm, "AES"), GCMParameterSpec(128, ivGcm))
+            gcmCipher.updateAAD(aad)
+            val layer2 = gcmCipher.doFinal(layer3)
+
+            // Unwrap Layer 2: AES-256-CTR
+            val ctrCipher = Cipher.getInstance("AES/CTR/NoPadding")
+            ctrCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keys.kAesCtr, "AES"), IvParameterSpec(ivCtr))
+            val layer1 = ctrCipher.doFinal(layer2)
+            zeroize(layer2)
+
+            // Unwrap Layer 1: ChaCha20-256
+            return try {
+                chacha20Xor(keys.kChaCha, nonceChaCha, 1, layer1)
+            } finally {
+                zeroize(layer1)
+            }
+        } finally {
+            zeroize(keys.kChaCha, keys.kAesCtr, keys.kAesGcm, keys.kMac)
+        }
+    }
+
+    fun decryptC42048Auto(
+        payload: ByteArray,
+        masterKey2048: ByteArray,
+        aad: ByteArray
+    ): ByteArray {
+        require(payload.size >= 4) { "Truncated C4 payload" }
+        val magic = String(payload.copyOfRange(0, 4), Charsets.US_ASCII)
+        return when (magic) {
+            MAGIC_C4_V3 -> decryptC42048V3(payload, masterKey2048, aad)
+            MAGIC_C4 -> decryptC42048(payload, masterKey2048)
+            else -> throw IllegalArgumentException("Unsupported cipher header")
+        }
     }
 
     fun encryptC42048(plaintext: ByteArray, masterKey2048: ByteArray, random: SecureRandom = SecureRandom()): ByteArray {
         require(masterKey2048.size >= MASTER_KEY_BYTES) { "Expected 2048-bit master key" }
 
-        val keys = deriveRoundSubkeys(masterKey2048)
+        val keys = deriveRoundSubkeys(masterKey2048, AAD_BYTES)
         val nonceChaCha = ByteArray(NONCE_CHACHA_LEN).also { random.nextBytes(it) }
         val ivCtr = ByteArray(IV_CTR_LEN).also { random.nextBytes(it) }
         val ivGcm = ByteArray(IV_GCM_LEN).also { random.nextBytes(it) }
 
-        // Layer 1: ChaCha20-256
-        val layer1 = chacha20Xor(keys.kChaCha, nonceChaCha, 1, plaintext)
+        try {
+            // Layer 1: ChaCha20-256
+            val layer1 = chacha20Xor(keys.kChaCha, nonceChaCha, 1, plaintext)
 
-        // Layer 2: AES-256-CTR
-        val ctrCipher = Cipher.getInstance("AES/CTR/NoPadding")
-        ctrCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.kAesCtr, "AES"), IvParameterSpec(ivCtr))
-        val layer2 = ctrCipher.doFinal(layer1)
+            // Layer 2: AES-256-CTR
+            val ctrCipher = Cipher.getInstance("AES/CTR/NoPadding")
+            ctrCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.kAesCtr, "AES"), IvParameterSpec(ivCtr))
+            val layer2 = ctrCipher.doFinal(layer1)
+            zeroize(layer1)
 
-        // Layer 3: AES-256-GCM
-        val gcmCipher = Cipher.getInstance("AES/GCM/NoPadding")
-        gcmCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.kAesGcm, "AES"), GCMParameterSpec(128, ivGcm))
-        gcmCipher.updateAAD(AAD_BYTES)
-        val layer3 = gcmCipher.doFinal(layer2)
+            // Layer 3: AES-256-GCM
+            val gcmCipher = Cipher.getInstance("AES/GCM/NoPadding")
+            gcmCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.kAesGcm, "AES"), GCMParameterSpec(128, ivGcm))
+            gcmCipher.updateAAD(AAD_BYTES)
+            val layer3 = gcmCipher.doFinal(layer2)
+            zeroize(layer2)
 
-        // Assemble authenticated body
-        val headerAndCipher = ByteBuffer.allocate(4 + NONCE_CHACHA_LEN + IV_CTR_LEN + IV_GCM_LEN + layer3.size)
-            .put(MAGIC_C4.toByteArray(Charsets.US_ASCII))
-            .put(nonceChaCha)
-            .put(ivCtr)
-            .put(ivGcm)
-            .put(layer3)
-            .array()
+            // Assemble authenticated body
+            val headerAndCipher = ByteBuffer.allocate(4 + NONCE_CHACHA_LEN + IV_CTR_LEN + IV_GCM_LEN + layer3.size)
+                .put(MAGIC_C4.toByteArray(Charsets.US_ASCII))
+                .put(nonceChaCha)
+                .put(ivCtr)
+                .put(ivGcm)
+                .put(layer3)
+                .array()
 
-        // Layer 4: EtM HMAC-SHA512
-        val mac = Mac.getInstance("HmacSHA512")
-        mac.init(SecretKeySpec(keys.kMac, "HmacSHA512"))
-        val tag = mac.doFinal(headerAndCipher)
+            // Layer 4: EtM HMAC-SHA512
+            val mac = Mac.getInstance("HmacSHA512")
+            mac.init(SecretKeySpec(keys.kMac, "HmacSHA512"))
+            val tag = mac.doFinal(headerAndCipher)
 
-        return ByteBuffer.allocate(headerAndCipher.size + tag.size)
-            .put(headerAndCipher)
-            .put(tag)
-            .array()
+            return ByteBuffer.allocate(headerAndCipher.size + tag.size)
+                .put(headerAndCipher)
+                .put(tag)
+                .array()
+        } finally {
+            zeroize(keys.kChaCha, keys.kAesCtr, keys.kAesGcm, keys.kMac)
+        }
     }
 
     fun decryptC42048(payload: ByteArray, masterKey2048: ByteArray): ByteArray {
@@ -100,42 +253,51 @@ object ParanoiaC4Cipher {
         val minSize = 4 + NONCE_CHACHA_LEN + IV_CTR_LEN + IV_GCM_LEN + 16 + HMAC_SHA512_LEN
         require(payload.size >= minSize) { "Truncated C4-2048 payload" }
 
-        val keys = deriveRoundSubkeys(masterKey2048)
-        val macOffset = payload.size - HMAC_SHA512_LEN
-        val headerAndCipher = payload.copyOfRange(0, macOffset)
-        val providedTag = payload.copyOfRange(macOffset, payload.size)
+        val keys = deriveRoundSubkeys(masterKey2048, AAD_BYTES)
+        try {
+            val macOffset = payload.size - HMAC_SHA512_LEN
+            val headerAndCipher = payload.copyOfRange(0, macOffset)
+            val providedTag = payload.copyOfRange(macOffset, payload.size)
 
-        // Verify EtM HMAC-SHA512 in constant time BEFORE decrypting anything
-        val mac = Mac.getInstance("HmacSHA512")
-        mac.init(SecretKeySpec(keys.kMac, "HmacSHA512"))
-        val expectedTag = mac.doFinal(headerAndCipher)
-        require(MessageDigest.isEqual(expectedTag, providedTag)) { "Authentication tag mismatch" }
+            // Verify EtM HMAC-SHA512 in constant time BEFORE decrypting anything
+            val mac = Mac.getInstance("HmacSHA512")
+            mac.init(SecretKeySpec(keys.kMac, "HmacSHA512"))
+            val expectedTag = mac.doFinal(headerAndCipher)
+            require(MessageDigest.isEqual(expectedTag, providedTag)) { "Authentication tag mismatch" }
 
-        val magic = String(headerAndCipher.copyOfRange(0, 4), Charsets.US_ASCII)
-        require(magic == MAGIC_C4) { "Unsupported cipher header" }
+            val magic = String(headerAndCipher.copyOfRange(0, 4), Charsets.US_ASCII)
+            require(magic == MAGIC_C4) { "Unsupported cipher header" }
 
-        var idx = 4
-        val nonceChaCha = headerAndCipher.copyOfRange(idx, idx + NONCE_CHACHA_LEN)
-        idx += NONCE_CHACHA_LEN
-        val ivCtr = headerAndCipher.copyOfRange(idx, idx + IV_CTR_LEN)
-        idx += IV_CTR_LEN
-        val ivGcm = headerAndCipher.copyOfRange(idx, idx + IV_GCM_LEN)
-        idx += IV_GCM_LEN
-        val layer3 = headerAndCipher.copyOfRange(idx, headerAndCipher.size)
+            var idx = 4
+            val nonceChaCha = headerAndCipher.copyOfRange(idx, idx + NONCE_CHACHA_LEN)
+            idx += NONCE_CHACHA_LEN
+            val ivCtr = headerAndCipher.copyOfRange(idx, idx + IV_CTR_LEN)
+            idx += IV_CTR_LEN
+            val ivGcm = headerAndCipher.copyOfRange(idx, idx + IV_GCM_LEN)
+            idx += IV_GCM_LEN
+            val layer3 = headerAndCipher.copyOfRange(idx, headerAndCipher.size)
 
-        // Unwrap Layer 3: AES-256-GCM
-        val gcmCipher = Cipher.getInstance("AES/GCM/NoPadding")
-        gcmCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keys.kAesGcm, "AES"), GCMParameterSpec(128, ivGcm))
-        gcmCipher.updateAAD(AAD_BYTES)
-        val layer2 = gcmCipher.doFinal(layer3)
+            // Unwrap Layer 3: AES-256-GCM
+            val gcmCipher = Cipher.getInstance("AES/GCM/NoPadding")
+            gcmCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keys.kAesGcm, "AES"), GCMParameterSpec(128, ivGcm))
+            gcmCipher.updateAAD(AAD_BYTES)
+            val layer2 = gcmCipher.doFinal(layer3)
 
-        // Unwrap Layer 2: AES-256-CTR
-        val ctrCipher = Cipher.getInstance("AES/CTR/NoPadding")
-        ctrCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keys.kAesCtr, "AES"), IvParameterSpec(ivCtr))
-        val layer1 = ctrCipher.doFinal(layer2)
+            // Unwrap Layer 2: AES-256-CTR
+            val ctrCipher = Cipher.getInstance("AES/CTR/NoPadding")
+            ctrCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keys.kAesCtr, "AES"), IvParameterSpec(ivCtr))
+            val layer1 = ctrCipher.doFinal(layer2)
+            zeroize(layer2)
 
-        // Unwrap Layer 1: ChaCha20-256
-        return chacha20Xor(keys.kChaCha, nonceChaCha, 1, layer1)
+            // Unwrap Layer 1: ChaCha20-256
+            return try {
+                chacha20Xor(keys.kChaCha, nonceChaCha, 1, layer1)
+            } finally {
+                zeroize(layer1)
+            }
+        } finally {
+            zeroize(keys.kChaCha, keys.kAesCtr, keys.kAesGcm, keys.kMac)
+        }
     }
 
     fun compute15DigitVerificationCode(
@@ -158,11 +320,11 @@ object ParanoiaC4Cipher {
         val kMac: ByteArray
     )
 
-    private fun deriveRoundSubkeys(masterKey2048: ByteArray): CascadeSubkeys {
+    private fun deriveRoundSubkeys(masterKey2048: ByteArray, salt: ByteArray): CascadeSubkeys {
         // Mix all 2048 bits via domain-separated HKDF-SHA512 so every bit contributes to every layer
         val expanded = hkdfSha512Expand(
             ikm = masterKey2048,
-            salt = AAD_BYTES,
+            salt = salt,
             info = masterKey2048.copyOfRange(160, MASTER_KEY_BYTES),
             length = 160
         )

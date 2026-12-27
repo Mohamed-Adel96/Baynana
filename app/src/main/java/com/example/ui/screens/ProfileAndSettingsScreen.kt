@@ -2062,9 +2062,25 @@ fun ProfileAndSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val dbEncLabel = if (com.example.data.db.BaynanaDatabase.isEncryptedAtRest) {
+                        if (isArabic) "مشفّرة بـ SQLCipher AES-256" else "SQLCipher AES-256 encrypted"
+                    } else {
+                        if (isArabic) "قياسية محلية" else "Local standard"
+                    }
                     Text(
-                        if (isArabic) "خوارزمية التشفير: Paranoia C4 (2048-bit)\nبصمة المفتاح:\n$myFingerprint"
-                        else "Cipher: Paranoia C4 (2048-bit)\nKey Fingerprint:\n$myFingerprint",
+                        if (isArabic) {
+                            "نظام التشفير: Paranoia C4V3 (2048-bit)\n" +
+                                "تبادل المفاتيح: ML-KEM-768 + X25519 + ECDH P-384\n" +
+                                "التحقق والتدوير: Ed25519 • Double Ratchet\n" +
+                                "قاعدة البيانات: $dbEncLabel\n" +
+                                "بصمة المفتاح:\n$myFingerprint"
+                        } else {
+                            "Cipher: Paranoia C4V3 (2048-bit)\n" +
+                                "Key Exchange: ML-KEM-768 + X25519 + ECDH P-384\n" +
+                                "Auth & Forward Secrecy: Ed25519 • Double Ratchet\n" +
+                                "Local Database: $dbEncLabel\n" +
+                                "Key Fingerprint:\n$myFingerprint"
+                        },
                         style = MaterialTheme.typography.labelMedium
                     )
                     Text(

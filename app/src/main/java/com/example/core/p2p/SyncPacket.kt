@@ -14,6 +14,27 @@ data class PairingQrPayload(
 )
 
 @JsonClass(generateAdapter = true)
+data class RatchetHeaderPayload(
+    val dhPublicKeyBase64: String,
+    val msgNumber: Int,
+    val prevChainLen: Int,
+    val epoch: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class KemFinishPayload(
+    val deviceId: String,
+    val ecdhPublicKeyBase64: String,
+    val x25519PublicKeyBase64: String,
+    val mlKemPublicKeyBase64: String,
+    val ed25519PublicKeyBase64: String,
+    val ephemeralX25519PubBase64: String,
+    val kemCiphertextBase64: String,
+    val handshakeSignatureBase64: String,
+    val sessionEpoch: Long = 1L
+)
+
+@JsonClass(generateAdapter = true)
 data class SyncPacket(
     val packetId: String,
     val type: String,
@@ -21,7 +42,9 @@ data class SyncPacket(
     val timestamp: Long = System.currentTimeMillis(),
     val encryptedPayload: String? = null,
     val handshake: HandshakePayload? = null,
-    val unpairNotice: Boolean = false
+    val unpairNotice: Boolean = false,
+    val ratchetHeader: RatchetHeaderPayload? = null,
+    val kemFinish: KemFinishPayload? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -50,7 +73,13 @@ data class HandshakePayload(
     val localIp: String? = null,
     val zeroTierIp: String? = null,
     val isPairedReconnect: Boolean = false,
-    val isForeground: Boolean = true
+    val isForeground: Boolean = true,
+    val cryptoProtocolVersion: Int = 3,
+    val x25519PublicKeyBase64: String? = null,
+    val mlKemPublicKeyBase64: String? = null,
+    val ed25519PublicKeyBase64: String? = null,
+    val ephemeralX25519PubBase64: String? = null,
+    val handshakeSignatureBase64: String? = null
 )
 
 @JsonClass(generateAdapter = true)

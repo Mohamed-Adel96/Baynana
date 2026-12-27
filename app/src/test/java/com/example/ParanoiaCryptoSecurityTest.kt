@@ -147,4 +147,130 @@ class ParanoiaCryptoSecurityTest {
         assertEquals("Sara", cleanPeerDisplayName("Sara-9821 (2)", null))
         assertEquals("Galaxy S24", cleanPeerDisplayName("Baynana-Galaxy S24-1104", null))
     }
+
+    @Test
+    fun paranoiaC4V3_bindsDynamicAadAndSupportsAutoDispatchWithC4V2() {
+        val masterKey = ByteArray(256) { ((it * 31) + 7).toByte() }
+        val plaintext = "تشفير ما بعد الكم C4V3 مع ربط AAD 🔒".toByteArray(Charsets.UTF_8)
+        val aadGood = "C4V3|sender-1|epoch-99|msg-0".toByteArray(Charsets.UTF_8)
+        val aadTampered = "C4V3|sender-1|epoch-99|msg-1".toByteArray(Charsets.UTF_8)
+
+        val v3Cipher = ParanoiaC4Cipher.encryptC42048V3(plaintext, masterKey, aadGood)
+        assertArrayEquals(plaintext, ParanoiaC4Cipher.decryptC42048V3(v3Cipher, masterKey, aadGood))
+        assertArrayEquals(plaintext, ParanoiaC4Cipher.decryptC42048Auto(v3Cipher, masterKey, aadGood))
+
+        val aadRejected = runCatching {
+            ParanoiaC4Cipher.decryptC42048V3(v3Cipher, masterKey, aadTampered)
+        }.isFailure
+        assertTrue("Tampered AAD must be rejected before decryption", aadRejected)
+
+        val v2Cipher = ParanoiaC4Cipher.encryptC42048(plaintext, masterKey)
+        assertArrayEquals(plaintext, ParanoiaC4Cipher.decryptC42048Auto(v2Cipher, masterKey, aadTampered))
+    }
+
+    @Test
+    fun hybridPostQuantum_mlKem768_x25519_ed25519_roundTripAndSignatureAuth() {
+        val aliceX = com.example.core.crypto.HybridPostQuantumCrypto.generateX25519KeyPair()
+        val bobX = com.example.core.crypto.HybridPostQuantumCrypto.generateX25519KeyPair()
+        val aliceEphem = com.example.core.crypto.HybridPostQuantumCrypto.generateX25519KeyPair()
+        val bobEphem = com.example.core.crypto.HybridPostQuantumCrypto.generateX25519KeyPair()
+        val bobKem = com.example.core.crypto.HybridPostQuantumCrypto.generateMlKem768KeyPair()
+        val aliceEd = com.example.core.crypto.HybridPostQuantumCrypto.generateEd25519KeyPair()
+
+        // Encapsulate / decapsulate ML-KEM-768
+        val encap = com.example.core.crypto.HybridPostQuantumCrypto.mlKem768Encapsulate(bobKem.publicKey)
+        val decapSecret = com.example.core.crypto.HybridPostQuantumCrypto.mlKem768Decapsulate(bobKem.privateKey, encap.ciphertext)
+        assertArrayEquals(encap.sharedSecret, decapSecret)
+
+        // X25519 static & ephemeral agreement
+        val xIdAlice = com.example.core.crypto.HybridPostQuantumCrypto.computeX25519SharedSecret(aliceX.privateKey, bobX.publicKey)
+        val xIdBob = com.example.core.crypto.HybridPostQuantumCrypto.computeX25519SharedSecret(bobX.privateKey, aliceX.publicKey)
+        assertArrayEquals(xIdAlice, xIdBob)
+
+        val xEpAlice = com.example.core.crypto.HybridPostQuantumCrypto.computeX25519SharedSecret(aliceEphem.privateKey, bobEphem.publicKey)
+        val xEpBob = com.example.core.crypto.HybridPostQuantumCrypto.computeX25519SharedSecret(bobEphem.privateKey, aliceEphem.publicKey)
+        assertArrayEquals(xEpAlice, xEpBob)
+
+        // Hybrid 2048-bit root key derivation matches on both peers
+        val transcript = "baynana-test-transcript".toByteArray(Charsets.UTF_8)
+        val aliceRoot = com.example.core.crypto.HybridPostQuantumCrypto.deriveHybridRootKey2048(
+            ecdhP384Secret = ByteArray(48) { 0x42 },
+            x25519IdentitySecret = xIdAlice,
+            x25519EphemeralSecret = xEpAlice,
+            mlKem768Secret = encap.sharedSecret,
+            transcriptInfo = transcript
+        )
+        val bobRoot = com.example.core.crypto.HybridPostQuantumCrypto.deriveHybridRootKey2048(
+            ecdhP384Secret = ByteArray(48) { 0x42 },
+            x25519IdentitySecret = xIdBob,
+            x25519EphemeralSecret = xEpBob,
+            mlKem768Secret = decapSecret,
+            transcriptInfo = transcript
+        )
+        assertEquals(256, aliceRoot.size)
+        assertArrayEquals(aliceRoot, bobRoot)
+
+        // Ed25519 signing & tamper rejection
+        val sig = com.example.core.crypto.HybridPostQuantumCrypto.ed25519Sign(aliceEd.privateKey, transcript)
+        assertTrue(com.example.core.crypto.HybridPostQuantumCrypto.ed25519Verify(aliceEd.publicKey, transcript, sig))
+        val badTranscript = "baynana-test-tampered!".toByteArray(Charsets.UTF_8)
+        assertTrue(!com.example.core.crypto.HybridPostQuantumCrypto.ed25519Verify(aliceEd.publicKey, badTranscript, sig))
+
+        // Low-order all-zero X25519 key must be rejected
+        val rejectedZero = runCatching {
+            com.example.core.crypto.HybridPostQuantumCrypto.computeX25519SharedSecret(aliceX.privateKey, ByteArray(32))
+        }.isFailure
+        assertTrue("All-zero X25519 public key must be rejected", rejectedZero)
+    }
+
+    @Test
+    fun doubleRatchet_supportsMultiTurnOutOfOrderReplayDefenseAndRollback() {
+        val root = ByteArray(256) { (it * 19 + 5).toByte() }
+        val aliceDh = com.example.core.crypto.HybridPostQuantumCrypto.generateX25519KeyPair()
+        val bobDh = com.example.core.crypto.HybridPostQuantumCrypto.generateX25519KeyPair()
+
+        val alice = com.example.core.crypto.DoubleRatchetEngine.initialize(
+            sharedHybridRoot2048 = root,
+            myInitialDhPair = aliceDh,
+            peerInitialDhPub = bobDh.publicKey,
+            isInitiator = true,
+            sessionEpoch = 77L
+        )
+        val bob = com.example.core.crypto.DoubleRatchetEngine.initialize(
+            sharedHybridRoot2048 = root,
+            myInitialDhPair = bobDh,
+            peerInitialDhPub = aliceDh.publicKey,
+            isInitiator = false,
+            sessionEpoch = 77L
+        )
+
+        // Alice sends 2 messages; deliver out-of-order (m1 before m0)
+        val m0 = alice.encrypt("رسالة 0".toByteArray(Charsets.UTF_8), "alice")
+        val m1 = alice.encrypt("رسالة 1".toByteArray(Charsets.UTF_8), "alice")
+        assertNotEquals(m0.ciphertextBase64, m1.ciphertextBase64)
+
+        val d1 = String(bob.decrypt(m1.header, m1.ciphertextBase64, "alice"), Charsets.UTF_8)
+        val d0 = String(bob.decrypt(m0.header, m0.ciphertextBase64, "alice"), Charsets.UTF_8)
+        assertEquals("رسالة 1", d1)
+        assertEquals("رسالة 0", d0)
+
+        // Replay of m0 must throw SecurityException
+        val replayRejected = runCatching {
+            bob.decrypt(m0.header, m0.ciphertextBase64, "alice")
+        }.exceptionOrNull() is SecurityException
+        assertTrue("Replayed ratchet packet must be rejected", replayRejected)
+
+        // Spoofed/tampered packet must fail without corrupting Bob->Alice turn
+        val m2 = alice.encrypt("رسالة 2".toByteArray(Charsets.UTF_8), "alice")
+        val spoofRejected = runCatching {
+            bob.decrypt(m2.header.copy(msgNumber = 9), m2.ciphertextBase64, "alice")
+        }.isFailure
+        assertTrue("Tampered ratchet header must fail", spoofRejected)
+        assertEquals("رسالة 2", String(bob.decrypt(m2.header, m2.ciphertextBase64, "alice"), Charsets.UTF_8))
+
+        // Bob replies -> Alice decrypts seamlessly
+        val r0 = bob.encrypt("رد بوب 0".toByteArray(Charsets.UTF_8), "bob")
+        assertEquals("رد بوب 0", String(alice.decrypt(r0.header, r0.ciphertextBase64, "bob"), Charsets.UTF_8))
+    }
 }
+

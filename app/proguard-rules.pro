@@ -34,4 +34,7 @@
 -keep class com.example.ui.stickers.** { *; }
 -keep class org.json.** { *; }
 -dontwarn org.bouncycastle.**
-
+-keep class net.zetetic.database.sqlcipher.** { *; }
+-keep class net.zetetic.database.** { *; }
+-keep class org.bouncycastle.crypto.** { *; }
+-keep class org.bouncycastle.pqc.crypto.** { *; }

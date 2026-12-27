@@ -78,8 +78,8 @@ class BaynanaAppContainer(application: Application) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val prefsStore = AppPreferencesStore(appContext)
-    val db = BaynanaDatabase.getInstance(appContext)
     val crypto = CryptoManager(appContext)
+    val db = BaynanaDatabase.getInstance(appContext, crypto.getOrCreateDatabaseKey())
     val voiceNoteRecorder = VoiceNoteRecorder(appContext)
     val ambientMusicPlayer = AmbientMusicPlayer(appScope)
     val appMusicPlayer = AppMusicPlayer(appContext)

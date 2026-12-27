@@ -1439,6 +1439,104 @@ class ExampleRobolectricTest {
       assertEquals("10.147.20.42", decodedEp.zeroTierIp)
       assertEquals(45882, decodedEp.listeningPort)
     }
+
+  @Test
+  fun `backup archive writes BYN3 and seamlessly decrypts legacy BYN2 and BYN1 archives`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val crypto = CryptoManager(context)
+    val payload = "{\"note\":\"بحبك يا روحي 💞 .baynana\"}".toByteArray(Charsets.UTF_8)
+    val pass = "BaynanaStrongPass#2026"
+
+    // New BYN3 archive
+    val byn3 = crypto.encryptBackupWithPassword(payload, pass)
+    assertEquals("BYN3", String(byn3.copyOfRange(0, 4), Charsets.US_ASCII))
+    assertTrue(payload.contentEquals(crypto.decryptBackupWithPassword(byn3, pass)))
+    assertTrue("Wrong password must fail BYN3", runCatching { crypto.decryptBackupWithPassword(byn3, "wrong") }.isFailure)
+
+    // Craft legacy BYN2 archive and verify decryption still works
+    val salt2 = ByteArray(24) { (it * 5 + 1).toByte() }
+    val base2 = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512")
+      .generateSecret(javax.crypto.spec.PBEKeySpec(pass.toCharArray(), salt2, 120_000, 64 * 8)).encoded
+    val key2 = com.example.core.crypto.ParanoiaC4Cipher.hkdfSha512Expand(
+      base2,
+      salt2,
+      "Baynana-Backup-C4-2048".toByteArray(Charsets.UTF_8),
+      com.example.core.crypto.ParanoiaC4Cipher.MASTER_KEY_BYTES
+    )
+    val enc2 = com.example.core.crypto.ParanoiaC4Cipher.encryptC42048(payload, key2)
+    val byn2 = java.nio.ByteBuffer.allocate(4 + salt2.size + enc2.size)
+      .put("BYN2".toByteArray(Charsets.US_ASCII))
+      .put(salt2)
+      .put(enc2)
+      .array()
+    assertTrue(payload.contentEquals(crypto.decryptBackupWithPassword(byn2, pass)))
+
+    // Craft legacy BYN1 archive and verify decryption still works
+    val salt1 = ByteArray(16) { (it * 3 + 2).toByte() }
+    val key1 = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+      .generateSecret(javax.crypto.spec.PBEKeySpec(pass.toCharArray(), salt1, 80_000, 32 * 8)).encoded
+    val iv1 = ByteArray(12) { (it + 9).toByte() }
+    val gcm = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+    gcm.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key1, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv1))
+    val enc1 = gcm.doFinal(payload)
+    val byn1 = java.nio.ByteBuffer.allocate(4 + salt1.size + iv1.size + enc1.size)
+      .put("BYN1".toByteArray(Charsets.US_ASCII))
+      .put(salt1)
+      .put(iv1)
+      .put(enc1)
+      .array()
+    assertTrue(payload.contentEquals(crypto.decryptBackupWithPassword(byn1, pass)))
+  }
+
+  @Test
+  fun `cryptoManager exposes hybrid PQ keys and signs-verifies handshake bundle`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val crypto = CryptoManager(context)
+    val pubs = crypto.getMyHybridPublicKeys()
+    assertTrue(pubs.ecdhPublicKeyBase64.isNotBlank())
+    assertTrue(pubs.x25519PublicKeyBase64.isNotBlank())
+    assertTrue(pubs.mlKemPublicKeyBase64.isNotBlank())
+    assertTrue(pubs.ed25519PublicKeyBase64.isNotBlank())
+
+    val ephem = com.example.core.crypto.HybridPostQuantumCrypto.generateX25519KeyPair()
+    val ephemB64 = android.util.Base64.encodeToString(ephem.publicKey, android.util.Base64.NO_WRAP)
+    val sig = crypto.signHandshakeBundle(
+      deviceId = "dev_a",
+      ecdhPubBase64 = pubs.ecdhPublicKeyBase64,
+      x25519PubBase64 = pubs.x25519PublicKeyBase64,
+      mlKemPubBase64 = pubs.mlKemPublicKeyBase64,
+      ephemeralX25519PubBase64 = ephemB64
+    )
+    assertTrue(
+      crypto.verifyHandshakeBundle(
+        ed25519PubBase64 = pubs.ed25519PublicKeyBase64,
+        signatureBase64 = sig,
+        deviceId = "dev_a",
+        ecdhPubBase64 = pubs.ecdhPublicKeyBase64,
+        x25519PubBase64 = pubs.x25519PublicKeyBase64,
+        mlKemPubBase64 = pubs.mlKemPublicKeyBase64,
+        ephemeralX25519PubBase64 = ephemB64
+      )
+    )
+    assertFalse(
+      crypto.verifyHandshakeBundle(
+        ed25519PubBase64 = pubs.ed25519PublicKeyBase64,
+        signatureBase64 = sig,
+        deviceId = "dev_b",
+        ecdhPubBase64 = pubs.ecdhPublicKeyBase64,
+        x25519PubBase64 = pubs.x25519PublicKeyBase64,
+        mlKemPubBase64 = pubs.mlKemPublicKeyBase64,
+        ephemeralX25519PubBase64 = ephemB64
+      )
+    )
+
+    // Database key is stable 32 bytes and survives clearAllCryptoData(wipeDatabaseKey = false)
+    val dbKey1 = crypto.getOrCreateDatabaseKey()
+    assertEquals(32, dbKey1.size)
+    crypto.clearAllCryptoData(preservePendingUnpairPartnerKey = null, wipeDatabaseKey = false)
+    val dbKey2 = crypto.getOrCreateDatabaseKey()
+    assertTrue(dbKey1.contentEquals(dbKey2))
+  }
 }
 
 

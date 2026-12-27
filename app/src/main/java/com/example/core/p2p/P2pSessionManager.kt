@@ -15,6 +15,9 @@ import com.example.core.audio.VoiceCallEngine
 import com.example.core.chat.ChatMediaAttachment
 import com.example.core.chat.ChatMediaBatchUtils
 import com.example.core.crypto.CryptoManager
+import com.example.core.crypto.DoubleRatchetEngine
+import com.example.core.crypto.HybridPostQuantumCrypto
+import com.example.core.crypto.ParanoiaC4Cipher
 import com.example.core.time.EpochDayUtils
 import com.example.data.db.ActivityNotificationEntity
 import com.example.data.db.AlbumEntity
@@ -93,7 +96,9 @@ data class P2pUiState(
     val isFrontCamera: Boolean = true,
     val callStartedAtMs: Long = 0L,
     val isCallRingbackActive: Boolean = false,
-    val connectionError: String? = null
+    val connectionError: String? = null,
+    val isPostQuantumActive: Boolean = false,
+    val isDoubleRatchetActive: Boolean = false
 ) {
     val isPartnerOnline: Boolean
         get() = isConnected && isVerifiedSession
@@ -222,9 +227,16 @@ class P2pSessionManager(
 
     @Volatile private var sessionKey: ByteArray? = null
     @Volatile private var pendingSessionKey: ByteArray? = null
+    @Volatile private var activeDoubleRatchet: DoubleRatchetEngine? = null
+    @Volatile private var pendingRatchet: DoubleRatchetEngine? = null
+    @Volatile private var myHandshakeEphemX25519: HybridPostQuantumCrypto.RawKeyPair? = null
+    @Volatile private var peerHandshakeSnapshot: HandshakePayload? = null
+    @Volatile private var kemInitiatedForSession: Boolean = false
+    @Volatile private var activeSessionEpoch: Long = 1L
+    private val ratchetInitLock = Any()
     @Volatile private var activeChannel: TransportChannel = TransportChannel.NONE
     @Volatile private var lastRemoteIp: String? = null
-    private val earlyE2eeBuffer = ArrayDeque<String>()
+    private val earlyE2eeBuffer = ArrayDeque<Triple<String, RatchetHeaderPayload?, String>>()
     private var autoReconnectJob: Job? = null
     private var peerObserverJob: Job? = null
     private val reconnectWakeSignal = Channel<Unit>(capacity = Channel.CONFLATED)
@@ -936,35 +948,74 @@ class P2pSessionManager(
 
     fun rejectSasVerification() {
         sasFailedAttempts = 0
+        clearRatchetAndHandshakeState()
         pendingSessionKey = null
         sessionKey = null
         synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
-        _state.value = _state.value.copy(sasPrompt = null, isVerifiedSession = false)
+        _state.value = _state.value.copy(
+            sasPrompt = null,
+            isVerifiedSession = false,
+            isPostQuantumActive = false,
+            isDoubleRatchetActive = false
+        )
         disconnectTransportOnly()
+    }
+
+    private fun clearRatchetAndHandshakeState() {
+        synchronized(ratchetInitLock) {
+            activeDoubleRatchet?.destroy()
+            activeDoubleRatchet = null
+            pendingRatchet?.destroy()
+            pendingRatchet = null
+            myHandshakeEphemX25519?.let { ParanoiaC4Cipher.zeroize(it.privateKey) }
+            myHandshakeEphemX25519 = null
+            peerHandshakeSnapshot = null
+            kemInitiatedForSession = false
+        }
     }
 
     private fun confirmVerifiedSession(prompt: SasPromptState, sendAckToPartner: Boolean) {
         sasFailedAttempts = 0
         crypto.savePendingUnpairPartnerKey(null)
         crypto.savePartnerPublicKey(prompt.partnerPublicKeyBase64)
+        prompt.handshake?.let { h ->
+            crypto.savePartnerHybridKeys(
+                x25519PubBase64 = h.x25519PublicKeyBase64,
+                mlKemPubBase64 = h.mlKemPublicKeyBase64,
+                ed25519PubBase64 = h.ed25519PublicKeyBase64
+            )
+        }
         val key = pendingSessionKey ?: crypto.deriveSharedSessionKey(prompt.partnerPublicKeyBase64)
         sessionKey = key
         pendingSessionKey = null
+        val promotedRatchet = synchronized(ratchetInitLock) {
+            val r = pendingRatchet
+            pendingRatchet = null
+            if (r != null) {
+                activeDoubleRatchet?.destroy()
+                activeDoubleRatchet = r
+            }
+            r
+        }
         _state.value = _state.value.copy(
             sasPrompt = null,
             isVerifiedSession = true,
+            isPostQuantumActive = promotedRatchet != null,
+            isDoubleRatchetActive = promotedRatchet != null,
             connectedPeerLabel = prompt.partnerName
         )
         _pairingSuccessEvents.tryEmit(System.currentTimeMillis())
         scope.launch(Dispatchers.IO) {
             if (sendAckToPartner) {
+                // Send pairing ack with the verified hybrid root key so both peers' ratchet counters start at n=0
                 transmitEncryptedInner(
                     InnerAction(
                         action = ACTION_PAIR_CONFIRMED,
                         itemId = "pair_ok",
                         jsonBody = pairConfirmedAdapter.toJson(PairConfirmedPayload(prompt.myCode15))
                     ),
-                    key
+                    key,
+                    bypassRatchet = true
                 )
             }
             prompt.handshake?.let { h ->
@@ -1019,13 +1070,32 @@ class P2pSessionManager(
     }
 
     private fun replayEarlyE2eeBuffer(key: ByteArray) {
-        val buffered: List<String>
+        val buffered: List<Triple<String, RatchetHeaderPayload?, String>>
         synchronized(earlyE2eeBuffer) {
             buffered = earlyE2eeBuffer.toList()
             earlyE2eeBuffer.clear()
         }
-        for (enc in buffered) {
-            val plain = runCatching { crypto.decryptString(enc, key) }.getOrNull() ?: continue
+        val ratchet = activeDoubleRatchet
+        for ((enc, rHeader, senderDevId) in buffered) {
+            val plain = runCatching {
+                if (rHeader != null && ratchet != null) {
+                    String(
+                        ratchet.decrypt(
+                            DoubleRatchetEngine.RatchetHeader(
+                                dhPublicKeyBase64 = rHeader.dhPublicKeyBase64,
+                                msgNumber = rHeader.msgNumber,
+                                prevChainLen = rHeader.prevChainLen,
+                                epoch = rHeader.epoch
+                            ),
+                            enc,
+                            senderDevId
+                        ),
+                        Charsets.UTF_8
+                    )
+                } else {
+                    crypto.decryptString(enc, key)
+                }
+            }.getOrNull() ?: continue
             val inner = runCatching { innerAdapter.fromJson(plain) }.getOrNull() ?: continue
             dispatchInnerAction(inner)
         }
@@ -1038,6 +1108,7 @@ class P2pSessionManager(
         localVideoSessionEpoch++
         drainVideoSendChannel()
         clearWebCallMediaBuffers()
+        clearRatchetAndHandshakeState()
         sessionKey = null
         pendingSessionKey = null
         synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
@@ -1047,6 +1118,8 @@ class P2pSessionManager(
         _state.value = _state.value.copy(
             isConnected = false,
             isVerifiedSession = false,
+            isPostQuantumActive = false,
+            isDoubleRatchetActive = false,
             isPartnerForeground = true,
             activeChannel = TransportChannel.NONE,
             connectedPeerLabel = null,
@@ -1116,6 +1189,7 @@ class P2pSessionManager(
 
     private fun handleTransportState(channel: TransportChannel, connected: Boolean, label: String?) {
         if (connected) {
+            clearRatchetAndHandshakeState()
             activeChannel = channel
             lastRemotePacketAtMs = System.currentTimeMillis()
             if (channel == TransportChannel.WIFI_LAN && !label.isNullOrBlank()) {
@@ -1137,6 +1211,7 @@ class P2pSessionManager(
             voiceCallEngine.stopAudioStream()
             _remoteVideoFrame.value = null
             lastRemotePacketAtMs = 0L
+            clearRatchetAndHandshakeState()
             sessionKey = null
             pendingSessionKey = null
             synchronized(earlyE2eeBuffer) { earlyE2eeBuffer.clear() }
@@ -1145,6 +1220,8 @@ class P2pSessionManager(
             _state.value = prevState.copy(
                 isConnected = false,
                 isVerifiedSession = false,
+                isPostQuantumActive = false,
+                isDoubleRatchetActive = false,
                 isPartnerForeground = true,
                 activeChannel = TransportChannel.NONE,
                 connectedPeerLabel = null,
@@ -1170,16 +1247,34 @@ class P2pSessionManager(
         }
     }
 
+    private fun ensureMyHandshakeEphemX25519(): HybridPostQuantumCrypto.RawKeyPair {
+        return synchronized(ratchetInitLock) {
+            myHandshakeEphemX25519 ?: HybridPostQuantumCrypto.generateX25519KeyPair().also {
+                myHandshakeEphemX25519 = it
+            }
+        }
+    }
+
     private fun sendHelloHandshake() {
         scope.launch(Dispatchers.IO) {
             val s = prefs.settingsFlow.first()
             val devId = prefs.ensureDeviceId()
+            val ephem = ensureMyHandshakeEphemX25519()
+            val ephemB64 = Base64.encodeToString(ephem.publicKey, Base64.NO_WRAP)
+            val hybridPubs = crypto.getMyHybridPublicKeys()
+            val hsSignature = crypto.signHandshakeBundle(
+                deviceId = devId,
+                ecdhPubBase64 = hybridPubs.ecdhPublicKeyBase64,
+                x25519PubBase64 = hybridPubs.x25519PublicKeyBase64,
+                mlKemPubBase64 = hybridPubs.mlKemPublicKeyBase64,
+                ephemeralX25519PubBase64 = ephemB64
+            )
             val hello = HandshakePayload(
                 deviceId = devId,
                 displayName = s.myDisplayName.ifBlank { Build.MODEL },
                 partnerNickname = s.myNickname,
                 myNickname = s.myNickname,
-                publicKeyBase64 = crypto.getPublicKeyBase64(),
+                publicKeyBase64 = hybridPubs.ecdhPublicKeyBase64,
                 deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
                 mood = s.myMood,
                 weather = s.myWeather,
@@ -1199,7 +1294,13 @@ class P2pSessionManager(
                 localIp = wifiTransport.getLocalIpv4Address(),
                 zeroTierIp = wifiTransport.getZeroTierIpv4Address(),
                 isPairedReconnect = (crypto.getSavedPartnerPublicKey() != null || s.isPaired),
-                isForeground = isAppForegroundLocal
+                isForeground = isAppForegroundLocal,
+                cryptoProtocolVersion = 3,
+                x25519PublicKeyBase64 = hybridPubs.x25519PublicKeyBase64,
+                mlKemPublicKeyBase64 = hybridPubs.mlKemPublicKeyBase64,
+                ed25519PublicKeyBase64 = hybridPubs.ed25519PublicKeyBase64,
+                ephemeralX25519PubBase64 = ephemB64,
+                handshakeSignatureBase64 = hsSignature
             )
             val pkt = SyncPacket(
                 packetId = UUID.randomUUID().toString(),
@@ -1398,15 +1499,37 @@ class P2pSessionManager(
         }
     }
 
-    private suspend fun transmitEncryptedInner(inner: InnerAction, key: ByteArray): Boolean {
+    private suspend fun transmitEncryptedInner(
+        inner: InnerAction,
+        key: ByteArray,
+        bypassRatchet: Boolean = false
+    ): Boolean {
         val devId = prefs.ensureDeviceId()
-        val encrypted = crypto.encryptString(innerAdapter.toJson(inner), key)
-        val pkt = SyncPacket(
-            packetId = UUID.randomUUID().toString(),
-            type = TYPE_E2EE,
-            senderDeviceId = devId,
-            encryptedPayload = encrypted
-        )
+        val plaintext = innerAdapter.toJson(inner)
+        val ratchet = if (!bypassRatchet) activeDoubleRatchet else null
+        val pkt = if (ratchet != null) {
+            val drMsg = ratchet.encrypt(plaintext.toByteArray(Charsets.UTF_8), devId)
+            SyncPacket(
+                packetId = UUID.randomUUID().toString(),
+                type = TYPE_E2EE,
+                senderDeviceId = devId,
+                encryptedPayload = drMsg.ciphertextBase64,
+                ratchetHeader = RatchetHeaderPayload(
+                    dhPublicKeyBase64 = drMsg.header.dhPublicKeyBase64,
+                    msgNumber = drMsg.header.msgNumber,
+                    prevChainLen = drMsg.header.prevChainLen,
+                    epoch = drMsg.header.epoch
+                )
+            )
+        } else {
+            val encrypted = crypto.encryptString(plaintext, key)
+            SyncPacket(
+                packetId = UUID.randomUUID().toString(),
+                type = TYPE_E2EE,
+                senderDeviceId = devId,
+                encryptedPayload = encrypted
+            )
+        }
         return sendRawJson(packetAdapter.toJson(pkt))
     }
 
@@ -1494,7 +1617,16 @@ class P2pSessionManager(
                     item.jsonBody
                 }
                 val inner = InnerAction(item.action, item.itemId, resolvedBody)
-                val enc = crypto.encryptString(innerAdapter.toJson(inner), relayKey)
+                val enc = crypto.sealPrivateRelayEnvelope(
+                    plaintext = innerAdapter.toJson(inner),
+                    partnerEcdhPubBase64 = partnerPub,
+                    envelopeId = item.id,
+                    mailboxId = mailboxId,
+                    senderTag = myTag,
+                    recipientTag = partnerTag,
+                    createdAt = item.createdAt,
+                    fallbackSessionKey = relayKey
+                )
                 val env = RelayPushEnvelope(
                     id = item.id,
                     mailboxId = mailboxId,
@@ -1527,6 +1659,7 @@ class P2pSessionManager(
         relayPullMutex.withLock {
             val mailboxId = crypto.computeRelayMailboxId(partnerPub)
             val myTag = crypto.computeRelayTag(crypto.getPublicKeyBase64())
+            val partnerTag = crypto.computeRelayTag(partnerPub)
             val token = crypto.getPrivateRelayToken()
             val items = PrivateRelayClient.pullEnvelopes(relayUrl, token, mailboxId, myTag)
             if (items.isEmpty()) return
@@ -1544,7 +1677,18 @@ class P2pSessionManager(
                         it.remove()
                     }
                 }
-                val plain = runCatching { crypto.decryptString(item.encryptedPayload, relayKey) }.getOrNull() ?: continue
+                val plain = runCatching {
+                    crypto.openPrivateRelayEnvelope(
+                        encryptedPayload = item.encryptedPayload,
+                        partnerEcdhPubBase64 = partnerPub,
+                        envelopeId = item.id,
+                        mailboxId = mailboxId,
+                        senderTag = partnerTag,
+                        recipientTag = myTag,
+                        createdAt = item.createdAt,
+                        fallbackSessionKey = relayKey
+                    )
+                }.getOrNull() ?: continue
                 val inner = runCatching { innerAdapter.fromJson(plain) }.getOrNull() ?: continue
                 dispatchInnerAction(inner)
             }
@@ -1635,13 +1779,135 @@ class P2pSessionManager(
                         }
                     }
 
+                    val v3Supported = h.cryptoProtocolVersion >= 3 &&
+                        !h.x25519PublicKeyBase64.isNullOrBlank() &&
+                        !h.mlKemPublicKeyBase64.isNullOrBlank() &&
+                        !h.ed25519PublicKeyBase64.isNullOrBlank() &&
+                        !h.ephemeralX25519PubBase64.isNullOrBlank()
+
+                    if (v3Supported) {
+                        val validSig = crypto.verifyHandshakeBundle(
+                            ed25519PubBase64 = h.ed25519PublicKeyBase64,
+                            signatureBase64 = h.handshakeSignatureBase64,
+                            deviceId = h.deviceId,
+                            ecdhPubBase64 = h.publicKeyBase64,
+                            x25519PubBase64 = h.x25519PublicKeyBase64,
+                            mlKemPubBase64 = h.mlKemPublicKeyBase64,
+                            ephemeralX25519PubBase64 = h.ephemeralX25519PubBase64
+                        )
+                        if (!validSig) {
+                            disconnectTransportOnly()
+                            return@launch
+                        }
+                    }
+
                     val derivedKey = runCatching { crypto.deriveSharedSessionKey(h.publicKeyBase64) }.getOrNull()
                         ?: return@launch
                     val myCode15 = runCatching { crypto.computeMy15DigitCode(h.publicKeyBase64) }.getOrNull()
                         ?: return@launch
 
-                    if (crypto.isSamePublicKeyConstantTime(savedKey, h.publicKeyBase64)) {
-                        sessionKey = derivedKey
+                    val isSavedPartner = crypto.isSamePublicKeyConstantTime(savedKey, h.publicKeyBase64)
+                    if (isSavedPartner && v3Supported) {
+                        val existingPq = crypto.getSavedPartnerHybridKeys()
+                        if (existingPq != null &&
+                            (!crypto.isSamePublicKeyConstantTime(existingPq.ed25519PublicKeyBase64, h.ed25519PublicKeyBase64) ||
+                                !crypto.isSamePublicKeyConstantTime(existingPq.x25519PublicKeyBase64, h.x25519PublicKeyBase64))
+                        ) {
+                            // Reject silent identity key swap on a previously pinned PQ peer
+                            disconnectTransportOnly()
+                            return@launch
+                        }
+                        if (existingPq == null) {
+                            crypto.savePartnerHybridKeys(
+                                h.x25519PublicKeyBase64,
+                                h.mlKemPublicKeyBase64,
+                                h.ed25519PublicKeyBase64
+                            )
+                        }
+                    }
+
+                    // Store handshake snapshot and optionally initiate ML-KEM-768 hybrid ratchet
+                    var hybridRootKey: ByteArray? = null
+                    var hybridRatchet: DoubleRatchetEngine? = null
+                    if (v3Supported) {
+                        val devId = prefs.ensureDeviceId()
+                        synchronized(ratchetInitLock) {
+                            peerHandshakeSnapshot = h
+                            val myPub = crypto.getPublicKeyBase64()
+                            val iAmInitiator = myPub < h.publicKeyBase64
+                            if (iAmInitiator && !kemInitiatedForSession) {
+                                kemInitiatedForSession = true
+                                val ephem = ensureMyHandshakeEphemX25519()
+                                val ephemB64 = Base64.encodeToString(ephem.publicKey, Base64.NO_WRAP)
+                                val peerKemPub = Base64.decode(h.mlKemPublicKeyBase64!!, Base64.NO_WRAP)
+                                val kem = HybridPostQuantumCrypto.mlKem768Encapsulate(peerKemPub)
+                                val kemCtB64 = Base64.encodeToString(kem.ciphertext, Base64.NO_WRAP)
+                                val epoch = System.currentTimeMillis()
+                                activeSessionEpoch = epoch
+
+                                hybridRootKey = runCatching {
+                                    crypto.deriveHybridSessionRootKey2048(
+                                        partnerEcdhPublicKeyBase64 = h.publicKeyBase64,
+                                        partnerX25519PublicKeyBase64 = h.x25519PublicKeyBase64!!,
+                                        myEphemeralX25519PrivateKey = ephem.privateKey,
+                                        partnerEphemeralX25519PublicKeyBase64 = h.ephemeralX25519PubBase64!!,
+                                        mlKemSharedSecret = kem.sharedSecret
+                                    )
+                                }.getOrNull()
+                                ParanoiaC4Cipher.zeroize(kem.sharedSecret)
+
+                                val myHybrid = crypto.getMyHybridPublicKeys()
+                                val sig = crypto.signHandshakeBundle(
+                                    deviceId = devId,
+                                    ecdhPubBase64 = myHybrid.ecdhPublicKeyBase64,
+                                    x25519PubBase64 = myHybrid.x25519PublicKeyBase64,
+                                    mlKemPubBase64 = myHybrid.mlKemPublicKeyBase64,
+                                    ephemeralX25519PubBase64 = ephemB64,
+                                    kemCiphertextBase64 = kemCtB64
+                                )
+                                if (hybridRootKey != null) {
+                                    val peerEphemBytes = Base64.decode(h.ephemeralX25519PubBase64!!, Base64.NO_WRAP)
+                                    hybridRatchet = DoubleRatchetEngine.initialize(
+                                        sharedHybridRoot2048 = hybridRootKey!!,
+                                        myInitialDhPair = ephem,
+                                        peerInitialDhPub = peerEphemBytes,
+                                        isInitiator = true,
+                                        sessionEpoch = epoch
+                                    )
+                                }
+                                sendRawJson(
+                                    packetAdapter.toJson(
+                                        SyncPacket(
+                                            packetId = UUID.randomUUID().toString(),
+                                            type = TYPE_KEM_FINISH,
+                                            senderDeviceId = devId,
+                                            kemFinish = KemFinishPayload(
+                                                deviceId = devId,
+                                                ecdhPublicKeyBase64 = myHybrid.ecdhPublicKeyBase64,
+                                                x25519PublicKeyBase64 = myHybrid.x25519PublicKeyBase64,
+                                                mlKemPublicKeyBase64 = myHybrid.mlKemPublicKeyBase64,
+                                                ed25519PublicKeyBase64 = myHybrid.ed25519PublicKeyBase64,
+                                                ephemeralX25519PubBase64 = ephemB64,
+                                                kemCiphertextBase64 = kemCtB64,
+                                                handshakeSignatureBase64 = sig,
+                                                sessionEpoch = epoch
+                                            )
+                                        )
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    val effectiveKey = hybridRootKey ?: derivedKey
+                    if (isSavedPartner) {
+                        if (hybridRatchet != null) {
+                            synchronized(ratchetInitLock) {
+                                activeDoubleRatchet?.destroy()
+                                activeDoubleRatchet = hybridRatchet
+                            }
+                        }
+                        sessionKey = effectiveKey
                         pendingSessionKey = null
                         val avatarPath = savePartnerAvatarFromBase64(h.avatarBase64)
                         prefs.updatePartnerFromSync(
@@ -1671,6 +1937,8 @@ class P2pSessionManager(
                         )
                         _state.value = _state.value.copy(
                             isVerifiedSession = true,
+                            isPostQuantumActive = activeDoubleRatchet != null,
+                            isDoubleRatchetActive = activeDoubleRatchet != null,
                             isPartnerForeground = h.isForeground,
                             sasPrompt = null,
                             connectedPeerLabel = h.displayName
@@ -1682,17 +1950,23 @@ class P2pSessionManager(
                                     itemId = "presence",
                                     jsonBody = presenceAdapter.toJson(PresenceSyncPayload(online = false))
                                 ),
-                                derivedKey
+                                effectiveKey
                             )
                         }
-                        replayEarlyE2eeBuffer(derivedKey)
-                        pushFullStateSnapshotToPartner(derivedKey)
+                        replayEarlyE2eeBuffer(effectiveKey)
+                        pushFullStateSnapshotToPartner(effectiveKey)
                         flushPendingOutbox()
                     } else {
                         // Strict gate: do NOT assign sessionKey or trust profile data until 15-digit code is verified
                         sasFailedAttempts = 0
                         sessionKey = null
-                        pendingSessionKey = derivedKey
+                        pendingSessionKey = effectiveKey
+                        if (hybridRatchet != null) {
+                            synchronized(ratchetInitLock) {
+                                pendingRatchet?.destroy()
+                                pendingRatchet = hybridRatchet
+                            }
+                        }
                         _state.value = _state.value.copy(
                             isVerifiedSession = false,
                             connectedPeerLabel = h.displayName,
@@ -1704,6 +1978,94 @@ class P2pSessionManager(
                                 handshake = h
                             )
                         )
+                    }
+                }
+            }
+            TYPE_KEM_FINISH -> {
+                val kf = pkt.kemFinish ?: return
+                scope.launch(Dispatchers.IO) {
+                    val savedKey = crypto.getSavedPartnerPublicKey()
+                    val peerHs = synchronized(ratchetInitLock) { peerHandshakeSnapshot }
+                    val expectedEcdh = peerHs?.publicKeyBase64 ?: savedKey ?: return@launch
+                    if (!crypto.isSamePublicKeyConstantTime(expectedEcdh, kf.ecdhPublicKeyBase64)) {
+                        disconnectTransportOnly()
+                        return@launch
+                    }
+                    val validSig = crypto.verifyHandshakeBundle(
+                        ed25519PubBase64 = kf.ed25519PublicKeyBase64,
+                        signatureBase64 = kf.handshakeSignatureBase64,
+                        deviceId = kf.deviceId,
+                        ecdhPubBase64 = kf.ecdhPublicKeyBase64,
+                        x25519PubBase64 = kf.x25519PublicKeyBase64,
+                        mlKemPubBase64 = kf.mlKemPublicKeyBase64,
+                        ephemeralX25519PubBase64 = kf.ephemeralX25519PubBase64,
+                        kemCiphertextBase64 = kf.kemCiphertextBase64
+                    )
+                    if (!validSig) {
+                        disconnectTransportOnly()
+                        return@launch
+                    }
+                    val existingPq = crypto.getSavedPartnerHybridKeys()
+                    if (existingPq != null &&
+                        (!crypto.isSamePublicKeyConstantTime(existingPq.ed25519PublicKeyBase64, kf.ed25519PublicKeyBase64) ||
+                            !crypto.isSamePublicKeyConstantTime(existingPq.x25519PublicKeyBase64, kf.x25519PublicKeyBase64))
+                    ) {
+                        disconnectTransportOnly()
+                        return@launch
+                    }
+                    val myKem = crypto.getOrCreateMlKem768KeyPair()
+                    val kemCt = runCatching { Base64.decode(kf.kemCiphertextBase64, Base64.NO_WRAP) }.getOrNull() ?: return@launch
+                    val kemSecret = runCatching { HybridPostQuantumCrypto.mlKem768Decapsulate(myKem.privateKey, kemCt) }
+                        .also { ParanoiaC4Cipher.zeroize(myKem.privateKey) }
+                        .getOrNull() ?: return@launch
+
+                    val ephem = ensureMyHandshakeEphemX25519()
+                    val hybridRoot = runCatching {
+                        crypto.deriveHybridSessionRootKey2048(
+                            partnerEcdhPublicKeyBase64 = kf.ecdhPublicKeyBase64,
+                            partnerX25519PublicKeyBase64 = kf.x25519PublicKeyBase64,
+                            myEphemeralX25519PrivateKey = ephem.privateKey,
+                            partnerEphemeralX25519PublicKeyBase64 = kf.ephemeralX25519PubBase64,
+                            mlKemSharedSecret = kemSecret
+                        )
+                    }.also { ParanoiaC4Cipher.zeroize(kemSecret) }.getOrNull() ?: return@launch
+
+                    val peerEphemBytes = Base64.decode(kf.ephemeralX25519PubBase64, Base64.NO_WRAP)
+                    val ratchet = DoubleRatchetEngine.initialize(
+                        sharedHybridRoot2048 = hybridRoot,
+                        myInitialDhPair = ephem,
+                        peerInitialDhPub = peerEphemBytes,
+                        isInitiator = false,
+                        sessionEpoch = kf.sessionEpoch
+                    )
+                    activeSessionEpoch = kf.sessionEpoch
+
+                    val isSavedPartner = crypto.isSamePublicKeyConstantTime(savedKey, kf.ecdhPublicKeyBase64)
+                    if (isSavedPartner) {
+                        crypto.savePartnerHybridKeys(
+                            kf.x25519PublicKeyBase64,
+                            kf.mlKemPublicKeyBase64,
+                            kf.ed25519PublicKeyBase64
+                        )
+                        synchronized(ratchetInitLock) {
+                            activeDoubleRatchet?.destroy()
+                            activeDoubleRatchet = ratchet
+                        }
+                        sessionKey = hybridRoot
+                        pendingSessionKey = null
+                        _state.value = _state.value.copy(
+                            isVerifiedSession = true,
+                            isPostQuantumActive = true,
+                            isDoubleRatchetActive = true
+                        )
+                        replayEarlyE2eeBuffer(hybridRoot)
+                    } else {
+                        // Hold strictly behind 15-digit SAS gate
+                        pendingSessionKey = hybridRoot
+                        synchronized(ratchetInitLock) {
+                            pendingRatchet?.destroy()
+                            pendingRatchet = ratchet
+                        }
                     }
                 }
             }
@@ -1724,6 +2086,7 @@ class P2pSessionManager(
             TYPE_PONG -> Unit
             TYPE_E2EE -> {
                 val enc = pkt.encryptedPayload ?: return
+                val rHeader = pkt.ratchetHeader
                 if (!_state.value.isVerifiedSession) {
                     val prompt = _state.value.sasPrompt
                     val pKey = pendingSessionKey
@@ -1743,13 +2106,39 @@ class P2pSessionManager(
                         }
                         synchronized(earlyE2eeBuffer) {
                             if (earlyE2eeBuffer.size >= 40) earlyE2eeBuffer.removeFirst()
-                            earlyE2eeBuffer.addLast(enc)
+                            earlyE2eeBuffer.addLast(Triple(enc, rHeader, pkt.senderDeviceId))
                         }
                     }
                     return
                 }
                 val key = sessionKey ?: return
-                val plain = runCatching { crypto.decryptString(enc, key) }.getOrNull() ?: return
+                val ratchet = activeDoubleRatchet
+                if (rHeader != null && ratchet == null) {
+                    synchronized(earlyE2eeBuffer) {
+                        if (earlyE2eeBuffer.size >= 40) earlyE2eeBuffer.removeFirst()
+                        earlyE2eeBuffer.addLast(Triple(enc, rHeader, pkt.senderDeviceId))
+                    }
+                    return
+                }
+                val plain = runCatching {
+                    if (rHeader != null && ratchet != null) {
+                        String(
+                            ratchet.decrypt(
+                                DoubleRatchetEngine.RatchetHeader(
+                                    dhPublicKeyBase64 = rHeader.dhPublicKeyBase64,
+                                    msgNumber = rHeader.msgNumber,
+                                    prevChainLen = rHeader.prevChainLen,
+                                    epoch = rHeader.epoch
+                                ),
+                                enc,
+                                pkt.senderDeviceId
+                            ),
+                            Charsets.UTF_8
+                        )
+                    } else {
+                        crypto.decryptString(enc, key)
+                    }
+                }.getOrNull() ?: return
                 val inner = runCatching { innerAdapter.fromJson(plain) }.getOrNull() ?: return
                 dispatchInnerAction(inner)
             }
@@ -2777,6 +3166,7 @@ class P2pSessionManager(
         const val PAIRING_CODE_PREFIX = "BAYNANA1:"
 
         const val TYPE_HELLO = "HELLO"
+        const val TYPE_KEM_FINISH = "KEM_FINISH"
         const val TYPE_E2EE = "E2EE"
         const val TYPE_PING = "PING"
         const val TYPE_PONG = "PONG"
