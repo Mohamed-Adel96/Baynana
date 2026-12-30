@@ -111,6 +111,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -130,6 +132,7 @@ import androidx.core.net.toUri
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -183,6 +186,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -937,32 +941,32 @@ fun OnboardingWalkthroughScreen(
         listOf(
             WalkthroughSlide(
                 art = WalkthroughArt.CHAT_CALLS,
-                titleAr = "شات ومكالمات مشفرة بتدوير مفاتيح لحظي",
-                titleEn = "Encrypted Chat, Calls & Forward Secrecy",
-                descAr = "اتكلموا سوا على الواي فاي أو ZeroTier أو بالوسيط الخاص الاختياري لو جهاز الشريك مقفول. كل رسالة بتتشفّر بمفتاح جديد متغيّر (Double Ratchet) مع رسائل صوتية، صور، فيديوهات، سيلفي GIF، ومكالمات صوت وفيديو ومشاركة شاشة.",
-                descEn = "Chat and call over local Wi-Fi, ZeroTier, or the optional Private Relay when your partner is offline. Every message uses a rotating Double Ratchet key with voice notes, media, GIF selfies, calls, and screen sharing."
+                titleAr = "شات ومكالمات خاصة ليكم",
+                titleEn = "Private Chat & Calls",
+                descAr = "اتكلموا سوا على الواي فاي أو ZeroTier برسائل صوتية وصور وفيديوهات، ومكالمات صوت وفيديو ومشاركة شاشة.",
+                descEn = "Chat and call over Wi-Fi or ZeroTier with voice notes, photos, videos, and screen sharing."
             ),
             WalkthroughSlide(
                 art = WalkthroughArt.HOME_SPACE,
-                titleAr = "شاشة رئيسية حية ليكم لوحدكم",
-                titleEn = "Living Home Screen & Live Status",
-                descAr = "زّينوا الرئيسية بألبوم صور الخلفية مع قلوب متحركة ناعمة، وشوفوا الطقس والمكان وحالة كل واحد فيكم وعدّاد الأيام المميزة مباشرة.",
-                descEn = "Personalize Home with shared cover photos and floating hearts, and see live weather, location, status moods, and pinned day counters together."
+                titleAr = "شاشة رئيسية حية ليكم",
+                titleEn = "Living Home Screen",
+                descAr = "زّينوا الرئيسية بصوركم وقلوب متحركة، وشوفوا الطقس والمكان وعدّاد الأيام المميزة مباشرة.",
+                descEn = "Personalize Home with shared photos, floating hearts, live weather, and pinned day counters."
             ),
             WalkthroughSlide(
                 art = WalkthroughArt.LETTERS_MEMORIES,
-                titleAr = "ذكرياتكم ومحرر الصور وجوابات الحب",
-                titleEn = "Memories, Photo Editor & Love Letters",
-                descAr = "رتّبوا صوركم وفيديوهاتكم في القصة والألبومات، عدّلوا الصور بالنصوص والإطارات الدائرية والملصقات، واستمتعوا بمشغل فيديو كامل وجوابات حب مؤجلة.",
-                descEn = "Organize photos and videos in Story & Albums, decorate photos with rounded text frames and stickers, watch full-screen videos, and send scheduled love letters."
+                titleAr = "ذكرياتكم وجوابات الحب",
+                titleEn = "Memories & Love Letters",
+                descAr = "رتّبوا صوركم وفيديوهاتكم في القصة والألبومات، عدّلوا الصور، وابعتوا جوابات حب مؤجلة.",
+                descEn = "Save photos and videos in Story & Albums, edit pictures, and send scheduled love letters."
             ),
             CalendarSlide(),
             WalkthroughSlide(
                 art = WalkthroughArt.SECURITY_WEB,
-                titleAr = "تشفير ما بعد الكم وحماية كاملة لبياناتكم",
-                titleEn = "Post-Quantum Security & Local Vault",
-                descAr = "نظام أمان متطور بمستوى عالمي: تبادل مفاتيح هجين مقاوم للكم (ML-KEM-768 + X25519 + ECDH P-384) مع توقيع Ed25519، ومحرك Paranoia C4V3-2048 مع منع إعادة الإرسال، وتشفير قاعدة البيانات محلياً بـ SQLCipher ونسخ احتياطي .baynana (BYN3) متوافق مع النسخ القديمة.",
-                descEn = "Next-gen protection: hybrid post-quantum key exchange (ML-KEM-768 + X25519 + ECDH P-384) with Ed25519 auth, Paranoia C4V3-2048 with replay defense, SQLCipher encrypted local vault, Android Keystore, and BYN3 .baynana backups compatible with older archives."
+                titleAr = "خصوصية وتشفير كامل لبياناتكم",
+                titleEn = "Complete Privacy & Security",
+                descAr = "محادثاتكم مشفرة بتشفير ما بعد الكم من طرف إلى طرف، وبياناتكم محفوظة بأمان على جهازكم فقط.",
+                descEn = "Your chats use post-quantum end-to-end encryption, and all your data stays safely on your device."
             )
         )
     }
@@ -1208,63 +1212,10 @@ fun OnboardingWalkthroughScreen(
                             text = if (isArabic) slide.descAr else slide.descEn,
                             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        if (slide.art == WalkthroughArt.SECURITY_WEB) {
-                            Spacer(Modifier.height(16.dp))
-                            val highlights = if (isArabic) {
-                                listOf(
-                                    Icons.Default.Shield to "مقاوم للحواسيب الكمية • ML-KEM-768 + X25519",
-                                    Icons.Default.VerifiedUser to "سرية أمامية وتعافٍ ذاتي • Double Ratchet",
-                                    Icons.Default.Lock to "قاعدة بيانات مشفّرة • SQLCipher AES-256",
-                                    Icons.Default.Backup to "نسخ .baynana BYN3 متوافق مع النسخ القديمة"
-                                )
-                            } else {
-                                listOf(
-                                    Icons.Default.Shield to "Post-Quantum Hybrid • ML-KEM-768 + X25519",
-                                    Icons.Default.VerifiedUser to "Forward Secrecy & Healing • Double Ratchet",
-                                    Icons.Default.Lock to "Encrypted Local Vault • SQLCipher AES-256",
-                                    Icons.Default.Backup to ".baynana BYN3 Backups • Full Legacy Support"
-                                )
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("walkthrough_security_highlights"),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                highlights.forEach { (icon, label) ->
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -1507,10 +1458,10 @@ fun OnboardingWalkthroughScreen(
 
 private fun CalendarSlide() = WalkthroughSlide(
     art = WalkthroughArt.CALENDAR_NOTES,
-    titleAr = "التقويم والمناسبات والأعياد المصرية",
-    titleEn = "Calendar, Milestones & Egyptian Holidays",
-    descAr = "احسبوا أيامكم سوا ومضاعفات الـ 100 يوم، وثبّتوا أي مناسبة على الرئيسية مع الأعياد والمناسبات المصرية الرسمية وعيدي الحب والملاحظات المشتركة.",
-    descEn = "Track Day 1 milestones, 100-day anniversaries, pinned countdowns, official Egyptian holidays plus Valentine's dates, and shared notes."
+    titleAr = "التقويم والمناسبات والأعياد",
+    titleEn = "Calendar & Milestones",
+    descAr = "احسبوا أيامكم سوا ومضاعفات الـ 100 يوم، وثبّتوا مناسباتكم مع الأعياد المصرية والملاحظات.",
+    descEn = "Track Day 1 milestones, 100-day anniversaries, Egyptian holidays, and shared notes together."
 )
 
 @Composable
@@ -1703,19 +1654,47 @@ fun OnboardingChoiceScreen(
     }
 
     pendingImportUri?.let { uri ->
+        var showImportPassword by remember(uri) { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { if (!isImporting) pendingImportUri = null },
+            onDismissRequest = {
+                if (!isImporting) {
+                    pendingImportUri = null
+                    importPassword = ""
+                    errorMessage = null
+                }
+            },
             title = { Text(strings.importAppDataBtn) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.backupPasswordEnterDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = importPassword,
-                        onValueChange = { importPassword = it },
+                        onValueChange = {
+                            importPassword = it
+                            errorMessage = null
+                        },
                         label = { Text(strings.backupPasswordHint) },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showImportPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showImportPassword = !showImportPassword },
+                                modifier = Modifier.testTag("onboarding_import_password_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showImportPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showImportPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
                         singleLine = true,
                         enabled = !isImporting,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("onboarding_import_password_input")
                     )
                     errorMessage?.let { err ->
                         Text(
@@ -1733,7 +1712,8 @@ fun OnboardingChoiceScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
-                        .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp),
+                        .defaultMinSize(minWidth = 104.dp, minHeight = 44.dp)
+                        .testTag("onboarding_import_confirm_btn"),
                     onClick = {
                         errorMessage = null
                         isImporting = true
@@ -1741,6 +1721,7 @@ fun OnboardingChoiceScreen(
                             isImporting = false
                             if (ok) {
                                 pendingImportUri = null
+                                importPassword = ""
                                 onImportSuccessNavigateToPairing()
                             } else {
                                 errorMessage = if (isArabic) {
@@ -1755,7 +1736,7 @@ fun OnboardingChoiceScreen(
                     if (isImporting) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     } else {
-                        Text(strings.doneBtn)
+                        Text(strings.backupDecryptRestoreBtn)
                     }
                 }
             },
@@ -2954,12 +2935,18 @@ private fun PairingContentBody(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(strings.e2eeVerifiedBadge, style = MaterialTheme.typography.labelLarge, color = themeColor)
         IconButtonWithBadge(
-            connected = p2pState.isConnected,
-            onRefresh = onRefreshDiscovery
+            connected = p2pState.isConnected
+        )
+        Text(
+            text = strings.e2eeVerifiedBadge,
+            style = MaterialTheme.typography.labelLarge,
+            color = themeColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
     Spacer(Modifier.height(8.dp))
@@ -3521,19 +3508,13 @@ private fun copyTextToClipboard(context: Context, text: String) {
 }
 
 @Composable
-private fun IconButtonWithBadge(connected: Boolean, onRefresh: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(if (connected) SoftSageOnline else HeartGlow)
-        )
-        Spacer(Modifier.width(8.dp))
-        OutlinedButton(onClick = onRefresh) {
-            Icon(Icons.Default.Refresh, contentDescription = "Scan")
-        }
-    }
+private fun IconButtonWithBadge(connected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(if (connected) SoftSageOnline else HeartGlow)
+    )
 }
 
 @Composable

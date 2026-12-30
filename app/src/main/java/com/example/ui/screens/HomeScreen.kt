@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -69,6 +73,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,6 +90,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -284,6 +290,7 @@ fun HomeScreen(
         if (isArabic) "شريك حياتي" else "Partner"
     )
 
+    val isOnlineForWeather = rememberIsNetworkConnected(context)
     val isDaytime = EpochDayUtils.isDaytimeLocalHour()
     val tempText = formatHeaderWeatherRange(
         tempC = settings.myWeatherTempC,
@@ -576,15 +583,24 @@ fun HomeScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(weatherToEmoji(settings.myWeather), fontSize = 18.sp)
-                                if (tempText != null) {
-                                    Text(
-                                        text = tempText,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                if (isOnlineForWeather) {
+                                    Text(weatherToEmoji(settings.myWeather), fontSize = 18.sp)
+                                    if (tempText != null) {
+                                        Text(
+                                            text = tempText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 } else {
-                                    Text(moodToEmoji(settings.myMood), fontSize = 12.sp)
+                                    Icon(
+                                        imageVector = Icons.Default.WifiOff,
+                                        contentDescription = if (isArabic) "غير متصل" else "Offline",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .testTag("home_my_weather_offline_icon")
+                                    )
                                 }
                             }
                         }
@@ -668,15 +684,24 @@ fun HomeScreen(
                                 .testTag("home_partner_avatar")
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(weatherToEmoji(settings.partnerWeather), fontSize = 18.sp)
-                                if (partnerTempText != null) {
-                                    Text(
-                                        text = partnerTempText,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                if (isOnlineForWeather) {
+                                    Text(weatherToEmoji(settings.partnerWeather), fontSize = 18.sp)
+                                    if (partnerTempText != null) {
+                                        Text(
+                                            text = partnerTempText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 } else {
-                                    Text(moodToEmoji(settings.partnerMood), fontSize = 12.sp)
+                                    Icon(
+                                        imageVector = Icons.Default.WifiOff,
+                                        contentDescription = if (isArabic) "غير متصل" else "Offline",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .testTag("home_partner_weather_offline_icon")
+                                    )
                                 }
                             }
                             Spacer(Modifier.width(6.dp))
@@ -1845,16 +1870,19 @@ internal fun HeartCurtainTransitionOverlay(
             Color(0xFFF43F5E),
             Color(0xFFFFE4EC)
         )
-        List(72) { idx ->
-            val col = idx % 8
-            val row = idx / 8
+        List(180) { idx ->
+            val cols = 10
+            val rows = 18
+            val col = idx % cols
+            val row = idx / cols
+            val stagger = if (row % 2 == 0) 0f else 0.052f
             CurtainHeartSpec(
-                xFraction = ((col * 0.125f) + ((row % 3) * 0.032f)).coerceIn(0.02f, 0.96f),
-                yOffsetFraction = (row / 8f) * 0.95f,
-                radiusDp = 24f + ((idx * 5) % 24),
+                xFraction = (-0.02f + col * 0.115f + stagger).coerceIn(-0.04f, 1.04f),
+                yOffsetFraction = (row.toFloat() / (rows - 1).coerceAtLeast(1)) * 1.18f,
+                radiusDp = 38f + ((idx * 7) % 30),
                 color = palette[idx % palette.size],
-                speedMult = 1.10f + (idx % 4) * 0.16f,
-                swayPx = 12f + (idx % 5) * 4f
+                speedMult = 1.12f + (idx % 4) * 0.05f,
+                swayPx = 10f + (idx % 5) * 3f
             )
         }
     }
@@ -2078,9 +2106,40 @@ internal fun weatherToEmoji(raw: String): String = when (raw.lowercase(Locale.US
     else -> raw.ifBlank { "☀️" }
 }
 
-private fun moodToEmoji(raw: String): String = when (raw.lowercase(Locale.US)) {
-    "happy" -> "😊"
-    "loving" -> "🥰"
-    "sleepy" -> "😴"
-    else -> raw.ifBlank { "🥰" }
+@Composable
+private fun rememberIsNetworkConnected(context: Context): Boolean {
+    val cm = remember(context) {
+        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+    fun checkNow(): Boolean {
+        if (cm == null) return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return hasTransport &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+    var connected by remember(cm) { mutableStateOf(checkNow()) }
+    DisposableEffect(cm) {
+        if (cm == null) return@DisposableEffect onDispose {}
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                connected = checkNow()
+            }
+
+            override fun onLost(network: Network) {
+                connected = checkNow()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                connected = checkNow()
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
+    }
+    return connected
 }

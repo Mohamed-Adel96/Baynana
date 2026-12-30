@@ -959,37 +959,7 @@ class BaynanaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnectAndWipeAllData(onComplete: () -> Unit) {
-        container.appScope.launch(Dispatchers.IO) {
-            BaynanaBackgroundService.stop(appContext)
-            webPortal.revokeAllSessionsAndPending()
-            webPortal.stop()
-            prefsStore.clearTrustedWebDevices()
-            p2p.clearPartnerDisconnectPrompt()
-            ambientMusicPlayer.stop()
-            voiceNoteRecorder.stopPlayback()
-            voiceNoteRecorder.stopRecording()
-            p2p.wipeAllSecurityAndTransport()
-            db.clearAllTables()
-            listOf(
-                "media",
-                "received_media",
-                "restored_media",
-                "voice_notes",
-                "gif_selfies",
-                "edited_media",
-                "saved_pictures",
-                "ringtones"
-            ).forEach { dirName ->
-                File(appContext.filesDir, dirName).deleteRecursively()
-            }
-            prefsStore.resetSettingsOnDisconnect(wipeAllData = true)
-            prefsStore.ensureDeviceId()
-            container.isLocked.value = false
-            p2p.startLocalServices()
-            withContext(Dispatchers.Main) {
-                onComplete()
-            }
-        }
+        container.disconnectAndWipeAllData(onComplete)
     }
 
     fun markNotificationsRead() {

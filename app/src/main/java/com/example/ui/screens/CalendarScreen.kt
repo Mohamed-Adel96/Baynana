@@ -105,6 +105,17 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
+private data class CalendarBirthdayEntry(
+    val key: String,
+    val title: String,
+    val birthEpochDay: Long,
+    val yearEpochDay: Long,
+    val nextEpochDay: Long,
+    val daysUntil: Long,
+    val turningAge: Int?,
+    val nextTurningAge: Int?
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(
@@ -128,7 +139,11 @@ fun CalendarScreen(
     onExportToSystemCalendar: (CalendarItemEntity) -> Unit,
     holidayCountries: Set<String> = setOf("EG"),
     onToggleHolidayCountry: (String) -> Unit = {},
-    pairingAnchorMs: Long = 0L
+    pairingAnchorMs: Long = 0L,
+    myBirthdayEpochDay: Long? = null,
+    partnerBirthdayEpochDay: Long? = null,
+    myDisplayName: String = "",
+    partnerDisplayName: String = ""
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditor by remember { mutableStateOf(false) }
@@ -150,6 +165,67 @@ fun CalendarScreen(
     }
     val monthHolidays = remember(displayedYear, displayedMonth, holidayRefreshTick) {
         HolidayCatalog.holidaysForMonth(displayedYear, displayedMonth, alwaysEnabledCountries)
+    }
+    val birthdayItems = remember(
+        myBirthdayEpochDay,
+        partnerBirthdayEpochDay,
+        myDisplayName,
+        partnerDisplayName,
+        displayedYear,
+        todayEpoch,
+        isArabic
+    ) {
+        buildList {
+            fun addBirthday(key: String, birthEpochDay: Long?, isMe: Boolean, rawName: String) {
+                if (birthEpochDay == null) return
+                val yearEpochDay = EpochDayUtils.annualOccurrenceEpochDay(birthEpochDay, displayedYear)
+                val nextEpochDay = EpochDayUtils.nextAnnualOccurrenceEpochDay(birthEpochDay, todayEpoch)
+                val daysUntil = (nextEpochDay - todayEpoch).coerceAtLeast(0L)
+                val birthYear = EpochDayUtils.epochDayYear(birthEpochDay)
+                val turningAge = (displayedYear - birthYear).takeIf { it > 0 }
+                val nextTurningAge = (EpochDayUtils.epochDayYear(nextEpochDay) - birthYear).takeIf { it > 0 }
+                val cleanName = rawName.trim()
+                val title = if (isMe) {
+                    if (isArabic) {
+                        if (cleanName.isNotEmpty()) "عيد ميلادك ($cleanName)" else "عيد ميلادك"
+                    } else {
+                        if (cleanName.isNotEmpty()) "Your Birthday ($cleanName)" else "Your Birthday"
+                    }
+                } else {
+                    if (isArabic) {
+                        if (cleanName.isNotEmpty()) "عيد ميلاد $cleanName" else "عيد ميلاد الشريك"
+                    } else {
+                        if (cleanName.isNotEmpty()) "$cleanName's Birthday" else "Partner's Birthday"
+                    }
+                }
+                add(
+                    CalendarBirthdayEntry(
+                        key = key,
+                        title = title,
+                        birthEpochDay = birthEpochDay,
+                        yearEpochDay = yearEpochDay,
+                        nextEpochDay = nextEpochDay,
+                        daysUntil = daysUntil,
+                        turningAge = turningAge,
+                        nextTurningAge = nextTurningAge
+                    )
+                )
+            }
+            addBirthday("bday_me", myBirthdayEpochDay, isMe = true, rawName = myDisplayName)
+            addBirthday("bday_partner", partnerBirthdayEpochDay, isMe = false, rawName = partnerDisplayName)
+        }
+    }
+    val monthBirthdays = remember(birthdayItems, displayedMonth) {
+        birthdayItems.filter { entry ->
+            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                timeInMillis = EpochDayUtils.epochDayToUtcMillis(entry.yearEpochDay)
+            }
+            cal.get(java.util.Calendar.MONTH) == displayedMonth
+        }.groupBy { it.yearEpochDay }
+    }
+    val selectedDayBirthdays = remember(monthBirthdays, selectedEpochFilter) {
+        if (selectedEpochFilter == null) emptyList()
+        else monthBirthdays[selectedEpochFilter].orEmpty()
     }
     val selectedDayHolidays = remember(monthHolidays, selectedEpochFilter) {
         if (selectedEpochFilter == null) emptyList()
@@ -221,7 +297,7 @@ fun CalendarScreen(
                             todayEpoch = todayEpoch,
                             selectedEpochDay = selectedEpochFilter,
                             eventEpochDays = remember(items) { items.map { it.epochDay }.toSet() },
-                            holidayEpochDays = monthHolidays.keys,
+                            holidayEpochDays = remember(monthHolidays, monthBirthdays) { monthHolidays.keys + monthBirthdays.keys },
                             holidaysBtnLabel = strings.setHolidaysBtn,
                             onOpenHolidaysSettings = { showHolidayDialog = true },
                             isArabic = isArabic,
@@ -247,7 +323,7 @@ fun CalendarScreen(
                             }
                         )
                     }
-                    if (selectedEpochFilter != null && (selectedDayHolidays.isNotEmpty() || selectedDaySpecialOccasions.isNotEmpty())) {
+                    if (selectedEpochFilter != null && (selectedDayHolidays.isNotEmpty() || selectedDaySpecialOccasions.isNotEmpty() || selectedDayBirthdays.isNotEmpty())) {
                         item(key = "selected_day_holidays_card") {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -265,6 +341,16 @@ fun CalendarScreen(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.primary
                                     )
+                                    selectedDayBirthdays.forEach { b ->
+                                        val ageSuffix = b.turningAge?.let {
+                                            if (isArabic) " • $it سنة" else " • turns $it"
+                                        }.orEmpty()
+                                        Text(
+                                            text = "🎂 ${b.title}$ageSuffix",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = HeartGlow
+                                        )
+                                    }
                                     selectedDayHolidays.forEach { h ->
                                         Text(
                                             text = "🎉 ${if (isArabic) h.titleAr else h.titleEn}",
@@ -283,9 +369,50 @@ fun CalendarScreen(
                             }
                         }
                     }
+                } else if (birthdayItems.isNotEmpty()) {
+                    items(birthdayItems.sortedBy { it.daysUntil }, key = { it.key }) { b ->
+                        val countdownText = when {
+                            b.daysUntil == 0L -> if (isArabic) "النهاردة! 🎉🎂" else "Today! 🎉🎂"
+                            b.daysUntil == 1L -> if (isArabic) "فاضل يوم واحد" else "1 day left"
+                            else -> "${strings.daysLeftPrefix} ${b.daysUntil} ${strings.dayLabel}"
+                        }
+                        val turningText = b.nextTurningAge?.let {
+                            if (isArabic) " • $it سنة" else " • turns $it"
+                        }.orEmpty()
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("calendar_birthday_card_${b.key}"),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "🎂 ${b.title}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "${EpochDayUtils.formatEpochDayUtc(b.nextEpochDay)}$turningText",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = countdownText,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = HeartGlow
+                                )
+                            }
+                        }
+                    }
                 }
 
-                if (filtered.isEmpty()) {
+                if (filtered.isEmpty() && (currentTab == 0 || birthdayItems.isEmpty())) {
                     item(key = "empty_state") {
                         Card(
                             shape = RoundedCornerShape(22.dp),
@@ -689,6 +816,45 @@ fun CalendarScreen(
                         .testTag("calendar_year_holidays_list"),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    items(birthdayItems.sortedBy { it.yearEpochDay }, key = { "hol_${it.key}" }) { b ->
+                        val isTodayBirthday = b.yearEpochDay == todayEpoch
+                        val ageSuffix = b.turningAge?.let {
+                            if (isArabic) " • $it سنة" else " • turns $it"
+                        }.orEmpty()
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isTodayBirthday) 0.85f else 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "🎂 ${b.title}$ageSuffix",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = HeartGlow
+                                    )
+                                    Text(
+                                        text = EpochDayUtils.formatEpochDayUtc(b.yearEpochDay),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isTodayBirthday) {
+                                    Text(
+                                        text = if (isArabic) "اليوم" else "Today",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
                     items(yearHolidays, key = { "${it.epochDay}|${it.titleEn}" }) { h ->
                         val isTodayHoliday = h.epochDay == todayEpoch
                         Surface(

@@ -1,6 +1,8 @@
 package com.example.core.web
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Base64
 import com.example.core.audio.AppMusicTrack
 import com.example.core.chat.ChatMediaBatchUtils
@@ -249,7 +251,12 @@ class LocalWebPortalServer(
     private val onSwitchCallCameraFromWeb: () -> Unit = {},
     private val onSetCallScreenShareFromWeb: (active: Boolean) -> Unit = {},
     private val onWebOutgoingAudio: (pcmBase64: String, seq: Long) -> Unit = { _, _ -> },
-    private val onWebOutgoingVideo: (jpegBytes: ByteArray, seq: Long) -> Unit = { _, _ -> }
+    private val onWebOutgoingVideo: (jpegBytes: ByteArray, seq: Long) -> Unit = { _, _ -> },
+    private val isPartnerDisconnectedProvider: () -> Boolean = { false },
+    private val onPartnerDisconnectKeepFromWeb: () -> Unit = {},
+    private val onPartnerDisconnectWipeFromWeb: () -> Unit = {},
+    private val onExportBackupFromWeb: (password: String) -> ByteArray? = { null },
+    private val onImportBackupFromWeb: (bytes: ByteArray, password: String) -> Int = { _, _ -> -1 }
 ) {
     private val random = SecureRandom()
     private val pendingQueue = ConcurrentHashMap<String, WebApprovalRequest>()
@@ -715,6 +722,16 @@ class LocalWebPortalServer(
                         onMarkNotificationsRead()
                         writeJsonResponse(out, 200, JSONObject().put("ok", true))
                     }
+                    req.method == "POST" && req.path == "/api/partner-disconnect/keep" -> {
+                        onPartnerDisconnectKeepFromWeb()
+                        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+                    }
+                    req.method == "POST" && req.path == "/api/partner-disconnect/wipe" -> {
+                        onPartnerDisconnectWipeFromWeb()
+                        writeJsonResponse(out, 200, JSONObject().put("ok", true))
+                    }
+                    req.method == "POST" && req.path == "/api/backup/export" -> handlePostBackupExport(req, out)
+                    req.method == "POST" && req.path == "/api/backup/import" -> handlePostBackupImport(req, out)
                     else -> writeJsonResponse(out, 404, JSONObject().put("error", "Not found"))
                 }
             }
@@ -1569,7 +1586,9 @@ class LocalWebPortalServer(
                     if (isAr) EgyptianArabicStrings.aboutAppDescription else EnglishStrings.aboutAppDescription
                 )
                 .put("isDaytime", isDaytime)
+                .put("weatherOnline", isNetworkOnlineForWeather())
                 .put("partnerOnline", isPartnerOnlineProvider())
+                .put("partnerDisconnected", isPartnerDisconnectedProvider())
                 .put("partnerTyping", isPartnerTypingProvider())
                 .put("call", buildCallStateJson())
                 .put("floatingHomeHeartsEnabled", s.floatingHomeHeartsEnabled)
@@ -1674,6 +1693,10 @@ class LocalWebPortalServer(
                         .put("pinLockEnabled", s.pinLockEnabled)
                         .put("biometricLockEnabled", s.biometricLockEnabled)
                         .put("temperatureUnit", s.temperatureUnit)
+                        .put(
+                            "customRingtoneName",
+                            s.customRingtonePath?.takeIf { it.isNotBlank() }?.let { File(it).name } ?: ""
+                        )
                 )
                 .put(
                     "deviceInfo",
@@ -1701,6 +1724,19 @@ class LocalWebPortalServer(
                 .put("emojiCategories", emojiCatsJson)
         }
         writeJsonResponse(out, 200, snapshot)
+    }
+
+    private fun isNetworkOnlineForWeather(): Boolean {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return hasTransport &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private fun handleGetMedia(req: ParsedHttpRequest, out: OutputStream) {
@@ -2706,7 +2742,55 @@ class LocalWebPortalServer(
         writeBytesResponse(out, status, "application/json; charset=utf-8", json.toString().toByteArray(Charsets.UTF_8))
     }
 
-    private fun writeBytesResponse(out: OutputStream, status: Int, contentType: String, body: ByteArray) {
+    private fun handlePostBackupExport(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val password = json?.optString("password", "").orEmpty()
+        if (password.length < 4) {
+            writeJsonResponse(out, 400, JSONObject().put("error", "Password must be at least 4 characters"))
+            return
+        }
+        val bytes = onExportBackupFromWeb(password)
+        if (bytes == null || bytes.isEmpty()) {
+            writeJsonResponse(out, 500, JSONObject().put("error", "Failed to create encrypted backup"))
+            return
+        }
+        writeBytesResponse(
+            out = out,
+            status = 200,
+            contentType = "application/octet-stream",
+            body = bytes,
+            extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"Baynana.baynana\"")
+        )
+    }
+
+    private fun handlePostBackupImport(req: ParsedHttpRequest, out: OutputStream) {
+        val json = runCatching { JSONObject(req.body) }.getOrNull()
+        val password = json?.optString("password", "").orEmpty()
+        val dataBase64 = json?.optString("dataBase64", "").orEmpty()
+        if (password.length < 4 || dataBase64.isBlank()) {
+            writeJsonResponse(out, 400, JSONObject().put("ok", false).put("error", "Missing backup file or password"))
+            return
+        }
+        val bytes = runCatching { Base64.decode(dataBase64, Base64.DEFAULT) }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            writeJsonResponse(out, 400, JSONObject().put("ok", false).put("error", "Invalid backup encoding"))
+            return
+        }
+        val count = onImportBackupFromWeb(bytes, password)
+        if (count < 0) {
+            writeJsonResponse(out, 400, JSONObject().put("ok", false).put("error", "Invalid password or .baynana backup file"))
+            return
+        }
+        writeJsonResponse(out, 200, JSONObject().put("ok", true).put("count", count))
+    }
+
+    private fun writeBytesResponse(
+        out: OutputStream,
+        status: Int,
+        contentType: String,
+        body: ByteArray,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
         val statusText = when (status) {
             200 -> "OK"
             400 -> "Bad Request"
@@ -2727,6 +2811,9 @@ class LocalWebPortalServer(
             append("X-Content-Type-Options: nosniff\r\n")
             append("X-Frame-Options: DENY\r\n")
             append("Referrer-Policy: no-referrer\r\n")
+            extraHeaders.forEach { (k, v) ->
+                append("$k: $v\r\n")
+            }
             append(
                 "Content-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; " +
                     "style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; " +
@@ -2931,8 +3018,19 @@ class LocalWebPortalServer(
   .input-field, select.input-field, textarea.input-field { flex: 1; padding: 10px 13px; border-radius: 14px; border: 1.5px solid var(--border); font-size: 14px; outline: none; background: var(--surface); color: var(--text); min-width: 140px; }
   .input-field:focus { border-color: var(--primary); }
   .mem-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
-  .mem-list { display: flex; flex-direction: column; gap: 10px; }
+  .mem-list { display: flex; flex-direction: column; gap: 8px; }
   .mem-card img { width: 100%; height: 155px; object-fit: cover; border-radius: 14px; background: var(--surface-var); cursor: zoom-in; }
+  .mem-card .video-thumb-wrap { width: 100%; height: 155px; }
+  .mem-meta { min-width: 0; }
+  .mem-acts { margin-top: 8px; }
+  .mem-list .mem-card.mem-media-row { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; }
+  .mem-list .mem-card.mem-media-row > img,
+  .mem-list .mem-card.mem-media-row > .video-thumb-wrap { width: 64px; height: 64px; min-width: 64px; flex-shrink: 0; border-radius: 12px; }
+  .mem-list .mem-card.mem-media-row > .video-thumb-wrap .video-play-badge { width: 28px; height: 28px; font-size: 13px; }
+  .mem-list .mem-card.mem-media-row .mem-meta { flex: 1; min-width: 0; }
+  .mem-list .mem-card.mem-media-row .mem-meta > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 0 !important; }
+  .mem-list .mem-card.mem-media-row .mem-acts { margin-top: 0; flex-wrap: nowrap; flex-shrink: 0; gap: 4px; }
+  .mem-list .mem-card.mem-media-row .sel-badge { position: static; flex-shrink: 0; }
   .stack { display: flex; flex-direction: column; gap: 10px; }
   .row-wrap { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .chat-img { max-width: 240px; border-radius: 12px; margin-top: 6px; display: block; cursor: zoom-in; }
@@ -3586,6 +3684,16 @@ class LocalWebPortalServer(
   </div>
 </div>
 
+<div id="partnerDisconnectedScreen" class="center-wrap hidden">
+  <div class="card auth-card stack" style="text-align:center;width:100%;">
+    <div style="font-size:48px;line-height:1;">🔗</div>
+    <h2 id="partnerDisconnectedTitleTxt" style="margin:0;">شريكك قطع الاتصال</h2>
+    <p id="partnerDisconnectedBodyTxt" style="margin:0;color:var(--muted);">شريكك فصل الربط من جهازه. تحب تسيب بياناتك بنفس الصيغة ولا تمسح كل البيانات؟</p>
+    <button id="webDisconnectKeepBtn" class="btn-outline" style="width:100%;max-width:none;" type="button">الاحتفاظ بالبيانات بنفس الصيغة والعودة للربط</button>
+    <button id="webDisconnectWipeBtn" class="btn-danger-pill" style="width:100%;max-width:none;" type="button">مسح بيانات التطبيق بالكامل</button>
+  </div>
+</div>
+
 <div id="appScreen" class="shell hidden">
   <header class="topbar site-bar">
     <div class="couple-pill">
@@ -4000,6 +4108,10 @@ class LocalWebPortalServer(
             <span id="openAppMusicTrackLbl">اختار موسيقى التطبيق</span>
             <span id="openAppMusicTrackName" class="pill">افتراضى</span>
           </button>
+          <div class="settings-pill-btn" id="customRingtoneRow" style="cursor:default;">
+            <span id="customRingtoneLbl">نغمة الرنين المخصصة</span>
+            <span id="customRingtoneVal" class="pill">النغمة الافتراضية</span>
+          </div>
           <button type="button" class="settings-pill-btn primary" id="saveSoundsSettingsBtn">حفظ الأصوات والموسيقى</button>
         </div>
 
@@ -4034,7 +4146,22 @@ class LocalWebPortalServer(
           <div class="settings-pill-btn" style="cursor:default;"><span id="deviceInfoRegistered"></span></div>
           <div class="settings-pill-btn" style="cursor:default;"><span id="deviceInfoLastAccess"></span></div>
           <div class="settings-pill-btn" style="cursor:default;"><span id="deviceInfoSessions"></span></div>
-          <p id="backupPhoneNote" style="font-size:13px;margin:2px 0;">إنشاء أو استعادة النسخ الاحتياطية المشفرة متاح مباشرة من التطبيق على الموبايل.</p>
+          <div class="card stack" style="padding:14px;background:var(--surface-var);border-radius:18px;">
+            <h4 id="webBackupHeading" style="margin:0;">🔐 تصدير واستيراد البيانات (.baynana)</h4>
+            <p id="backupPhoneNote" style="font-size:12.5px;margin:0;color:var(--muted);">أنشئ كلمة مرور لتشفير ملف التصدير (.baynana) واكتبها عند الاستيراد.</p>
+            <div class="stack" style="gap:6px;">
+              <input id="webBackupExportPass" class="input-field" type="password" autocomplete="new-password" placeholder="كلمة مرور ملف التصدير (4 أحرف على الأقل)">
+              <input id="webBackupExportConfirm" class="input-field" type="password" autocomplete="new-password" placeholder="تأكيد كلمة المرور">
+              <button id="webBackupExportBtn" class="btn" type="button">🔐 تشفير وتحميل (.baynana)</button>
+            </div>
+            <hr style="border:none;border-top:1px solid var(--border);margin:4px 0;">
+            <div class="stack" style="gap:6px;">
+              <input id="webBackupImportFile" class="input-field" type="file" accept=".baynana,application/octet-stream">
+              <input id="webBackupImportPass" class="input-field" type="password" autocomplete="current-password" placeholder="كلمة مرور ملف (.baynana) للاستيراد">
+              <button id="webBackupImportBtn" class="btn-outline" type="button">📥 فك التشفير والاستيراد</button>
+            </div>
+            <div id="webBackupStatus" style="font-size:12.5px;color:var(--muted);"></div>
+          </div>
           <div id="webDevicesList" class="stack"></div>
           <button id="revokeAllWebBtn" class="btn-danger-pill" type="button">إنهاء جميع جلسات المتصفح</button>
         </div>
@@ -4048,6 +4175,11 @@ class LocalWebPortalServer(
             <h4 id="resMawaddaTitle" style="margin:0;">💛 مبادرة مودة</h4>
             <p id="resMawaddaSub" style="margin:0;font-size:13px;">توعية وتأهيل الشباب والمقبلين على الزواج للحفاظ على كيان الأسرة المصرية</p>
             <div><a id="resMawaddaLink" class="btn-outline btn-sm" href="https://mawadda-eg.com" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">🔗 mawadda-eg.com</a></div>
+          </div>
+          <div class="resource-card">
+            <h4 id="resSakanTitle" style="margin:0;">🕊️ سكن للإرشاد الأسري</h4>
+            <p id="resSakanSub" style="margin:0;font-size:13px;">منصة دار الإفتاء المصرية للإرشاد الأسري وبناء بيت مستقر</p>
+            <div><a id="resSakanLink" class="btn-outline btn-sm" href="https://sakan.dar-alifta.org/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">🔗 sakan.dar-alifta.org</a></div>
           </div>
           <div class="resource-card">
             <h4 id="resAlmentorTitle" style="margin:0;">🎓 منصة المنتور</h4>
@@ -5171,6 +5303,23 @@ class LocalWebPortalServer(
     document.getElementById('setAppMusicLbl').textContent = ar ? 'موسيقى التطبيق' : 'App background music';
     document.getElementById('openAppMusicTrackLbl').textContent = ar ? 'نغمة موسيقى التطبيق' : 'App Music Track';
     document.getElementById('openAppMusicTrackName').textContent = getWebMusicTrackLabel((lastSnapshot && lastSnapshot.appMusicTrack) || 'DEFAULT', ar);
+    const rtLbl = document.getElementById('customRingtoneLbl');
+    if (rtLbl) rtLbl.textContent = ar ? 'نغمة الرنين المخصصة' : 'Custom Ringtone';
+    const rtVal = document.getElementById('customRingtoneVal');
+    if (rtVal) {
+      const rtName = (lastSnapshot && lastSnapshot.alertSettings && lastSnapshot.alertSettings.customRingtoneName) || '';
+      rtVal.textContent = rtName || (ar ? 'النغمة الافتراضية' : 'Default Ringtone');
+    }
+    const pdTitle = document.getElementById('partnerDisconnectedTitleTxt');
+    if (pdTitle) pdTitle.textContent = ar ? 'شريكك قطع الاتصال' : 'Partner Disconnected';
+    const pdBody = document.getElementById('partnerDisconnectedBodyTxt');
+    if (pdBody) pdBody.textContent = ar
+      ? 'شريكك فصل الربط من جهازه. تحب تسيب بياناتك بنفس الصيغة ولا تمسح كل البيانات؟'
+      : 'Your partner ended the link. Keep your local data in the same format or wipe everything?';
+    const pdKeep = document.getElementById('webDisconnectKeepBtn');
+    if (pdKeep) pdKeep.textContent = ar ? 'الاحتفاظ بالبيانات بنفس الصيغة والعودة للربط' : 'Keep Data & Return to Pairing';
+    const pdWipe = document.getElementById('webDisconnectWipeBtn');
+    if (pdWipe) pdWipe.textContent = ar ? 'مسح بيانات التطبيق بالكامل' : 'Delete All App Data';
     document.getElementById('appMusicModalTitle').textContent = ar ? 'اختار موسيقى التطبيق' : 'Choose App Music';
     document.getElementById('appMusicModalCloseBtn').textContent = ar ? 'تم' : 'Done';
     document.querySelectorAll('.web-music-opt').forEach(btn => {
@@ -5200,9 +5349,21 @@ class LocalWebPortalServer(
     document.getElementById('setNotifyHeartLbl').textContent = ar ? 'تنبيهات نبضة القلب (بحبك موت)' : 'Heart pulse alerts';
     document.getElementById('setPreviewDayNotifLbl').textContent = ar ? 'إظهار عداد الأيام في إشعار الخلفية' : 'Show day count in notification';
     document.getElementById('saveAlertSettingsBtn').textContent = ar ? 'حفظ إعدادات التنبيهات' : 'Save Alert Settings';
+    const wbHead = document.getElementById('webBackupHeading');
+    if (wbHead) wbHead.textContent = ar ? '🔐 تصدير واستيراد البيانات (.baynana)' : '🔐 Export & Import Data (.baynana)';
     document.getElementById('backupPhoneNote').textContent = ar
-      ? 'إنشاء أو استعادة النسخ الاحتياطية المشفرة متاح مباشرة من التطبيق على الموبايل.'
-      : 'Encrypted backup & restore is managed directly inside the Baynana mobile app.';
+      ? 'أنشئ كلمة مرور لتشفير ملف التصدير (.baynana) واكتبها لما تستورد بياناتك.'
+      : 'Create a password to encrypt your .baynana export file and enter it when importing.';
+    const wbExpP = document.getElementById('webBackupExportPass');
+    if (wbExpP) wbExpP.placeholder = ar ? 'كلمة مرور التصدير (4 أحرف على الأقل)' : 'Export password (min 4 chars)';
+    const wbExpC = document.getElementById('webBackupExportConfirm');
+    if (wbExpC) wbExpC.placeholder = ar ? 'تأكيد كلمة المرور' : 'Confirm password';
+    const wbExpB = document.getElementById('webBackupExportBtn');
+    if (wbExpB) wbExpB.textContent = ar ? '🔐 تشفير وتحميل (.baynana)' : '🔐 Encrypt & Download (.baynana)';
+    const wbImpP = document.getElementById('webBackupImportPass');
+    if (wbImpP) wbImpP.placeholder = ar ? 'كلمة مرور ملف (.baynana)' : 'Backup file password';
+    const wbImpB = document.getElementById('webBackupImportBtn');
+    if (wbImpB) wbImpB.textContent = ar ? '📥 فك التشفير والاستيراد' : '📥 Decrypt & Import';
     document.getElementById('subWebHeading').textContent = ar ? '🌐 إدارة جلسات المتصفح' : '🌐 Browser Sessions';
     document.getElementById('revokeAllWebBtn').textContent = ar ? 'إنهاء جميع جلسات المتصفح' : 'Revoke All Browser Sessions';
     document.getElementById('subResourcesHeading').textContent = ar ? '🏡 موارد لبناء الأسرة المصرية' : '🏡 Egyptian Family Resources';
@@ -5216,6 +5377,11 @@ class LocalWebPortalServer(
       ? 'دورات العلاقات الأسرية والتربية والتفاهم بين الزوجين بالعربية'
       : 'Arabic courses on family relationships, communication, and parenting';
     document.getElementById('resAlmentorLink').textContent = ar ? '🔗 فتح app.almentor.net' : '🔗 Open app.almentor.net';
+    document.getElementById('resSakanTitle').textContent = ar ? '🕊️ سكن للإرشاد الأسري' : '🕊️ Sakan Family Guidance';
+    document.getElementById('resSakanSub').textContent = ar
+      ? 'منصة دار الإفتاء المصرية للإرشاد الأسري وبناء بيت مستقر'
+      : "Egypt's Dar Al-Ifta family counseling & guidance platform";
+    document.getElementById('resSakanLink').textContent = ar ? '🔗 فتح sakan.dar-alifta.org' : '🔗 Open sakan.dar-alifta.org';
     document.getElementById('personProfileCloseBtn').textContent = ar ? 'إغلاق' : 'Close';
     document.getElementById('composerModalTitle').textContent = ar ? '🖼️ معاينة الصور والفيديوهات قبل الإرسال' : '🖼️ Preview Photos & Videos';
     document.getElementById('batchCaptionInput').placeholder = ar ? 'اكتب رسالة أو تعليقاً تحت الصور...' : 'Write a caption below media...';
@@ -5351,12 +5517,15 @@ class LocalWebPortalServer(
     }
     const detBox = document.getElementById('personPopupDetails');
     detBox.textContent = '';
-    const st = [p.statusEmoji || p.mood, p.statusMessage].filter(Boolean).join(' ');
-    const wth = [p.weather, p.weatherDisplay, p.condition].filter(Boolean).join(' ');
+    const st = [p.statusEmoji, p.statusMessage].filter(Boolean).join(' ');
+    const weatherConnected = !!(lastSnapshot && lastSnapshot.weatherOnline !== false) && navigator.onLine !== false;
+    const wth = weatherConnected
+      ? [p.weather, p.weatherDisplay, p.condition].filter(Boolean).join(' ')
+      : (isArabic ? 'غير متصل بالإنترنت' : 'Offline');
     for (const rowTxt of [
       st ? ('✨ ' + st) : '',
       p.location ? ('📍 ' + p.location) : '',
-      wth ? ('☁️ ' + wth) : ''
+      wth ? ((weatherConnected ? '☁️ ' : '📵 ') + wth) : ''
     ]) {
       if (!rowTxt) continue;
       const dRow = document.createElement('div');
@@ -6015,6 +6184,8 @@ class LocalWebPortalServer(
     themeSubOptionsModal.classList.add('hidden');
     chatMsgMenuModal.classList.add('hidden');
     webConfirmModal.classList.add('hidden');
+    const pdEl = document.getElementById('partnerDisconnectedScreen');
+    if (pdEl) pdEl.classList.add('hidden');
     appScreen.classList.add('hidden');
     authScreen.classList.remove('hidden');
     if (lockedOnPhone) {
@@ -6055,6 +6226,18 @@ class LocalWebPortalServer(
       prevMsgCount = msgs.length;
       lastSnapshot = d;
       if (newlyRead) playWebSound('read');
+      const pdScreen = document.getElementById('partnerDisconnectedScreen');
+      const appWrap = document.getElementById('appScreen');
+      if (pdScreen && appWrap) {
+        const disconnectedNow = !!d.partnerDisconnected;
+        pdScreen.classList.toggle('hidden', !disconnectedNow);
+        if (disconnectedNow) {
+          appWrap.classList.add('hidden');
+          authScreen.classList.add('hidden');
+        } else if (sessionToken) {
+          appWrap.classList.remove('hidden');
+        }
+      }
       setLabels(d.isArabic);
       applyTheme(d.themeMode);
       syncWebAppMusic(d);
@@ -6208,6 +6391,10 @@ class LocalWebPortalServer(
       document.getElementById('setAppMusic').checked = musicEnabled;
       const trkNameEl = document.getElementById('openAppMusicTrackName');
       if (trkNameEl) trkNameEl.textContent = getWebMusicTrackLabel(musicTrack, isArabic);
+      const rtValEl = document.getElementById('customRingtoneVal');
+      if (rtValEl) {
+        rtValEl.textContent = d.alertSettings.customRingtoneName || (isArabic ? 'النغمة الافتراضية' : 'Default Ringtone');
+      }
       updateWebMusicModalSelection(musicTrack, musicEnabled);
       document.getElementById('setFloatingHeartsSub').checked = !!d.floatingHomeHeartsEnabled;
       document.getElementById('setStickerSuggestions').checked = d.alertSettings.stickerSuggestionsEnabled !== false;
@@ -6436,13 +6623,23 @@ class LocalWebPortalServer(
       if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       const wrap = document.createElement('div');
       wrap.className = 'heart-puff';
-      for (let i = 0; i < 6; i++) {
+      const tones = ['#FF6B95', '#FF93B2', '#FFCAD9', '#E11D48', '#F43F5E', '#FFE4EC'];
+      const cols = 6;
+      const rows = 6;
+      for (let i = 0; i < cols * rows; i++) {
+        const c = i % cols;
+        const r = Math.floor(i / cols);
         const h = document.createElement('span');
         h.className = 'heart-puff-item';
+        const sz = 46 + (i % 4) * 14;
+        h.style.width = sz + 'px';
+        h.style.height = sz + 'px';
+        h.style.margin = (-sz / 2) + 'px 0 0 ' + (-sz / 2) + 'px';
+        h.style.color = tones[i % tones.length];
         h.appendChild(makeHeartSvg());
-        h.style.setProperty('--dx', (((i % 3) - 1) * 46 + (i < 3 ? -10 : 12)) + 'px');
-        h.style.setProperty('--dy', (-70 - (i * 17) % 60) + 'px');
-        h.style.animationDelay = (i * 0.06) + 's';
+        h.style.setProperty('--dx', Math.round((c - (cols - 1) / 2) * (window.innerWidth / cols)) + 'px');
+        h.style.setProperty('--dy', Math.round((r - (rows - 1) / 2) * (window.innerHeight / rows)) + 'px');
+        h.style.animationDelay = ((i % 6) * 0.03) + 's';
         wrap.appendChild(h);
       }
       document.body.appendChild(wrap);
@@ -6465,18 +6662,18 @@ class LocalWebPortalServer(
     if (floatingHeartsRenderedKey === 'on') return;
     floatingHeartsRenderedKey = 'on';
     layer.textContent = '';
-    const tones = [1, 0.8, 0.9, 0.7];
-    for (let i = 0; i < 9; i++) {
+    const tones = [1, 0.85, 0.92, 0.78];
+    for (let i = 0; i < 18; i++) {
       const span = document.createElement('span');
       span.className = 'fheart';
       span.appendChild(makeHeartSvg());
-      const size = 9 + (i % 4) * 2;
+      const size = 10 + (i % 4) * 3;
       span.style.width = size + 'px';
       span.style.height = size + 'px';
-      span.style.left = ((i * 11 + 5) % 90) + '%';
-      span.style.animationDuration = (15 + (i % 5) * 2.6) + 's';
-      span.style.animationDelay = ((i * 1.9) % 12) + 's';
-      span.style.setProperty('--fh-op', String(tones[i % tones.length] * 0.6));
+      span.style.left = ((i * 13 + 3) % 94) + '%';
+      span.style.animationDuration = (14 + (i % 5) * 2.4) + 's';
+      span.style.animationDelay = ((i * 1.1) % 10) + 's';
+      span.style.setProperty('--fh-op', String(tones[i % tones.length] * 0.72));
       layer.appendChild(span);
     }
   }
@@ -6629,8 +6826,11 @@ class LocalWebPortalServer(
     };
     const buildPersonCard = (person, isPartner) => {
       const hasStatus = !!(person.statusMessage || person.statusEmoji);
-      const statusLine = hasStatus ? '' : [person.mood].filter(Boolean).join(' ');
-      const weatherLine = [person.weather, person.weatherDisplay, person.condition].filter(Boolean).join(' ');
+      const statusLine = '';
+      const weatherConnected = !!(d && d.weatherOnline !== false) && navigator.onLine !== false;
+      const weatherLine = weatherConnected
+        ? [person.weather, person.weatherDisplay, person.condition].filter(Boolean).join(' ')
+        : (isArabic ? '📵 غير متصل بالإنترنت' : '📵 Offline');
       const extras = [];
       const metaNode = makePersonMetaRow(person);
       if (metaNode) extras.push(metaNode);
@@ -7461,7 +7661,7 @@ class LocalWebPortalServer(
     for (const mem of mems) {
       const card = document.createElement('div');
       const isSel = memSelectMode && selectedMemoryIds.has(mem.id);
-      card.className = 'card mem-card sel-card' + (isSel ? ' selected' : '');
+      card.className = 'card mem-card mem-media-row sel-card' + (isSel ? ' selected' : '');
 
       let holdTimer = null;
       let triggeredHold = false;
@@ -7508,7 +7708,6 @@ class LocalWebPortalServer(
       } else if (mem.isVideo && mem.mediaUrl) {
         const vWrap = document.createElement('div');
         vWrap.className = 'video-thumb-wrap';
-        vWrap.style.height = '155px';
         const vid = document.createElement('video');
         vid.muted = true;
         vid.playsInline = true;
@@ -7540,8 +7739,11 @@ class LocalWebPortalServer(
       } else {
         dt.textContent = fallbackAlbum + ' • ' + mem.dateText;
       }
-      card.appendChild(cap);
-      card.appendChild(dt);
+      const metaWrap = document.createElement('div');
+      metaWrap.className = 'mem-meta';
+      metaWrap.appendChild(cap);
+      metaWrap.appendChild(dt);
+      card.appendChild(metaWrap);
 
       if (memSelectMode) {
         const b = document.createElement('div');
@@ -7557,8 +7759,7 @@ class LocalWebPortalServer(
         };
       } else {
         const acts = document.createElement('div');
-        acts.className = 'row-wrap';
-        acts.style.marginTop = '8px';
+        acts.className = 'row-wrap mem-acts';
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'btn-outline btn-sm';
@@ -7738,6 +7939,56 @@ class LocalWebPortalServer(
     return getHolidaysForYearWeb(lastCalState, year);
   }
 
+  function getBirthdaysForYearWeb(d, year) {
+    if (!d) return [];
+    const today = new Date();
+    const todayUtcMs = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    const todayYear = today.getFullYear();
+    const out = [];
+    const addEntry = (key, person, isMe) => {
+      if (!person || person.birthdayEpochDay == null || isNaN(Number(person.birthdayEpochDay))) return;
+      const bdayUtc = new Date(Number(person.birthdayEpochDay) * 86400000);
+      const bYear = bdayUtc.getUTCFullYear();
+      const bMonth = bdayUtc.getUTCMonth();
+      const bDay = bdayUtc.getUTCDate();
+      const maxDayInYear = new Date(Date.UTC(year, bMonth + 1, 0)).getUTCDate();
+      const yrDay = Math.min(bDay, maxDayInYear);
+      const isoDate = toIsoDate(year, bMonth, yrDay);
+      const dateText = pad2(yrDay) + '/' + pad2(bMonth + 1) + '/' + year;
+      const maxDayThis = new Date(Date.UTC(todayYear, bMonth + 1, 0)).getUTCDate();
+      let nextYear = todayYear;
+      let nextMs = Date.UTC(nextYear, bMonth, Math.min(bDay, maxDayThis));
+      if (nextMs < todayUtcMs) {
+        nextYear = todayYear + 1;
+        const maxDayNext = new Date(Date.UTC(nextYear, bMonth + 1, 0)).getUTCDate();
+        nextMs = Date.UTC(nextYear, bMonth, Math.min(bDay, maxDayNext));
+      }
+      const daysUntil = Math.max(0, Math.round((nextMs - todayUtcMs) / 86400000));
+      const nextDateObj = new Date(nextMs);
+      const nextDateText = pad2(nextDateObj.getUTCDate()) + '/' + pad2(nextDateObj.getUTCMonth() + 1) + '/' + nextYear;
+      const turningAge = year > bYear ? (year - bYear) : null;
+      const nextTurningAge = nextYear > bYear ? (nextYear - bYear) : null;
+      const cleanName = (person.name || '').trim();
+      const title = isMe
+        ? (isArabic ? (cleanName ? 'عيد ميلادك (' + cleanName + ')' : 'عيد ميلادك') : (cleanName ? 'Your Birthday (' + cleanName + ')' : 'Your Birthday'))
+        : (isArabic ? (cleanName ? 'عيد ميلاد ' + cleanName : 'عيد ميلاد الشريك') : (cleanName ? cleanName + "'s Birthday" : "Partner's Birthday"));
+      out.push({
+        key,
+        title,
+        isoDate,
+        dateText,
+        nextDateText,
+        daysUntil,
+        isToday: daysUntil === 0,
+        turningAge,
+        nextTurningAge
+      });
+    };
+    addEntry('bday_me', d.me, true);
+    addEntry('bday_partner', d.partner, false);
+    return out;
+  }
+
   function renderWebHolidaysModal(d) {
     const titleEl = document.getElementById('webHolidaysModalTitle');
     if (titleEl) {
@@ -7746,9 +7997,38 @@ class LocalWebPortalServer(
     const listBox = document.getElementById('webHolidaysModalList');
     if (!listBox) return;
     listBox.textContent = '';
+    const bdays = getBirthdaysForYearWeb(d, webCalYear).sort((a, b) => a.isoDate.localeCompare(b.isoDate));
     const list = getHolidaysForYearWeb(d, webCalYear);
-    if (!list.length) return;
+    if (!list.length && !bdays.length) return;
     const todayIso = getTodayIso();
+    for (const b of bdays) {
+      const row = document.createElement('div');
+      row.className = 'web-hol-item' + (b.isoDate === todayIso ? ' is-today' : '');
+      const info = document.createElement('div');
+      info.className = 'stack';
+      info.style.gap = '2px';
+      const ttl = document.createElement('strong');
+      ttl.style.fontSize = '13.5px';
+      ttl.style.color = '#E56B82';
+      const ageTxt = b.turningAge != null ? (isArabic ? (' • ' + b.turningAge + ' سنة') : (' • turns ' + b.turningAge)) : '';
+      ttl.textContent = '🎂 ' + b.title + ageTxt;
+      const dt = document.createElement('span');
+      dt.style.fontSize = '12px';
+      dt.style.color = 'var(--muted)';
+      dt.textContent = toLatinDigits(b.dateText);
+      info.appendChild(ttl);
+      info.appendChild(dt);
+      row.appendChild(info);
+      if (b.isoDate === todayIso) {
+        const badge = document.createElement('span');
+        badge.style.fontSize = '11px';
+        badge.style.fontWeight = '800';
+        badge.style.color = 'var(--primary)';
+        badge.textContent = isArabic ? 'اليوم' : 'Today';
+        row.appendChild(badge);
+      }
+      listBox.appendChild(row);
+    }
     for (const h of list) {
       const row = document.createElement('div');
       row.className = 'web-hol-item' + (h.isoDate === todayIso ? ' is-today' : '');
@@ -7846,6 +8126,12 @@ class LocalWebPortalServer(
       if (!holidaysByIso[h.isoDate]) holidaysByIso[h.isoDate] = [];
       holidaysByIso[h.isoDate].push(h);
     }
+    const yearBirthdays = getBirthdaysForYearWeb(d, webCalYear);
+    const birthdaysByIso = {};
+    for (const b of yearBirthdays) {
+      if (!birthdaysByIso[b.isoDate]) birthdaysByIso[b.isoDate] = [];
+      birthdaysByIso[b.isoDate].push(b);
+    }
 
     const calItems = (d && d.calendar) || [];
     const eventsByIso = {};
@@ -7871,7 +8157,7 @@ class LocalWebPortalServer(
       }
       for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
         const iso = toIsoDate(webCalYear, webCalMonth, dayNum);
-        const hasHol = !!(holidaysByIso[iso] && holidaysByIso[iso].length);
+        const hasHol = !!((holidaysByIso[iso] && holidaysByIso[iso].length) || (birthdaysByIso[iso] && birthdaysByIso[iso].length));
         const hasEvt = !!(eventsByIso[iso] && eventsByIso[iso].length);
         const isToday = iso === todayIso;
         const isSel = webCalSelectedIso === iso;
@@ -7911,9 +8197,10 @@ class LocalWebPortalServer(
 
     const selBox = document.getElementById('webCalSelectedDayBox');
     if (selBox) {
+      const selBdays = webCalSelectedIso ? (birthdaysByIso[webCalSelectedIso] || []) : [];
       const selHols = webCalSelectedIso ? (holidaysByIso[webCalSelectedIso] || []) : [];
       const selEvtsAll = webCalSelectedIso ? (eventsByIso[webCalSelectedIso] || []) : [];
-      if (webCalSelectedIso && (selHols.length || selEvtsAll.length)) {
+      if (webCalSelectedIso && (selBdays.length || selHols.length || selEvtsAll.length)) {
         selBox.classList.remove('hidden');
         selBox.textContent = '';
         const head = document.createElement('strong');
@@ -7921,6 +8208,15 @@ class LocalWebPortalServer(
         head.style.fontSize = '13.5px';
         head.textContent = '📅 ' + formatIsoToDmy(webCalSelectedIso);
         selBox.appendChild(head);
+        for (const b of selBdays) {
+          const line = document.createElement('div');
+          line.style.color = '#E56B82';
+          line.style.fontSize = '13.5px';
+          line.style.fontWeight = '700';
+          const ageTxt = b.turningAge != null ? (isArabic ? (' • ' + b.turningAge + ' سنة') : (' • turns ' + b.turningAge)) : '';
+          line.textContent = '🎂 ' + b.title + ageTxt;
+          selBox.appendChild(line);
+        }
         for (const h of selHols) {
           const line = document.createElement('div');
           line.style.color = '#E56B82';
@@ -7945,10 +8241,24 @@ class LocalWebPortalServer(
     const list = document.getElementById('calendarList');
     if (!list) return;
     list.textContent = '';
+    const visibleBdays = webCalSelectedIso
+      ? (birthdaysByIso[webCalSelectedIso] || [])
+      : yearBirthdays.slice().sort((a, b) => a.daysUntil - b.daysUntil);
+    for (const b of visibleBdays) {
+      const countdown = b.daysUntil === 0
+        ? (isArabic ? 'النهاردة! 🎉🎂' : 'Today! 🎉🎂')
+        : (b.daysUntil === 1
+          ? (isArabic ? 'فاضل يوم واحد' : '1 day left')
+          : (isArabic ? ('فاضل ' + b.daysUntil + ' يوم') : (b.daysUntil + ' days left')));
+      const ageTxt = b.nextTurningAge != null ? (isArabic ? (' • ' + b.nextTurningAge + ' سنة') : (' • turns ' + b.nextTurningAge)) : '';
+      const bCard = makeInfoCard('🎂 ' + b.title, [toLatinDigits(b.nextDateText) + ageTxt, countdown]);
+      bCard.style.borderColor = 'var(--primary)';
+      list.appendChild(bCard);
+    }
     const filteredCal = webCalSelectedIso
       ? calItems.filter(c => (c.isoDate || '') === webCalSelectedIso)
       : calItems;
-    if (!filteredCal.length) {
+    if (!filteredCal.length && !visibleBdays.length) {
       const emptyCard = document.createElement('div');
       emptyCard.className = 'card';
       emptyCard.style.textAlign = 'center';
@@ -11479,6 +11789,119 @@ class LocalWebPortalServer(
     showToast(isArabic ? '✓ اتحفظت أصوات التطبيق والموسيقى' : '✓ App Sounds & Music saved');
     await refreshState(true);
   });
+  const webDisconnectKeepBtn = document.getElementById('webDisconnectKeepBtn');
+  if (webDisconnectKeepBtn) {
+    webDisconnectKeepBtn.addEventListener('click', async () => {
+      await apiFetch('/api/partner-disconnect/keep', { method: 'POST' });
+      await refreshState(true);
+    });
+  }
+  const webDisconnectWipeBtn = document.getElementById('webDisconnectWipeBtn');
+  if (webDisconnectWipeBtn) {
+    webDisconnectWipeBtn.addEventListener('click', async () => {
+      await apiFetch('/api/partner-disconnect/wipe', { method: 'POST' });
+      logoutLocal(false);
+    });
+  }
+  window.addEventListener('online', () => { if (lastSnapshot) renderHome(lastSnapshot); });
+  window.addEventListener('offline', () => { if (lastSnapshot) renderHome(lastSnapshot); });
+  const webBackupExportBtn = document.getElementById('webBackupExportBtn');
+  if (webBackupExportBtn) {
+    webBackupExportBtn.addEventListener('click', async () => {
+      const pEl = document.getElementById('webBackupExportPass');
+      const cEl = document.getElementById('webBackupExportConfirm');
+      const stEl = document.getElementById('webBackupStatus');
+      const pass = (pEl && pEl.value) || '';
+      const conf = (cEl && cEl.value) || '';
+      if (pass.length < 4) {
+        if (stEl) stEl.textContent = isArabic ? '⚠️ كلمة المرور لازم تكون 4 أحرف على الأقل' : '⚠️ Password must be at least 4 characters';
+        return;
+      }
+      if (pass !== conf) {
+        if (stEl) stEl.textContent = isArabic ? '⚠️ كلمتا المرور مش متطابقتين' : '⚠️ Passwords do not match';
+        return;
+      }
+      webBackupExportBtn.disabled = true;
+      if (stEl) stEl.textContent = isArabic ? '⏳ جاري التشفير وتجهيز الملف...' : '⏳ Encrypting backup file...';
+      try {
+        const res = await apiFetch('/api/backup/export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: pass })
+        });
+        if (!res.ok) {
+          if (stEl) stEl.textContent = isArabic ? '❌ تعذر إنشاء ملف النسخة الاحتياطية' : '❌ Failed to create backup file';
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Baynana.baynana';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        if (pEl) pEl.value = '';
+        if (cEl) cEl.value = '';
+        if (stEl) stEl.textContent = isArabic ? '✓ تم تشفير وتحميل ملف Baynana.baynana بنجاح' : '✓ Encrypted Baynana.baynana downloaded';
+      } catch (e) {
+        if (stEl) stEl.textContent = isArabic ? '❌ حدث خطأ أثناء التصدير' : '❌ Error while exporting';
+      } finally {
+        webBackupExportBtn.disabled = false;
+      }
+    });
+  }
+  const webBackupImportBtn = document.getElementById('webBackupImportBtn');
+  if (webBackupImportBtn) {
+    webBackupImportBtn.addEventListener('click', async () => {
+      const fEl = document.getElementById('webBackupImportFile');
+      const pEl = document.getElementById('webBackupImportPass');
+      const stEl = document.getElementById('webBackupStatus');
+      const file = fEl && fEl.files && fEl.files[0];
+      const pass = (pEl && pEl.value) || '';
+      if (!file) {
+        if (stEl) stEl.textContent = isArabic ? '⚠️ اختار ملف .baynana الأول' : '⚠️ Choose a .baynana file first';
+        return;
+      }
+      if (pass.length < 4) {
+        if (stEl) stEl.textContent = isArabic ? '⚠️ اكتب كلمة مرور الملف (4 أحرف على الأقل)' : '⚠️ Enter file password (min 4 chars)';
+        return;
+      }
+      webBackupImportBtn.disabled = true;
+      if (stEl) stEl.textContent = isArabic ? '⏳ جاري فك التشفير والاستيراد...' : '⏳ Decrypting and importing...';
+      try {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        const dataBase64 = btoa(bin);
+        const res = await apiFetch('/api/backup/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: pass, dataBase64 })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          if (stEl) stEl.textContent = isArabic ? '❌ كلمة المرور غير صحيحة أو الملف تالف' : '❌ Wrong password or corrupt .baynana file';
+          return;
+        }
+        if (pEl) pEl.value = '';
+        if (fEl) fEl.value = '';
+        if (stEl) stEl.textContent = isArabic
+          ? ('✓ تم الاستيراد بنجاح (' + data.count + ')')
+          : ('✓ Imported successfully (' + data.count + ')');
+        await refreshState(true);
+      } catch (e) {
+        if (stEl) stEl.textContent = isArabic ? '❌ حدث خطأ أثناء الاستيراد' : '❌ Error while importing';
+      } finally {
+        webBackupImportBtn.disabled = false;
+      }
+    });
+  }
   document.getElementById('saveSecuritySettingsBtn').addEventListener('click', async () => {
     await apiFetch('/api/settings/update', {
       method: 'POST',

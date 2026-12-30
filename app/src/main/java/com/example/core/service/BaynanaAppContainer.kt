@@ -578,7 +578,30 @@ class BaynanaAppContainer(application: Application) {
         onSwitchCallCameraFromWeb = { p2p.switchCallCamera() },
         onSetCallScreenShareFromWeb = { active -> p2p.setScreenSharingActive(active) },
         onWebOutgoingAudio = { pcmBase64, seq -> p2p.sendExternalAudioFrame(pcmBase64, seq) },
-        onWebOutgoingVideo = { jpegBytes, seq -> p2p.sendExternalVideoFrame(jpegBytes, seq) }
+        onWebOutgoingVideo = { jpegBytes, seq -> p2p.sendExternalVideoFrame(jpegBytes, seq) },
+        isPartnerDisconnectedProvider = { p2p.partnerDisconnectPrompt.value },
+        onPartnerDisconnectKeepFromWeb = { p2p.confirmPartnerDisconnectKeepData() },
+        onPartnerDisconnectWipeFromWeb = { disconnectAndWipeAllData {} },
+        onExportBackupFromWeb = { password ->
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                backupManager.exportEncryptedArchiveBytes(password)
+            }
+        },
+        onImportBackupFromWeb = { bytes, password ->
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val count = backupManager.importEncryptedArchiveBytes(bytes, password)
+                if (count >= 0) {
+                    val restored = prefsStore.settingsFlow.first()
+                    if (restored.myDisplayName.isNotBlank()) {
+                        p2p.updateAdvertisedDeviceName(restored.myDisplayName)
+                    }
+                    if (restored.myGovernorate.isNotBlank() && restored.myCity.isNotBlank()) {
+                        refreshWeatherForLocation(restored.myGovernorate, restored.myCity)
+                    }
+                }
+                count
+            }
+        }
     )
 
     init {
@@ -2254,6 +2277,40 @@ class BaynanaAppContainer(application: Application) {
             scaled.recycle()
             path
         }.getOrDefault(path)
+    }
+
+    fun disconnectAndWipeAllData(onComplete: () -> Unit = {}) {
+        appScope.launch(Dispatchers.IO) {
+            BaynanaBackgroundService.stop(appContext)
+            webPortal.revokeAllSessionsAndPending()
+            webPortal.stop()
+            prefsStore.clearTrustedWebDevices()
+            p2p.clearPartnerDisconnectPrompt()
+            ambientMusicPlayer.stop()
+            voiceNoteRecorder.stopPlayback()
+            voiceNoteRecorder.stopRecording()
+            p2p.wipeAllSecurityAndTransport()
+            db.clearAllTables()
+            listOf(
+                "media",
+                "received_media",
+                "restored_media",
+                "voice_notes",
+                "gif_selfies",
+                "edited_media",
+                "saved_pictures",
+                "ringtones"
+            ).forEach { dirName ->
+                java.io.File(appContext.filesDir, dirName).deleteRecursively()
+            }
+            prefsStore.resetSettingsOnDisconnect(wipeAllData = true)
+            prefsStore.ensureDeviceId()
+            isLocked.value = false
+            p2p.startLocalServices()
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onComplete()
+            }
+        }
     }
 
     companion object {

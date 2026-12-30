@@ -136,6 +136,37 @@ object EpochDayUtils {
         return ((next.timeInMillis - today.timeInMillis) / MILLIS_PER_DAY).coerceAtLeast(0L)
     }
 
+    fun epochDayYear(epochDay: Long): Int {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = epochDayToUtcMillis(epochDay)
+        }
+        return cal.get(Calendar.YEAR)
+    }
+
+    fun annualOccurrenceEpochDay(baseEpochDay: Long, targetYear: Int): Long {
+        val base = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = epochDayToUtcMillis(baseEpochDay)
+        }
+        val month = base.get(Calendar.MONTH)
+        val day = base.get(Calendar.DAY_OF_MONTH)
+        val target = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(targetYear, month, 1, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+            set(Calendar.DAY_OF_MONTH, day.coerceAtMost(getActualMaximum(Calendar.DAY_OF_MONTH)))
+        }
+        return target.timeInMillis / MILLIS_PER_DAY
+    }
+
+    fun nextAnnualOccurrenceEpochDay(
+        baseEpochDay: Long,
+        todayEpochDay: Long = localTodayEpochDay()
+    ): Long {
+        val todayYear = epochDayYear(todayEpochDay)
+        val thisYear = annualOccurrenceEpochDay(baseEpochDay, todayYear)
+        return if (thisYear >= todayEpochDay) thisYear else annualOccurrenceEpochDay(baseEpochDay, todayYear + 1)
+    }
+
     fun calculateAgeFromEpochDay(
         birthdayEpochDay: Long?,
         todayEpochDay: Long = localTodayEpochDay()

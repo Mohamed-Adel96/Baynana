@@ -107,9 +107,9 @@ internal object WebSitePages {
                 "</div></section>" +
                 "<section class=\"sec\"><div class=\"wrap\"><h2 class=\"sec-t\">" + t("كل اللي بينكم في مكان واحد", "Everything between you, in one place") + "</h2>" +
                 "<div class=\"grid3\">" +
-                feature("💬", "شات مشفّر", "Encrypted chat", "رسائل وصور وملصقات بتشفير من طرف لطرف.", "Messages, photos and stickers with end-to-end encryption.") +
-                feature("📸", "ذكريات وألبومات", "Memories & albums", "احفظوا لحظاتكم في ألبومات مشتركة.", "Keep your moments in shared albums.") +
-                feature("💌", "جوابات حب", "Love letters", "اكتب جواب وحدد ميعاد وصوله.", "Write a letter and choose when it arrives.") +
+                feature("💬", "شات ومكالمات مشفّرة", "Encrypted chat & calls", "رسائل صوتية وصور وفيديوهات ومكالمات بتشفير ما بعد الكم من طرف إلى طرف.", "Voice notes, media, and calls with post-quantum end-to-end encryption.") +
+                feature("📸", "ذكريات وألبومات مرنة", "Flexible memories & albums", "اعرض لحظاتكم كقائمة ملفات مضغوطة بالصورة على اليمين أو شبكة 3 أعمدة.", "Browse moments in a compact file-manager list or a 3-column grid.") +
+                feature("🔐", "نسخ احتياطي بكلمة مرور", "Password-encrypted backup", "صدّر بياناتك في ملف .baynana مشفر بكلمة مرور واستعيدها في أي وقت.", "Export your data in a password-encrypted .baynana file and restore anytime.") +
                 "</div><div class=\"center\"><a class=\"btn ghost\" href=\"/features\">" + t("كل المميزات", "All features") + "</a></div></div></section>" +
                 gallery() +
                 "<section class=\"sec\"><div class=\"wrap\"><h2 class=\"sec-t\">" + t("ملصقات بتعبّر عنكم", "Stickers that speak for you") + "</h2>" +
@@ -160,15 +160,17 @@ internal object WebSitePages {
         fun features(): String =
             head(t("المميزات", "Features"), t("كل حاجة محتاجينها وبس.", "Everything you need, nothing you don't.")) +
                 "<section class=\"sec\"><div class=\"wrap\"><div class=\"grid3\">" +
-                feature("💬", "شات مشفّر", "Encrypted chat", "تشفير من طرف لطرف بين موبايليكم.", "End-to-end encryption between your two phones.") +
-                feature("📞", "سجل المكالمات", "Call log", "كل مكالماتكم محفوظة وتقدروا تمسحوها.", "All your calls are logged and you can clear them.") +
-                feature("📸", "ذكريات وألبومات", "Memories & albums", "صور وفيديوهات في ألبومات مشتركة.", "Photos and videos in shared albums.") +
+                feature("💬", "شات ومكالمات خاصة", "Private chat & calls", "رسائل صوتية وصور وفيديوهات ومكالمات ومشاركة شاشة على الواي فاي أو ZeroTier.", "Voice notes, photos, videos, calls, and screen sharing over Wi-Fi or ZeroTier.") +
+                feature("📸", "ذكريات وألبومات", "Memories & albums", "عرض قائمة ملفات مضغوطة (الصورة على اليمين) أو شبكة 3 أعمدة مع مشغل فيديو كامل.", "Compact file-manager list view or 3-column grid with a full video player.") +
+                feature("🔐", "نسخ احتياطي (.baynana)", "Encrypted backup (.baynana)", "أنشئ كلمة مرور عند التصدير واكتبها عند الاستيراد لحفظ بياناتك بأمان من التطبيق أو المتصفح.", "Create a password on export and enter it on import from the app or browser.") +
                 feature("📝", "ملاحظات", "Notes", "ملاحظات مشتركة تفضل في مكانها.", "Shared notes that stay put.") +
-                feature("📅", "تقويم", "Calendar", "مناسباتكم وأعياد ميلادكم وتنبيهات.", "Your occasions, birthdays and alerts.") +
+                feature("📅", "تقويم ومناسبات", "Calendar & milestones", "عدّاد أيامكم، مضاعفات الـ 100 يوم، والأعياد المصرية الرسمية.", "Day counters, 100-day milestones, and official Egyptian holidays.") +
                 feature("💌", "جوابات حب", "Love letters", "جوابات بتتفتح في ميعادها.", "Letters that open at the right time.") +
-                feature("🎨", "ثيمات", "Themes", "فاتح وداكن وعنابي.", "Light, dark and burgundy.") +
-                feature("🌐", "المتصفح", "Browser portal", "استخدم التطبيق من الكمبيوتر على نفس الشبكة.", "Use the app from your computer on the same network.") +
-                feature("📷", "الدخول بكود QR", "Sign in with a QR code", "امسح الكود من التطبيق وادخل من المتصفح من غير ما تكتب حاجة.", "Scan the code from the app and sign in to the browser without typing anything.") +
+                feature("🎵", "أصوات ونغمة رنين مخصصة", "Sounds & custom ringtone", "اختار نغمة رنينك الخاصة وموسيقى التطبيق من قسم الأصوات والموسيقى.", "Pick your custom ringtone and app music right inside App Sounds & Music.") +
+                feature("🏡", "موارد الأسرة المصرية", "Egyptian family resources", "مبادرة مودة، سكن للإرشاد الأسري، ومنصة المنتور في مكان واحد.", "Mawadda, Sakan Family Guidance, and almentor gathered in one place.") +
+                feature("🌤️", "حالة الطقس والاتصال", "Smart weather status", "بيعرض حالة الطقس مباشرة، وعلامة عدم الاتصال تلقائياً عند انقطاع الشبكة.", "Shows live weather online and an offline indicator when disconnected.") +
+                feature("🎨", "ثيمات وتأثير القلوب", "Themes & rich hearts", "فاتح وداكن وعنابي مع انتقال قلوب ممتلئ وناعم بين الشاشات.", "Light, dark, and burgundy themes with a rich full-screen heart transition.") +
+                feature("🌐", "المتصفح و QR", "Browser & QR sign-in", "افتح التطبيق من الكمبيوتر وامسح كود QR للدخول فوراً بموافقة يدوية.", "Open from your computer and scan a QR code to sign in with manual approval.") +
                 feature("🧸", "120 ملصق", "120 stickers", "ثابت ومتحرك بالعربي والإنجليزي.", "Static and animated, in Arabic and English.") +
                 "</div></div></section>" + gallery() + cta()
 
@@ -190,12 +192,12 @@ internal object WebSitePages {
                 "</div><div class=\"gallery\" id=\"gallery\"></div></div></section>"
 
         fun privacy(): String =
-            head(t("الخصوصية", "Privacy"), t("بياناتكم عندكم.", "Your data stays with you.")) +
+            head(t("الخصوصية", "Privacy"), t("بياناتكم عندكم وبأمان كامل.", "Your data stays safely with you.")) +
                 "<section class=\"sec\"><div class=\"wrap\"><div class=\"grid2\">" +
-                feature("🔒", "تشفير ما بعد الكم", "Post-Quantum E2EE", "هجين ML-KEM-768 مع X25519 و ECDH P-384 وتوقيع Ed25519، وتدوير مفاتيح لكل رسالة (Double Ratchet) مع Paranoia C4V3-2048 وتشفير قاعدة البيانات محلياً بـ SQLCipher.", "Hybrid ML-KEM-768 + X25519 + ECDH P-384 with Ed25519 auth, per-message Double Ratchet, Paranoia C4V3-2048, and local SQLCipher encryption.") +
-                feature("📡", "شبكتكم بس", "Your network only", "مفيش سيرفرات خارجية ولا حسابات.", "No external servers and no accounts.") +
-                feature("✅", "موافقة يدوية", "Manual approval", "أي متصفح جديد لازم توافق عليه وتدخل كود.", "Every new browser must be approved with a code.") +
-                feature("🛡️", "أمان الصفحة", "Page security", "الموقع بيشتغل من غير أي روابط خارجية.", "This site loads nothing from outside.") +
+                feature("🔒", "تشفير ما بعد الكم من طرف إلى طرف", "Post-Quantum End-to-End Encryption", "محادثاتكم ومكالماتكم مشفّرة بالكامل بين جهازيكم، وبياناتكم محفوظة محلياً ومشفرة على جهازكم فقط.", "Your chats and calls are fully encrypted between your two devices, and all data stays encrypted locally.") +
+                feature("🔐", "ملفات تصدير محمية (.baynana)", "Password-encrypted .baynana backups", "عند تصدير البيانات بتنشئ كلمة مرور خاصة بيك لتشفير الملف، ومحدش يقدر يستورده من غيرها.", "When exporting data you create your own password to encrypt the file, required to decrypt on import.") +
+                feature("🔗", "قطع الاتصال الآمن", "Safe disconnect control", "لو شريكك قطع الاتصال بتظهر شاشة كاملة تختار فيها الاحتفاظ ببياناتك أو مسحها بالكامل.", "If your partner disconnects, a full screen lets you choose to keep your data or wipe everything.") +
+                feature("📡", "شبكتكم وموافقتكم بس", "Your network & approval only", "مفيش حسابات ولا سيرفرات خارجية؛ أي متصفح جديد لازم توافق عليه من موبايلك وتدخل الكود.", "No accounts and no external servers; every new browser requires your manual approval and code.") +
                 "</div></div></section>"
 
         private fun qa(a: String, e: String, da: String, de: String): String =
@@ -204,9 +206,11 @@ internal object WebSitePages {
         fun faq(): String =
             head(t("أسئلة شائعة", "FAQ"), t("إجابات سريعة.", "Quick answers.")) +
                 "<section class=\"sec\"><div class=\"wrap narrow\">" +
-                qa("محتاج إنترنت؟", "Do I need internet?", "لا، كفاية إن الجهازين على نفس الشبكة.", "No, both devices only need to be on the same network.") +
-                qa("إزاي أفتح التطبيق في المتصفح؟", "How do I open the app in the browser?", "فعّل ميزة المتصفح من التطبيق وبعدين دوس افتح التطبيق.", "Enable the browser feature in the app, then press Open the app.") +
-                qa("إزاي أدخل بكود QR؟", "How do I sign in with a QR code?", "افتح التطبيق ← حسابي ← ربط المتصفح، وامسح الكود اللي بيظهر في صفحة الدخول.", "Open the app → My account → Browser link and scan the code shown on the sign-in page.") +
+                qa("محتاج إنترنت؟", "Do I need internet?", "لا، كفاية إن الجهازين على نفس الشبكة المحلية أو ZeroTier.", "No, both devices only need to be on the same local network or ZeroTier.") +
+                qa("إزاي أصدّر بياناتي بكلمة مرور وأستوردها؟", "How do I export and import with a password?", "من الإعدادات ← التصدير والاستيراد (أو من المتصفح في إعدادات المتصفح): أنشئ كلمة مرور لتشفير وحفظ ملف (.baynana)، ولما تعمل استيراد اكتب نفس كلمة المرور لفك التشفير.", "From Settings → Backup & Restore (or in the browser): create a password to encrypt and save a .baynana file, then enter that same password when importing.") +
+                qa("ماذا يحدث لو شريكي قطع الاتصال؟", "What happens if my partner disconnects?", "بتظهر لك شاشة كاملة تختار فيها الاحتفاظ ببياناتك بنفس الصيغة والعودة للربط، أو مسح جميع بيانات التطبيق بالكامل.", "A full screen lets you either keep your data and return to pairing, or wipe all app data completely.") +
+                qa("ليه علامة الطقس بتتغير لما مفيش نت؟", "Why does the weather icon change offline?", "التطبيق بيعرض علامة عدم الاتصال تلقائياً بدل الشمس لما جهازك ميكونش متصل بالواي فاي أو الإنترنت.", "The app automatically shows an offline icon instead of the sun when there is no Wi-Fi or internet connection.") +
+                qa("إزاي أدخل بكود QR في المتصفح؟", "How do I sign in with a QR code?", "افتح التطبيق ← حسابي ← ربط المتصفح، وامسح الكود اللي بيظهر في صفحة الدخول.", "Open the app → My account → Browser link and scan the code shown on the sign-in page.") +
                 qa("مين يقدر يدخل؟", "Who can get in?", "بس اللي توافق عليه من موبايلك وتدخل كوده.", "Only devices you approve on your phone with the code.") +
                 qa("ينفع أمسح حاجة؟", "Can I delete things?", "أيوه، وفيه تأكيد قبل أي مسح.", "Yes, and you always get a confirmation first.") +
                 "</div></section>"

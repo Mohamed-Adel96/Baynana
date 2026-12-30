@@ -200,6 +200,14 @@ class BackupAndTransferManager(
 
     suspend fun exportEncryptedArchive(uri: Uri, password: String): Boolean {
         return runCatching {
+            val encrypted = exportEncryptedArchiveBytes(password) ?: return false
+            context.contentResolver.openOutputStream(uri)?.use { it.write(encrypted) } ?: error("No stream")
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun exportEncryptedArchiveBytes(password: String): ByteArray? {
+        return runCatching {
             val s = prefsStore.settingsFlow.first()
             val profile = ProfileBackup(
                 myDisplayName = s.myDisplayName,
@@ -320,13 +328,11 @@ class BackupAndTransferManager(
                     )
                 }
             )
-            val encrypted = crypto.encryptBackupWithPassword(
+            crypto.encryptBackupWithPassword(
                 bundleAdapter.toJson(bundle).toByteArray(Charsets.UTF_8),
                 password
             )
-            context.contentResolver.openOutputStream(uri)?.use { it.write(encrypted) } ?: error("No stream")
-            true
-        }.getOrDefault(false)
+        }.getOrNull()
     }
 
     suspend fun importEncryptedArchive(uri: Uri, password: String): Int {
@@ -334,6 +340,13 @@ class BackupAndTransferManager(
             val bytes = context.contentResolver.openInputStream(uri)?.use {
                 readBoundedBytes(it, MAX_ARCHIVE_IMPORT_BYTES)
             } ?: return -1
+            importEncryptedArchiveBytes(bytes, password)
+        }.getOrDefault(-1)
+    }
+
+    suspend fun importEncryptedArchiveBytes(bytes: ByteArray, password: String): Int {
+        return runCatching {
+            if (bytes.size > MAX_ARCHIVE_IMPORT_BYTES) return -1
             val json = String(crypto.decryptBackupWithPassword(bytes, password), Charsets.UTF_8)
             val bundle = bundleAdapter.fromJson(json) ?: return -1
 

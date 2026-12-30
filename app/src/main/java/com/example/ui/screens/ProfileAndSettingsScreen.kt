@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -91,6 +92,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -142,6 +145,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -319,15 +323,17 @@ fun ProfileAndSettingsScreen(
         if (uri != null) onSelectCustomRingtone(uri)
     }
 
-    var pendingBackupMode by remember { mutableStateOf<String?>(null) } // "EXPORT" or "RESTORE"
+    var pendingBackupMode by remember { mutableStateOf<String?>(null) } // "EXPORT_CREATE_PASS" or "RESTORE"
     var pendingBackupUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingExportPassword by remember { mutableStateOf<String?>(null) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri != null) {
-            pendingBackupUri = uri
-            pendingBackupMode = "EXPORT"
+        val chosenPassword = pendingExportPassword
+        pendingExportPassword = null
+        if (uri != null && !chosenPassword.isNullOrEmpty()) {
+            onExportEncryptedBackup(uri, chosenPassword)
         }
     }
 
@@ -669,7 +675,7 @@ fun ProfileAndSettingsScreen(
                         SettingsCategoryPillButton(
                             icon = Icons.Default.Tune,
                             title = strings.displayPrefsTitle,
-                            subtitle = "°${settings.temperatureUnit} • ${if (!settings.customRingtonePath.isNullOrBlank()) File(settings.customRingtonePath).name else strings.defaultRingtoneLabel}",
+                            subtitle = "°${settings.temperatureUnit}",
                             onClick = {
                                 playSound(AppSoundEffect.TAP)
                                 navigateTo(SettingsDestination.DISPLAY_SOUND, forward = true)
@@ -684,6 +690,10 @@ fun ProfileAndSettingsScreen(
                                 if (settings.appMusicEnabled) {
                                     append(" • ")
                                     append(AppMusicTrack.fromId(settings.appMusicTrack).label(isArabic))
+                                }
+                                if (!settings.customRingtonePath.isNullOrBlank()) {
+                                    append(" • ")
+                                    append(File(settings.customRingtonePath).name)
                                 }
                             },
                             onClick = {
@@ -945,27 +955,6 @@ fun ProfileAndSettingsScreen(
                             checked = settings.stickerSuggestionsEnabled,
                             onCheckedChange = onToggleStickerSuggestions
                         )
-                        Text(
-                            text = "${strings.customRingtoneLabel}: ${if (!settings.customRingtonePath.isNullOrBlank()) File(settings.customRingtonePath).name else strings.defaultRingtoneLabel}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        SettingsActionPillButton(
-                            icon = Icons.Default.MusicNote,
-                            label = strings.chooseRingtoneBtn,
-                            onClick = { ringtonePickerLauncher.launch(arrayOf("audio/*")) },
-                            modifier = Modifier.testTag("choose_ringtone_button")
-                        )
-                        if (!settings.customRingtonePath.isNullOrBlank()) {
-                            SettingsActionPillButton(
-                                icon = Icons.Default.Delete,
-                                label = strings.resetRingtoneBtn,
-                                isDestructive = true,
-                                onClick = onResetCustomRingtone,
-                                modifier = Modifier.testTag("reset_ringtone_button")
-                            )
-                        }
                     }
                 }
 
@@ -1002,6 +991,28 @@ fun ProfileAndSettingsScreen(
                             },
                             modifier = Modifier.testTag("settings_app_music_switch")
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${strings.customRingtoneLabel}: ${if (!settings.customRingtonePath.isNullOrBlank()) File(settings.customRingtonePath).name else strings.defaultRingtoneLabel}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        SettingsActionPillButton(
+                            icon = Icons.Default.MusicNote,
+                            label = strings.chooseRingtoneBtn,
+                            onClick = { ringtonePickerLauncher.launch(arrayOf("audio/*")) },
+                            modifier = Modifier.testTag("choose_ringtone_button")
+                        )
+                        if (!settings.customRingtonePath.isNullOrBlank()) {
+                            SettingsActionPillButton(
+                                icon = Icons.Default.Delete,
+                                label = strings.resetRingtoneBtn,
+                                isDestructive = true,
+                                onClick = onResetCustomRingtone,
+                                modifier = Modifier.testTag("reset_ringtone_button")
+                            )
+                        }
                     }
                 }
 
@@ -1156,10 +1167,9 @@ fun ProfileAndSettingsScreen(
                             label = strings.exportBackupBtn,
                             isFilled = true,
                             onClick = {
-                                val safeName = settings.myDisplayName
-                                    .ifBlank { "Baynana" }
-                                    .replace(Regex("[^a-zA-Z0-9_\\u0600-\\u06FF-]"), "_")
-                                exportBackupLauncher.launch("${safeName}.baynana")
+                                pendingBackupUri = null
+                                pendingExportPassword = null
+                                pendingBackupMode = "EXPORT_CREATE_PASS"
                             },
                             modifier = Modifier.testTag("export_backup_button")
                         )
@@ -1616,6 +1626,25 @@ fun ProfileAndSettingsScreen(
                                 }
                             },
                             modifier = Modifier.testTag("family_resource_mawadda_btn")
+                        )
+                        SettingsCategoryPillButton(
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            title = strings.sakanTitle,
+                            subtitle = strings.sakanSubtitle,
+                            onClick = {
+                                playSound(AppSoundEffect.TAP)
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            "https://sakan.dar-alifta.org/".toUri()
+                                        ).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("family_resource_sakan_btn")
                         )
                         SettingsCategoryPillButton(
                             icon = Icons.AutoMirrored.Filled.OpenInNew,
@@ -2106,12 +2135,15 @@ fun ProfileAndSettingsScreen(
 
     val activeBackupMode = pendingBackupMode
     val activeBackupUri = pendingBackupUri
-    if (activeBackupMode != null && activeBackupUri != null) {
-        var password by remember { mutableStateOf("") }
-        var confirmPassword by remember { mutableStateOf("") }
-        val mode = activeBackupMode
-        val uri = activeBackupUri
-        val isExport = mode == "EXPORT"
+    val showExportPassDialog = activeBackupMode == "EXPORT_CREATE_PASS"
+    val showRestorePassDialog = activeBackupMode == "RESTORE" && activeBackupUri != null
+    if (showExportPassDialog || showRestorePassDialog) {
+        var password by remember(activeBackupMode, activeBackupUri) { mutableStateOf("") }
+        var confirmPassword by remember(activeBackupMode, activeBackupUri) { mutableStateOf("") }
+        var showPassword by remember(activeBackupMode, activeBackupUri) { mutableStateOf(false) }
+        var showConfirmPassword by remember(activeBackupMode, activeBackupUri) { mutableStateOf(false) }
+        val isExport = showExportPassDialog
+        val tooShort = password.isNotEmpty() && password.length < 4
         val mismatch = isExport && confirmPassword.isNotEmpty() && password != confirmPassword
         val ready = if (isExport) password.length >= 4 && password == confirmPassword else password.length >= 4
 
@@ -2119,29 +2151,69 @@ fun ProfileAndSettingsScreen(
             onDismissRequest = {
                 pendingBackupMode = null
                 pendingBackupUri = null
+                pendingExportPassword = null
             },
             title = {
                 Text(if (isExport) strings.exportBackupBtn else strings.restoreBackupBtn)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isExport) strings.backupPasswordCreateDesc else strings.backupPasswordEnterDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text(strings.backupPasswordHint) },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showPassword = !showPassword },
+                                modifier = Modifier.testTag("backup_password_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        isError = tooShort,
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_password_input")
                     )
+                    if (tooShort) {
+                        Text(
+                            text = strings.backupPasswordTooShortErr,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                     if (isExport) {
                         OutlinedTextField(
                             value = confirmPassword,
                             onValueChange = { confirmPassword = it },
                             label = { Text(strings.confirmPasswordHint) },
-                            visualTransformation = PasswordVisualTransformation(),
+                            visualTransformation = if (showConfirmPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showConfirmPassword = !showConfirmPassword },
+                                    modifier = Modifier.testTag("backup_confirm_password_visibility_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showConfirmPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showConfirmPassword) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
                             isError = mismatch,
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("backup_confirm_password_input")
                         )
                         if (mismatch) {
                             Text(
@@ -2155,14 +2227,25 @@ fun ProfileAndSettingsScreen(
             },
             confirmButton = {
                 CircularConfirmButton(
-                    text = strings.saveBtn,
+                    text = if (isExport) strings.backupEncryptSaveBtn else strings.backupDecryptRestoreBtn,
                     enabled = ready,
                     onClick = {
-                        if (isExport) onExportEncryptedBackup(uri, password)
-                        else onRestoreEncryptedBackup(uri, password)
-                        pendingBackupMode = null
-                        pendingBackupUri = null
-                    }
+                        if (isExport) {
+                            val safeName = settings.myDisplayName
+                                .ifBlank { "Baynana" }
+                                .replace(Regex("[^a-zA-Z0-9_\\u0600-\\u06FF-]"), "_")
+                            pendingExportPassword = password
+                            pendingBackupMode = null
+                            pendingBackupUri = null
+                            exportBackupLauncher.launch("${safeName}.baynana")
+                        } else {
+                            val uri = activeBackupUri ?: return@CircularConfirmButton
+                            onRestoreEncryptedBackup(uri, password)
+                            pendingBackupMode = null
+                            pendingBackupUri = null
+                        }
+                    },
+                    modifier = Modifier.testTag("backup_password_confirm_btn")
                 )
             },
             dismissButton = {
@@ -2171,6 +2254,7 @@ fun ProfileAndSettingsScreen(
                     onClick = {
                         pendingBackupMode = null
                         pendingBackupUri = null
+                        pendingExportPassword = null
                     }
                 )
             }
@@ -2580,6 +2664,104 @@ fun UnpairChoiceFullScreen(
                         .testTag("disconnect_wipe_all_button")
                 ) {
                     Text(strings.disconnectDeleteAllDataBtn)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PartnerDisconnectedFullScreen(
+    strings: AppStrings,
+    onKeepDataReturnToPairing: () -> Unit,
+    onWipeAllData: () -> Unit
+) {
+    BackHandler {}
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("partner_disconnected_screen"),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.size(92.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.LinkOff,
+                            contentDescription = null,
+                            tint = HeartGlow,
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = strings.partnerDisconnectedTitle,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = strings.partnerDisconnectedBody,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        OutlinedButton(
+                            onClick = onKeepDataReturnToPairing,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("partner_disconnect_keep_data_btn")
+                        ) {
+                            Text(
+                                text = strings.keepDataSameFormatBtn,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Button(
+                            onClick = onWipeAllData,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("partner_disconnect_wipe_btn")
+                        ) {
+                            Text(
+                                text = strings.wipeAllDataNowBtn,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
             }
         }

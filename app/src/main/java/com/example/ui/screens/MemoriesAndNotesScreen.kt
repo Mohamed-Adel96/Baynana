@@ -457,8 +457,8 @@ fun MemoriesAndNotesScreen(
                                 }
                             } else {
                                 LazyColumn(
-                                    contentPadding = PaddingValues(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     grouped.forEach { (epochDay, dayItems) ->
@@ -1017,8 +1017,8 @@ fun MemoriesAndNotesScreen(
                                 }
                             } else {
                                 LazyColumn(
-                                    contentPadding = PaddingValues(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     items(albumPhotos, key = { it.id }) { item ->
@@ -3267,9 +3267,20 @@ private fun MemoryMediaCard(
     onEditMeta: () -> Unit
 ) {
     val isVideo = photo.localImagePath.endsWith(".mp4", ignoreCase = true)
+    val file = File(photo.localImagePath)
+    val displayTitle = photo.caption.ifBlank {
+        photo.albumName.ifBlank { if (isArabic) "ذكرى" else "Memory" }
+    }
+    val dateLabel = EpochDayUtils.formatDateTime12h(photo.createdAt, isArabic)
+    val metaSubtitle = if (photo.caption.isNotBlank() && photo.albumName.isNotBlank()) {
+        "${photo.albumName} • $dateLabel"
+    } else {
+        dateLabel
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("memory_list_row_${photo.id}")
             .combinedClickable(
                 onClick = {
                     if (isSelectionMode) onToggleSelect() else onOpenMedia()
@@ -3278,22 +3289,25 @@ private fun MemoryMediaCard(
                     if (isSelectionMode) onToggleSelect() else onLongPressSelect()
                 }
             ),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(16.dp),
         border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
     ) {
-        Column {
-            val file = File(photo.localImagePath)
-            if (file.exists()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(210.dp)
-                        .combinedClickable(
-                            onClick = { if (isSelectionMode) onToggleSelect() else onOpenMedia() },
-                            onLongClick = { if (isSelectionMode) onToggleSelect() else onLongPressSelect() }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // In Arabic RTL the first child appears on the RIGHT like a file manager list row.
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                if (file.exists()) {
                     if (isVideo) {
                         Box(
                             modifier = Modifier
@@ -3301,91 +3315,85 @@ private fun MemoryMediaCard(
                                 .background(Color(0xFF231B1F)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    Icons.Default.PlayCircle,
-                                    contentDescription = "Play video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(56.dp)
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    if (isArabic) "فيديو محفوظ — اضغط للتشغيل" else "Tap to Play Video",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
+                            Icon(
+                                Icons.Default.PlayCircle,
+                                contentDescription = if (isArabic) "تشغيل الفيديو" else "Play video",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
                         }
                     } else {
                         AsyncImage(
                             model = file,
-                            contentDescription = photo.caption,
+                            contentDescription = displayTitle,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(10.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.ZoomIn,
-                                contentDescription = "Zoom",
-                                tint = Color.White,
-                                modifier = Modifier.padding(6.dp).size(18.dp)
-                            )
-                        }
                     }
-                    if (isSelectionMode) {
-                        Checkbox(
-                            checked = isSelected,
-                            onCheckedChange = { onToggleSelect() },
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                        )
-                    }
+                } else {
+                    Icon(
+                        imageVector = if (isVideo) Icons.Default.PlayCircle else Icons.Default.PhotoLibrary,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(photo.albumName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = metaSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (photo.updatedAt > photo.createdAt + 2_000L && photo.albumName.isNotBlank() && photo.albumName !in listOf("Photos", "Videos")) {
                     Text(
-                        EpochDayUtils.formatDateTime12h(photo.createdAt, isArabic),
+                        text = "${if (isArabic) "أضيف للألبوم:" else "Added to album:"} ${EpochDayUtils.formatDateTime12h(photo.updatedAt, isArabic)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (photo.updatedAt > photo.createdAt + 2_000L && photo.albumName.isNotBlank() && photo.albumName !in listOf("Photos", "Videos")) {
-                        Text(
-                            text = "${if (isArabic) "أضيف للألبوم:" else "Added to album:"} ${EpochDayUtils.formatDateTime12h(photo.updatedAt, isArabic)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                }
+            }
+            if (isSelectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() }
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("memory_list_fav_${photo.id}")
+                    ) {
+                        Icon(
+                            if (photo.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isArabic) "مفضلة" else "Favorite",
+                            tint = if (photo.isFavorite) HeartGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    if (photo.caption.isNotBlank()) {
-                        Text(photo.caption, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-                if (!isSelectionMode) {
-                    Row {
-                        IconButton(onClick = onToggleFavorite) {
-                            Icon(
-                                if (photo.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "Favorite",
-                                tint = if (photo.isFavorite) HeartGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = onEditMeta) {
-                            Icon(Icons.Default.Edit, contentDescription = "Edit")
-                        }
+                    IconButton(
+                        onClick = onEditMeta,
+                        modifier = Modifier.testTag("memory_list_edit_${photo.id}")
+                    ) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = if (isArabic) "تعديل" else "Edit",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }

@@ -176,6 +176,7 @@ import com.example.ui.screens.OnboardingWalkthroughScreen
 import com.example.ui.screens.PairingBottomSheet
 import com.example.ui.screens.PairingFullScreen
 import com.example.ui.screens.PairingSuccessHeartsScreen
+import com.example.ui.screens.PartnerDisconnectedFullScreen
 import com.example.ui.screens.ProfileAndSettingsScreen
 import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.SasVerificationDialog
@@ -421,6 +422,7 @@ fun BaynanaRootApp(
         settings.onboardingCompleted &&
         !isLocked &&
         !showPairingSuccessScreen &&
+        !partnerDisconnectPrompt &&
         !mustPairNow
     val canReleaseHeartBurst = isMainAppContentVisible && isActivityResumed
     val latestCanReleaseHeartBurst by rememberUpdatedState(canReleaseHeartBurst)
@@ -906,6 +908,24 @@ fun BaynanaRootApp(
                             }
                         )
                     }
+                    partnerDisconnectPrompt -> {
+                        PartnerDisconnectedFullScreen(
+                            strings = strings,
+                            onKeepDataReturnToPairing = {
+                                vm.p2p.confirmPartnerDisconnectKeepData()
+                                showPairingSheet = false
+                                showInitialPairingFlow = true
+                            },
+                            onWipeAllData = {
+                                vm.disconnectAndWipeAllData {
+                                    onboardingStep = OnboardingStep.WALKTHROUGH
+                                    showInitialPairingFlow = false
+                                    showPairingSheet = false
+                                    showPairingSuccessScreen = false
+                                }
+                            }
+                        )
+                    }
                     mustPairNow -> {
                         BackHandler {}
                         PairingFullScreen(
@@ -1373,7 +1393,11 @@ fun BaynanaRootApp(
                                                 },
                                                 holidayCountries = settings.holidayCountries,
                                                 onToggleHolidayCountry = vm::toggleHolidayCountry,
-                                                pairingAnchorMs = settings.lastPairedAt
+                                                pairingAnchorMs = settings.lastPairedAt,
+                                                myBirthdayEpochDay = settings.myBirthdayEpochDay,
+                                                partnerBirthdayEpochDay = settings.partnerBirthdayEpochDay,
+                                                myDisplayName = settings.myDisplayName,
+                                                partnerDisplayName = settings.partnerName
                                             )
                                         }
 
@@ -1778,49 +1802,6 @@ fun BaynanaRootApp(
                                 onClick = { showExitConfirmDialog = false }
                             )
                         }
-                    )
-                }
-
-                if (partnerDisconnectPrompt) {
-                    AlertDialog(
-                        onDismissRequest = {},
-                        title = { Text(strings.partnerDisconnectedTitle) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(strings.partnerDisconnectedBody)
-                                OutlinedButton(
-                                    onClick = {
-                                        vm.p2p.confirmPartnerDisconnectKeepData()
-                                        showPairingSheet = false
-                                        showInitialPairingFlow = true
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("partner_disconnect_keep_data_btn")
-                                ) {
-                                    Text(strings.keepDataSameFormatBtn)
-                                }
-                                Button(
-                                    onClick = {
-                                        vm.disconnectAndWipeAllData {
-                                            onboardingStep = OnboardingStep.WALKTHROUGH
-                                            showInitialPairingFlow = false
-                                            showPairingSheet = false
-                                            showPairingSuccessScreen = false
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.error
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("partner_disconnect_wipe_btn")
-                                ) {
-                                    Text(strings.wipeAllDataNowBtn)
-                                }
-                            }
-                        },
-                        confirmButton = {}
                     )
                 }
 

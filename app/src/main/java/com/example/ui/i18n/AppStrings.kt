@@ -271,6 +271,11 @@ interface AppStrings {
     val backupPasswordHint: String
     val confirmPasswordHint: String
     val passwordsMismatchErr: String
+    val backupPasswordCreateDesc: String
+    val backupPasswordEnterDesc: String
+    val backupPasswordTooShortErr: String
+    val backupEncryptSaveBtn: String
+    val backupDecryptRestoreBtn: String
     val unpairKeepDataBtn: String
     val disconnectDialogBody: String
     val disconnectKeepDataGoPairingBtn: String
@@ -424,6 +429,8 @@ interface AppStrings {
     val mawaddaSubtitle: String
     val almentorTitle: String
     val almentorSubtitle: String
+    val sakanTitle: String
+    val sakanSubtitle: String
     val addPhotosTitle: String
     val addVideosTitle: String
     val addPhotosAndVideosTitle: String
@@ -490,7 +497,7 @@ object EgyptianArabicStrings : AppStrings {
     override val pairedSuccessSubtitle = "مساحتكم الخاصة المشفرة جاهزة ليكم إنتو الاتنين 💞"
     override val connectedViaWifi = "متصلين سوا دلوقتي (تشفير تام)"
     override val offlineQueueMode = "غير متصلين دلوقتي — رسايلك بتتحفظ وتتبعت أول ما تتجمعوا"
-    override val e2eeVerifiedBadge = "تشفير ما بعد الكم ML-KEM-768 + Double Ratchet + C4V3"
+    override val e2eeVerifiedBadge = "تشفير ما بعد الكم من طرف إلى طرف"
     override val wifiLanTab = "واي فاي"
     override val zeroTierTab = "ZeroTier"
     override val qrTab = "كود QR"
@@ -710,6 +717,11 @@ object EgyptianArabicStrings : AppStrings {
     override val backupPasswordHint = "كلمة المرور لحفظ النسخة"
     override val confirmPasswordHint = "تأكيد كلمة المرور"
     override val passwordsMismatchErr = "كلمتا المرور مش متطابقتين"
+    override val backupPasswordCreateDesc = "أنشئ كلمة مرور لتشفير ملف التصدير (.baynana) — هتحتاج تكتبها لما تعمل استيراد لبياناتك."
+    override val backupPasswordEnterDesc = "اكتب كلمة المرور اللي أنشأتها وقت تصدير ملف (.baynana) لفك التشفير واستيراد بياناتك."
+    override val backupPasswordTooShortErr = "كلمة المرور لازم تكون 4 أحرف على الأقل"
+    override val backupEncryptSaveBtn = "تشفير وحفظ الملف"
+    override val backupDecryptRestoreBtn = "فك التشفير والاستيراد"
     override val unpairKeepDataBtn = "قطع الاتصال بيني وبين الشريك"
     override val disconnectDialogBody = "اختار طريقة قطع الاتصال بين جهازك وجهاز الشريك:"
     override val disconnectKeepDataGoPairingBtn = "القطع مع الاحتفاظ بالبيانات والعودة لشاشة الربط"
@@ -862,6 +874,8 @@ object EgyptianArabicStrings : AppStrings {
     override val mawaddaSubtitle = "الموقع الرسمي لمبادرة مودة للوعي الأسري"
     override val almentorTitle = "المنتور"
     override val almentorSubtitle = "دورات ومحتوى العلاقات الأسرية على المنتور"
+    override val sakanTitle = "سكن للإرشاد الأسري"
+    override val sakanSubtitle = "منصة دار الإفتاء المصرية للإرشاد الأسري وبناء بيت مستقر"
     override val addPhotosTitle = "صور"
     override val addVideosTitle = "فيديوهات"
     override val addPhotosAndVideosTitle = "صور وفيديوهات"
@@ -928,7 +942,7 @@ object EnglishStrings : AppStrings {
     override val pairedSuccessSubtitle = "Your private encrypted space is now paired together 💞"
     override val connectedViaWifi = "Connected over Encrypted Channel"
     override val offlineQueueMode = "Currently offline — changes queue securely & sync when connected"
-    override val e2eeVerifiedBadge = "PQ ML-KEM-768 + Double Ratchet + C4V3 E2EE"
+    override val e2eeVerifiedBadge = "Post-Quantum End-to-End Encryption"
     override val wifiLanTab = "Wi-Fi"
     override val zeroTierTab = "ZeroTier"
     override val qrTab = "QR Code"
@@ -1148,6 +1162,11 @@ object EnglishStrings : AppStrings {
     override val backupPasswordHint = "Backup password"
     override val confirmPasswordHint = "Confirm backup password"
     override val passwordsMismatchErr = "Passwords do not match"
+    override val backupPasswordCreateDesc = "Create a password to encrypt your .baynana backup file — you'll need it when importing your data."
+    override val backupPasswordEnterDesc = "Enter the password you created when exporting this .baynana file to decrypt and restore your data."
+    override val backupPasswordTooShortErr = "Password must be at least 4 characters"
+    override val backupEncryptSaveBtn = "Encrypt & Save"
+    override val backupDecryptRestoreBtn = "Decrypt & Import"
     override val unpairKeepDataBtn = "Disconnect from Partner"
     override val disconnectDialogBody = "Choose how to disconnect your device from your partner:"
     override val disconnectKeepDataGoPairingBtn = "Disconnect, Keep Data & Return to Pairing"
@@ -1300,6 +1319,8 @@ object EnglishStrings : AppStrings {
     override val mawaddaSubtitle = "Official Mawadda family awareness platform"
     override val almentorTitle = "Almentor"
     override val almentorSubtitle = "Family & relationships courses on Almentor"
+    override val sakanTitle = "Sakan Family Guidance"
+    override val sakanSubtitle = "Egypt's Dar Al-Ifta family counseling & guidance platform"
     override val addPhotosTitle = "Photos"
     override val addVideosTitle = "Videos"
     override val addPhotosAndVideosTitle = "Photos & Videos"
